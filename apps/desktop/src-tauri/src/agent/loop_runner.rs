@@ -365,7 +365,7 @@ async fn run_loop(
         loop {
             let chunk = rx.recv().await;
             let parsed_lines = match chunk {
-                Some(c) => parser.push_chunk(&c),
+                Some(ref c) => parser.push_chunk(c),
                 None => parser.finish(),
             };
 
