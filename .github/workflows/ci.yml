@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "design/windows-task-preview"]
+    branches: ["main"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
