@@ -83,3 +83,18 @@ footer { padding-block:30px }
   .stage { animation:appear .42s cubic-bezier(.2,.75,.25,1) }
   @keyframes appear { from { opacity:0; transform:translateY(6px) } }
 }
+
+.library { border-top:1px solid #cececa; padding:56px 0 }
+.library p { max-width:690px }
+.library p:last-child { margin-top:30px }
+.filters { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:32px 0 20px }
+.library :is(input,select,textarea) { color:inherit; background:#ffffffa8; border:1px solid #c5c8c9; padding:12px; border-radius:10px; font:inherit }
+.library input { width:min(100%,360px) }
+.library details { border-bottom:1px solid #cececa }
+.library summary { font-size:clamp(17px,2vw,23px); padding:20px 0; cursor:pointer; letter-spacing:-.035em }
+.library summary span,.filters span { color:#46586c; font:12px var(--font-mono),monospace; letter-spacing:0 }
+.library summary span { float:right; line-height:2 }
+.library textarea { display:block; width:100%; resize:vertical }
+.library .links { margin:16px 0 24px }
+.library summary:hover { color:#104999 }
+@media(max-width:500px){.library summary span { float:none; display:block; margin-left:20px }}
