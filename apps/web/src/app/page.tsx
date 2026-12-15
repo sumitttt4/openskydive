@@ -3,15 +3,14 @@ import {
   Cpu,
   Download,
   Globe2,
-  KeyRound,
-  Lock,
+  Layers,
   Mic,
-  Monitor,
   Shield,
   Terminal,
   X,
 } from "lucide-react";
 import { InteractiveStageDemo } from "@/components/InteractiveStageDemo";
+import { Reveal } from "@/components/Reveal";
 
 const REPO_URL = "https://github.com/sumitttt4/openskydive";
 const RELEASES_URL = `${REPO_URL}/releases/latest`;
@@ -19,92 +18,59 @@ const RELEASES_URL = `${REPO_URL}/releases/latest`;
 const REGIONS = [
   {
     name: "Europe",
-    detail: "No EU AI waitlist. Run 100% local with Ollama + Parakeet so zero screen frames or voice audio ever leave your Windows PC.",
-    tag: "Available now",
+    status: "Live",
+    note: "No EU waitlist. Run 100% locally with Ollama and Parakeet so screen frames and voice never leave your PC.",
   },
   {
     name: "India",
-    detail: "Works on everyday Windows laptops from day one. Bring an OpenRouter, Gemini, or local key with zero $200/mo platform lock-in.",
-    tag: "Available now",
+    status: "Live",
+    note: "Built for everyday Windows laptops. Use OpenRouter, Gemini, or local GPU models with zero platform lock-in.",
   },
   {
     name: "Asia-Pacific",
-    detail: "Tokyo, Singapore, Seoul, Jakarta, Sydney. Point OpenSkydive at Gemini, Qwen-VL, Claude, or your own regional inference endpoint.",
-    tag: "Available now",
+    status: "Live",
+    note: "Tokyo, Singapore, Seoul, Jakarta, Sydney. Connect to Gemini, Qwen-VL, Claude, or any OpenAI-compatible server.",
   },
   {
-    name: "Americas, Africa & Middle East",
-    detail: "No regional feature flags, no Mac requirement, no closed beta invite codes. Clone the repo or download the Windows installer.",
-    tag: "Available now",
-  },
-];
-
-const MODEL_STRINGS = [
-  {
-    vendor: "OpenRouter",
-    spec: "openrouter:google/gemini-2.5-flash",
-    note: "One key for 200+ vision models",
-  },
-  {
-    vendor: "Google Gemini",
-    spec: "gemini:gemini-2.5-flash",
-    note: "Direct SSE streaming + 0..1000 grid",
-  },
-  {
-    vendor: "Anthropic Claude",
-    spec: "anthropic:claude-sonnet-4-20250514",
-    note: "Direct Messages API streaming",
-  },
-  {
-    vendor: "OpenAI",
-    spec: "openai:gpt-4o",
-    note: "Direct Chat Completions vision",
-  },
-  {
-    vendor: "Ollama / LM Studio",
-    spec: "ollama:qwen2.5vl:7b",
-    note: "100% offline on your Windows GPU",
-  },
-  {
-    vendor: "Offline Demo",
-    spec: "demo:scripted",
-    note: "Try real UIA + Stage overlay with no key",
+    name: "Americas & Everywhere",
+    status: "Live",
+    note: "No Mac requirement, no geo-fenced rollout, no closed beta invites. Download the Windows installer or clone the source.",
   },
 ];
 
 const COMPARISON = [
   {
-    feature: "Native Windows 10 / 11 desktop app",
+    capability: "Native Windows 10 / 11 app (single .exe installer)",
     openskydive: true,
     closedMac: false,
     openMac: false,
   },
   {
-    feature: "Available in Europe, India, Asia & worldwide",
+    capability: "Available in Europe, India, Asia & worldwide today",
     openskydive: true,
     closedMac: false,
     openMac: true,
   },
   {
-    feature: "Use any model (Gemini, Claude, OpenAI, OpenRouter, Ollama)",
+    capability: "Works with any model (OpenRouter, Gemini, Claude, OpenAI, Ollama)",
     openskydive: true,
     closedMac: false,
     openMac: true,
   },
   {
-    feature: "100% offline voice + local vision mode (zero cloud)",
+    capability: "100% offline voice (Parakeet/Whisper) + local vision mode",
     openskydive: true,
     closedMac: false,
     openMac: true,
   },
   {
-    feature: "Single .exe installer (Pure Rust, zero Python required)",
+    capability: "Pure Rust + Tauri v2 (zero Python runtime needed)",
     openskydive: true,
     closedMac: true,
     openMac: false,
   },
   {
-    feature: "Windows UI Automation grounding + Win32 Esc x2 killswitch",
+    capability: "Windows UI Automation grounding + Win32 Esc x2 killswitch",
     openskydive: true,
     closedMac: false,
     openMac: false,
@@ -113,370 +79,485 @@ const COMPARISON = [
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-[#F6F8FB] text-[#0A1628]">
-      {/* Navigation */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE4F0] bg-[#F6F8FB]/90 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-6 h-16 flex items-center justify-between">
-          <a href="#" className="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
-            <span className="h-7 w-7 rounded-lg bg-[#0264E0] text-white flex items-center justify-center font-display font-bold text-[14px]">
-              OS
-            </span>
-            <span className="font-display text-[17px] font-semibold tracking-tight">
-              OpenSkydive
-            </span>
-          </a>
-
-          <nav className="hidden lg:flex items-center gap-7 text-[14px] text-[#42546D] whitespace-nowrap">
-            <a href="#everywhere" className="hover:text-[#0A1628] transition-colors">
-              Available everywhere
-            </a>
-            <a href="#models" className="hover:text-[#0A1628] transition-colors">
-              Any model
-            </a>
-            <a href="#windows" className="hover:text-[#0A1628] transition-colors">
-              Windows architecture
-            </a>
-            <a href="#compare" className="hover:text-[#0A1628] transition-colors">
-              Compare
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
+    <div className="min-h-screen bg-[#f5f6f8] text-[#101318]">
+      {/* 1. Sky on top: transparent navbar + hero fading smoothly into #f5f6f8 cool paper */}
+      <div className="hero-sky">
+        <header className="sticky top-0 z-40 backdrop-blur-md bg-[#3d6fa8]/45 border-b border-white/15">
+          <div className="mx-auto max-w-[1060px] px-6 h-16 flex items-center justify-between gap-4">
             <a
-              href={REPO_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-[#C2CFE2] bg-white hover:bg-[#EDF3FC] px-3.5 py-2 text-[13px] font-medium text-[#0A1628] transition-colors"
+              href="#"
+              className="flex items-center gap-2.5 shrink-0 whitespace-nowrap text-white"
             >
-              GitHub
+              <span className="h-7 w-7 rounded-[9px] bg-white/18 border border-white/30 backdrop-blur-sm flex items-center justify-center font-editorial text-[16px] leading-none">
+                O
+              </span>
+              <span className="font-editorial text-[21px] tracking-[-0.02em] leading-none">
+                OpenSkydive
+              </span>
             </a>
-            <a
-              href={RELEASES_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0264E0] hover:bg-[#004EB3] px-3.5 py-2 text-[13px] font-semibold text-white transition-colors"
-            >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              Download for Windows
-            </a>
+
+            <nav className="hidden md:flex items-center gap-6 text-[13.5px] text-white/85 whitespace-nowrap">
+              <a href="#features" className="hover:text-white transition-colors">
+                Features
+              </a>
+              <a href="#everywhere" className="hover:text-white transition-colors">
+                Everywhere
+              </a>
+              <a href="#compare" className="hover:text-white transition-colors">
+                Compare
+              </a>
+              <a href="#install" className="hover:text-white transition-colors">
+                Install
+              </a>
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+              <a
+                href={REPO_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-2 text-[13px] font-medium text-white backdrop-blur-sm transition-colors"
+              >
+                GitHub
+              </a>
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-white/92 px-3.5 py-2 text-[13px] font-medium text-[#101318] shadow-sm transition-all active:scale-[0.98]"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                Download
+              </a>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Hero Section */}
-      <section className="sky-horizon border-b border-[#DCE4F0]">
-        <div className="mx-auto max-w-6xl px-6 pt-14 pb-20">
-          <div className="max-w-4xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#C2CFE2] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#0A1628] mb-6">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-              Open source (Apache 2.0) for Windows 10 & 11 - Live in Europe, India, Asia, and everywhere
+        {/* Hero */}
+        <section className="mx-auto max-w-[1060px] px-6 pt-10 sm:pt-14 pb-12">
+          <div className="max-w-[840px] mx-auto text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white/18 border border-white/30 backdrop-blur-md px-3.5 py-1.5 text-[12.5px] font-medium text-white mb-5 shadow-xs">
+              <span className="h-2 w-2 rounded-full bg-[#ffd3b8]" />
+              Open source on Windows 10 &amp; 11 · Europe, India, Asia &amp; everywhere
             </div>
 
-            <h1 className="font-display text-[40px] sm:text-[52px] font-bold tracking-[-0.03em] leading-[1.08] text-[#0A1628] max-w-3xl">
-              Talk to your Windows PC. Watch any model drive it live.
+            <h1 className="font-editorial hero-text-shadow text-[44px] sm:text-[62px] leading-[1.06] text-white">
+              Talk to your Windows PC.
+              <br />
+              Watch any model{" "}
+              <span className="sunrise-text italic pb-1 inline-block">
+                drive it live.
+              </span>
             </h1>
 
-            <p className="mt-5 text-[18px] leading-[1.6] text-[#42546D] max-w-2xl">
-              OpenSkydive is the open-source, Windows-native alternative to closed macOS screen agents.
-              Stream your screen and Windows UI Automation tree to OpenRouter, Gemini, Claude, OpenAI,
-              or a local Ollama model with zero waitlist and zero Python setup.
+            <p className="mt-4 text-[15.5px] sm:text-[16.5px] leading-[1.6] text-white/92 hero-text-shadow max-w-[540px] mx-auto">
+              The open-source, Windows-native voice and screen agent. Bring OpenRouter,
+              Gemini, Claude, OpenAI, or local Ollama with zero Mac tax and zero waitlist.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3">
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <a
                 href={RELEASES_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#0264E0] hover:bg-[#004EB3] px-5 py-3 text-[15px] font-semibold text-white shadow-sm transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-white/94 px-5 py-3 text-[14.5px] font-medium text-[#101318] shadow-[0_10px_30px_-10px_rgba(16,22,34,0.35)] transition-all active:scale-[0.98]"
               >
-                <Download className="h-4 w-4" />
-                Download Windows Installer (.exe)
+                <Download className="h-4 w-4 shrink-0" />
+                Download for Windows (.exe)
               </a>
               <a
                 href={REPO_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl border border-[#C2CFE2] bg-white hover:bg-[#F0F5FC] px-5 py-3 text-[15px] font-medium text-[#0A1628] transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-white/16 hover:bg-white/24 border border-white/30 backdrop-blur-md px-5 py-3 text-[14.5px] font-medium text-white transition-all active:scale-[0.98]"
               >
-                <Terminal className="h-4 w-4 text-[#42546D]" />
-                Read the Rust source
+                <Terminal className="h-4 w-4 shrink-0" />
+                View Rust source
               </a>
             </div>
           </div>
 
-          {/* Interactive Windows Desktop Stage Demo */}
-          <div className="mt-12">
+          {/* Interactive Daylight Windows Desktop + True-Dark Notch */}
+          <div className="mt-9">
             <InteractiveStageDemo />
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      {/* Available Everywhere Section */}
-      <section id="everywhere" className="mx-auto max-w-6xl px-6 py-20 border-b border-[#DCE4F0]">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-          <div className="lg:col-span-5">
-            <div className="inline-flex items-center gap-2 text-[13px] font-medium text-[#0264E0] mb-3">
-              <Globe2 className="h-4 w-4" />
-              Zero geo-fencing. Zero macOS tax.
-            </div>
-            <h2 className="font-display text-[32px] sm:text-[38px] font-bold tracking-[-0.025em] leading-[1.12]">
-              Available in Europe, India, Asia, and everywhere else today.
+      {/* 2. Four Pastel-Framed Feature Cards (Peach, Mint, Sky, Sand + floating white pebbles) */}
+      <section id="features" className="mx-auto max-w-[1060px] px-6 py-20">
+        <Reveal>
+          <div className="max-w-[620px]">
+            <span className="kicker-pill mb-4">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#d97757]" />
+              Built natively for Windows
+            </span>
+            <h2 className="font-editorial text-[38px] sm:text-[48px] leading-[1.08] text-[#101318]">
+              Calm on your desk. Fast under the hood.
             </h2>
-            <p className="mt-4 text-[16px] leading-[1.65] text-[#42546D]">
-              Most desktop AI launches ship on macOS first and gate regions behind US-only rollouts.
-              Because OpenSkydive is open source and runs natively on Windows with your own API key or
-              local GPU, nobody can lock your country or operating system out.
+            <p className="mt-3 text-[15.5px] text-[#4f5661] max-w-[520px]">
+              One Rust binary with Windows UI Automation grounding, offline voice recognition,
+              and a deterministic safety gate before every click.
             </p>
-            <div className="mt-6 rounded-xl border border-[#DCE4F0] bg-white p-4 font-mono text-[12px] text-[#0A1628]">
-              <div className="text-[#64748B] mb-1"># Check availability in your region</div>
-              <div>status: OPEN_SOURCE_EVERYWHERE</div>
-              <div>platforms: Windows 10, Windows 11 (x64)</div>
-              <div>waitlist: 0 days</div>
-            </div>
           </div>
-
-          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {REGIONS.map((region) => (
-              <div
-                key={region.name}
-                className="rounded-2xl border border-[#DCE4F0] bg-white p-5 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-display text-[19px] font-semibold text-[#0A1628] leading-snug">
-                      {region.name}
-                    </h3>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800 shrink-0 whitespace-nowrap">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      {region.tag}
-                    </span>
-                  </div>
-                  <p className="mt-2.5 text-[14px] leading-[1.6] text-[#42546D]">
-                    {region.detail}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Any Model Section */}
-      <section id="models" className="mx-auto max-w-6xl px-6 py-20 border-b border-[#DCE4F0]">
-        <div className="max-w-2xl">
-          <h2 className="font-display text-[32px] sm:text-[38px] font-bold tracking-[-0.025em] leading-[1.12]">
-            One string picks any cloud or local model.
-          </h2>
-          <p className="mt-3 text-[16px] leading-[1.6] text-[#42546D]">
-            No proprietary vendor SDKs. OpenSkydive talks directly over streaming HTTP SSE so you can
-            switch models whenever a faster or cheaper vision model drops.
-          </p>
-        </div>
-
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {MODEL_STRINGS.map((m) => (
-            <div
-              key={m.spec}
-              className="rounded-xl border border-[#DCE4F0] bg-white p-4 flex flex-col justify-between"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[14px] font-semibold text-[#0A1628]">{m.vendor}</span>
-                <KeyRound className="h-3.5 w-3.5 text-[#64748B]" />
-              </div>
-              <code className="mt-2.5 block rounded-lg bg-[#F1F5FA] px-2.5 py-2 font-mono text-[12px] text-[#0264E0] break-all">
-                {m.spec}
-              </code>
-              <p className="mt-2.5 text-[12px] text-[#42546D]">{m.note}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Windows Native Engineering Section */}
-      <section id="windows" className="mx-auto max-w-6xl px-6 py-20 border-b border-[#DCE4F0]">
-        <div className="max-w-2xl">
-          <h2 className="font-display text-[32px] sm:text-[38px] font-bold tracking-[-0.025em] leading-[1.12]">
-            Engineered natively for Windows, not ported as an afterthought.
-          </h2>
-          <p className="mt-3 text-[16px] leading-[1.6] text-[#42546D]">
-            Built in pure Rust and Tauri v2 so the entire desktop runtime ships as one fast installer.
-          </p>
-        </div>
+        </Reveal>
 
         <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="flex gap-4">
-            <div className="h-10 w-10 rounded-xl bg-[#E7F1FF] text-[#0264E0] flex items-center justify-center shrink-0">
-              <Monitor className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-[16px] font-semibold text-[#0A1628]">
-                Multi-monitor DPI v2 & capture-excluded overlays
-              </h3>
-              <p className="mt-1.5 text-[14px] leading-[1.6] text-[#42546D]">
-                Coordinates map cleanly across mixed-scaling monitors via Win32 VIRTUALDESK, while
-                WDA_EXCLUDEFROMCAPTURE keeps OpenSkydive&apos;s own pointer and HUD completely invisible
-                to the AI&apos;s screenshots.
-              </p>
-            </div>
-          </div>
+          {/* Card 1: PEACH - Available Everywhere */}
+          <Reveal>
+            <article className="wb-card wb-card-interactive p-5 flex flex-col h-full">
+              <div className="pastel-peach rounded-[16px] p-5 min-h-[200px] flex flex-col justify-center gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[
+                    ["Europe", "Local / EU ready"],
+                    ["India", "Zero USD lock-in"],
+                    ["Asia-Pacific", "Low-latency BYOK"],
+                    ["Offline PC", "Ollama + Parakeet"],
+                  ].map(([region, sub]) => (
+                    <div key={region} className="pebble px-3 py-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12.5px] font-medium text-[#101318]">
+                          {region}
+                        </span>
+                        <span className="h-2 w-2 rounded-full bg-[#1f9d48]" />
+                      </div>
+                      <div className="text-[11px] text-[#7c828c] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
-          <div className="flex gap-4">
-            <div className="h-10 w-10 rounded-xl bg-[#E7F1FF] text-[#0264E0] flex items-center justify-center shrink-0">
-              <Cpu className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-[16px] font-semibold text-[#0A1628]">
-                Windows UI Automation grounding
-              </h3>
-              <p className="mt-1.5 text-[14px] leading-[1.6] text-[#42546D]">
-                Every frame is paired with a compact IUIAutomation control tree so even small local
-                models click exact buttons and inputs. Password fields are automatically redacted and
-                Administrator (UIPI) windows are detected upfront.
-              </p>
-            </div>
-          </div>
+              <div className="pt-5 px-1 flex-1 flex flex-col">
+                <div
+                  className="h-9 w-9 rounded-xl flex items-center justify-center mb-3.5"
+                  style={{
+                    backgroundColor: "rgba(217, 119, 87, 0.14)",
+                    border: "1px solid rgba(217, 119, 87, 0.30)",
+                    color: "#b4532f",
+                  }}
+                >
+                  <Globe2 className="h-4 w-4" />
+                </div>
+                <h3 className="font-editorial text-[26px] leading-[1.15] text-[#101318]">
+                  Available everywhere, because it is open source
+                </h3>
+                <p className="mt-2 text-[14.5px] text-[#4f5661]">
+                  No US-only beta and no macOS requirement. Run OpenSkydive today across
+                  Europe, India, Asia, and air-gapped Windows workstations.
+                </p>
+              </div>
+            </article>
+          </Reveal>
 
-          <div className="flex gap-4">
-            <div className="h-10 w-10 rounded-xl bg-[#E7F1FF] text-[#0264E0] flex items-center justify-center shrink-0">
-              <Shield className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-[16px] font-semibold text-[#0A1628]">
-                Dry-Run by default, PowerShell guardrails & Esc x2 killswitch
-              </h3>
-              <p className="mt-1.5 text-[14px] leading-[1.6] text-[#42546D]">
-                Dry-Run previews every move on the live Stage overlay before you enable Drive mode.
-                A dedicated Win32 WH_KEYBOARD_LL / WH_MOUSE_LL hook thread halts on double-Esc and
-                pauses the instant you move your physical mouse.
-              </p>
-            </div>
-          </div>
+          {/* Card 2: MINT - Any Model */}
+          <Reveal delayMs={80}>
+            <article className="wb-card wb-card-interactive p-5 flex flex-col h-full">
+              <div className="pastel-mint rounded-[16px] p-5 min-h-[200px] flex flex-col justify-center gap-2">
+                {[
+                  ["openrouter:google/gemini-2.5-flash", "200+ models"],
+                  ["anthropic:claude-sonnet-4-20250514", "Direct SSE"],
+                  ["ollama:qwen2.5vl:7b", "100% local GPU"],
+                ].map(([spec, badge]) => (
+                  <div
+                    key={spec}
+                    className="pebble px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <code className="font-mono text-[11.5px] text-[#101318] truncate">
+                      {spec}
+                    </code>
+                    <span className="shrink-0 rounded-md bg-[#eceef2] px-2 py-0.5 text-[10.5px] font-medium text-[#4f5661]">
+                      {badge}
+                    </span>
+                  </div>
+                ))}
+              </div>
 
-          <div className="flex gap-4">
-            <div className="h-10 w-10 rounded-xl bg-[#E7F1FF] text-[#0264E0] flex items-center justify-center shrink-0">
-              <Mic className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-[16px] font-semibold text-[#0A1628]">
-                Built-in offline WASAPI voice recognition
-              </h3>
-              <p className="mt-1.5 text-[14px] leading-[1.6] text-[#42546D]">
-                Hold Alt + Space anywhere on Windows and speak naturally. Bundled Parakeet TDT v3 and
-                Whisper Large v3 Turbo transcribe locally on your PC and dispatch commands directly to
-                OpenSkydive.
-              </p>
-            </div>
-          </div>
+              <div className="pt-5 px-1 flex-1 flex flex-col">
+                <div
+                  className="h-9 w-9 rounded-xl flex items-center justify-center mb-3.5"
+                  style={{
+                    backgroundColor: "rgba(31, 157, 72, 0.14)",
+                    border: "1px solid rgba(31, 157, 72, 0.30)",
+                    color: "#1f9d48",
+                  }}
+                >
+                  <Cpu className="h-4 w-4" />
+                </div>
+                <h3 className="font-editorial text-[26px] leading-[1.15] text-[#101318]">
+                  Swap any vision model with one string
+                </h3>
+                <p className="mt-2 text-[14.5px] text-[#4f5661]">
+                  Thin streaming HTTP adapters with zero vendor SDK bloat. Switch between
+                  OpenRouter, Gemini, Claude, OpenAI, Ollama, LM Studio, or offline Demo mode.
+                </p>
+              </div>
+            </article>
+          </Reveal>
+
+          {/* Card 3: SKY - Native Windows UIA & Offline Voice */}
+          <Reveal>
+            <article className="wb-card wb-card-interactive p-5 flex flex-col h-full">
+              <div className="pastel-sky rounded-[16px] p-5 min-h-[200px] flex flex-col justify-center gap-2.5">
+                <div className="pebble px-3.5 py-3">
+                  <div className="flex items-center justify-between text-[11px] text-[#7c828c] font-mono">
+                    <span>IUIAutomation + DPI v2</span>
+                    <span className="text-[#1f9d48]">14ms</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                    <span className="rounded-md bg-[#eceef2] px-2 py-1 text-[#101318]">
+                      [Edit &quot;Search&quot; @(412, 88)]
+                    </span>
+                    <span className="rounded-md bg-[#eceef2] px-2 py-1 text-[#101318]">
+                      [Button &quot;New Tab&quot; @(760, 44)]
+                    </span>
+                  </div>
+                </div>
+                <div className="pebble px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+                  <span className="inline-flex items-center gap-2 text-[#101318] font-medium">
+                    <Mic className="h-3.5 w-3.5 text-[#3d6fa8]" />
+                    WASAPI + Parakeet TDT v3
+                  </span>
+                  <span className="font-mono text-[11px] text-[#7c828c]">Alt + Space</span>
+                </div>
+              </div>
+
+              <div className="pt-5 px-1 flex-1 flex flex-col">
+                <div
+                  className="h-9 w-9 rounded-xl flex items-center justify-center mb-3.5"
+                  style={{
+                    backgroundColor: "rgba(61, 111, 168, 0.14)",
+                    border: "1px solid rgba(61, 111, 168, 0.30)",
+                    color: "#3d6fa8",
+                  }}
+                >
+                  <Layers className="h-4 w-4" />
+                </div>
+                <h3 className="font-editorial text-[26px] leading-[1.15] text-[#101318]">
+                  Grounded in real Windows controls &amp; local voice
+                </h3>
+                <p className="mt-2 text-[14.5px] text-[#4f5661]">
+                  Every frame pairs with Windows UI Automation coordinates while redacting
+                  password fields and excluding OpenSkydive&apos;s own overlays from capture.
+                </p>
+              </div>
+            </article>
+          </Reveal>
+
+          {/* Card 4: SAND - Safety Gate & Killswitch */}
+          <Reveal delayMs={80}>
+            <article className="wb-card wb-card-interactive p-5 flex flex-col h-full">
+              <div className="pastel-sand rounded-[16px] p-5 min-h-[200px] flex flex-col justify-center gap-2.5">
+                <div className="pebble px-3.5 py-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-[#c62828]">
+                      Blocked by Windows Safety Gate
+                    </div>
+                    <code className="font-mono text-[11px] text-[#4f5661] block truncate mt-0.5">
+                      Remove-Item -Recurse -Force
+                    </code>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-[#fef2f2] border border-[#fecaca] px-2 py-0.5 font-mono text-[10.5px] text-[#c62828]">
+                    DENY
+                  </span>
+                </div>
+                <div className="pebble px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+                  <span className="text-[#101318] font-medium">
+                    Global Win32 Killswitch
+                  </span>
+                  <kbd className="rounded-md bg-[#eceef2] border border-[#101622]/12 px-2 py-0.5 font-mono text-[11px] text-[#101318]">
+                    Esc x2
+                  </kbd>
+                </div>
+              </div>
+
+              <div className="pt-5 px-1 flex-1 flex flex-col">
+                <div
+                  className="h-9 w-9 rounded-xl flex items-center justify-center mb-3.5"
+                  style={{
+                    backgroundColor: "rgba(180, 125, 38, 0.14)",
+                    border: "1px solid rgba(180, 125, 38, 0.30)",
+                    color: "#9a6518",
+                  }}
+                >
+                  <Shield className="h-4 w-4" />
+                </div>
+                <h3 className="font-editorial text-[26px] leading-[1.15] text-[#101318]">
+                  Dry-Run by default, instant halt on double-Esc
+                </h3>
+                <p className="mt-2 text-[14.5px] text-[#4f5661]">
+                  Preview plans on your real desktop before granting Drive access. Touch your
+                  mouse or keyboard anytime to auto-pause via Win32 low-level hooks.
+                </p>
+              </div>
+            </article>
+          </Reveal>
         </div>
       </section>
 
-      {/* Comparison Table */}
-      <section id="compare" className="mx-auto max-w-6xl px-6 py-20 border-b border-[#DCE4F0]">
-        <div className="max-w-2xl mb-8">
-          <h2 className="font-display text-[32px] sm:text-[38px] font-bold tracking-[-0.025em] leading-[1.12]">
-            How OpenSkydive compares
-          </h2>
-        </div>
+      {/* 3. Global Availability Section (Europe, India, Asia, Everywhere) */}
+      <section id="everywhere" className="mx-auto max-w-[1060px] px-6 py-16">
+        <Reveal>
+          <div className="wb-card p-7 sm:p-10">
+            <div className="max-w-[600px]">
+              <span className="kicker-pill mb-4">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#1f9d48]" />
+                Zero geo-blocking
+              </span>
+              <h2 className="font-editorial text-[36px] sm:text-[46px] leading-[1.08] text-[#101318]">
+                Ready in Europe, India, Asia, and everywhere else today.
+              </h2>
+              <p className="mt-3 text-[15px] text-[#4f5661]">
+                Closed desktop agents roll out to US Mac users first and leave everyone else
+                on a waitlist. OpenSkydive is Apache 2.0 and runs directly on Windows with
+                whatever model you choose.
+              </p>
+            </div>
 
-        <div className="overflow-x-auto rounded-2xl border border-[#DCE4F0] bg-white">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#DCE4F0] bg-[#F8FAFD] text-[13px] font-semibold text-[#0A1628]">
-                <th className="py-3.5 px-5">Capability</th>
-                <th className="py-3.5 px-5 text-[#0264E0]">OpenSkydive</th>
-                <th className="py-3.5 px-5 text-[#64748B]">Closed macOS Agents</th>
-                <th className="py-3.5 px-5 text-[#64748B]">macOS-only OSS Agents</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DCE4F0] text-[14px]">
-              {COMPARISON.map((row) => (
-                <tr key={row.feature}>
-                  <td className="py-3.5 px-5 font-medium text-[#0A1628]">{row.feature}</td>
-                  <td className="py-3.5 px-5">
-                    {row.openskydive ? (
-                      <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
-                        <Check className="h-4 w-4" /> Yes
+            <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {REGIONS.map((r) => (
+                <div
+                  key={r.name}
+                  className="rounded-2xl bg-[#f5f6f8] border border-[#101622]/[0.08] p-4 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-editorial text-[21px] text-[#101318] leading-tight">
+                        {r.name}
+                      </h3>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#1f9d48]/12 px-2 py-0.5 text-[11px] font-medium text-[#1f9d48] shrink-0 whitespace-nowrap">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#1f9d48]" />
+                        {r.status}
                       </span>
-                    ) : (
-                      <X className="h-4 w-4 text-slate-400" />
-                    )}
-                  </td>
-                  <td className="py-3.5 px-5 text-[#64748B]">
-                    {row.closedMac ? (
-                      <Check className="h-4 w-4 text-slate-600" />
-                    ) : (
-                      <X className="h-4 w-4 text-slate-500" />
-                    )}
-                  </td>
-                  <td className="py-3.5 px-5 text-[#64748B]">
-                    {row.openMac ? (
-                      <Check className="h-4 w-4 text-slate-600" />
-                    ) : (
-                      <X className="h-4 w-4 text-slate-500" />
-                    )}
-                  </td>
-                </tr>
+                    </div>
+                    <p className="mt-2.5 text-[13.5px] leading-[1.55] text-[#4f5661]">
+                      {r.note}
+                    </p>
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+        </Reveal>
       </section>
 
-      {/* Final CTA + Build From Source */}
-      <section className="mx-auto max-w-6xl px-6 py-20">
-        <div className="rounded-3xl bg-[#0A1628] text-white p-8 sm:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 text-[13px] text-sky-300 font-medium mb-3">
-              <Lock className="h-4 w-4" />
-              Apache 2.0 Open Source
-            </div>
-            <h2 className="font-display text-[32px] sm:text-[40px] font-bold tracking-[-0.025em] leading-[1.1]">
-              Ready on Windows everywhere. Try Dry-Run in 60 seconds.
+      {/* 4. Honest Comparison Table */}
+      <section id="compare" className="mx-auto max-w-[1060px] px-6 py-16">
+        <Reveal>
+          <div className="max-w-[560px] mb-8">
+            <h2 className="font-editorial text-[36px] sm:text-[44px] leading-[1.08] text-[#101318]">
+              How OpenSkydive compares
             </h2>
-            <p className="mt-3 text-[15px] leading-[1.6] text-slate-300 max-w-xl">
-              Download the native Windows installer or build straight from the repository. No account,
-              no waitlist, and works offline out of the box with Demo mode or Ollama.
+            <p className="mt-2.5 text-[15px] text-[#4f5661]">
+              Designed from scratch for Windows desktops instead of wrapping a macOS-only flow.
             </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <a
-                href={RELEASES_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#0A1628] px-5 py-3 text-[14px] font-semibold transition-colors"
-              >
-                <Download className="h-4 w-4" />
-                Download OpenSkydive (.exe)
-              </a>
-              <a
-                href={REPO_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl border border-white/20 hover:bg-white/10 px-5 py-3 text-[14px] font-medium text-white transition-colors"
-              >
-                Star on GitHub
-              </a>
-            </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl bg-[#11223D] border border-white/10 p-5 font-mono text-[12px] text-sky-100 space-y-2 overflow-x-auto">
-            <div className="text-slate-400"># Build from source on Windows</div>
-            <div>git clone {REPO_URL}.git</div>
-            <div>cd openskydive/apps/desktop</div>
-            <div>npm install</div>
-            <div>npm run tauri dev</div>
+          <div className="wb-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#101622]/[0.09] bg-[#f5f6f8]/70 text-[13px] font-medium text-[#4f5661]">
+                    <th className="py-3.5 px-5">Capability</th>
+                    <th className="py-3.5 px-5 text-[#101318] font-semibold">OpenSkydive</th>
+                    <th className="py-3.5 px-5">Closed macOS Agents</th>
+                    <th className="py-3.5 px-5">macOS OSS Agents</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#101622]/[0.07] text-[14px]">
+                  {COMPARISON.map((row) => (
+                    <tr key={row.capability} className="hover:bg-[#f5f6f8]/50 transition-colors">
+                      <td className="py-3.5 px-5 text-[#101318] font-medium">
+                        {row.capability}
+                      </td>
+                      <td className="py-3.5 px-5">
+                        <span className="inline-flex items-center gap-1.5 text-[#1f9d48] font-medium">
+                          <Check className="h-4 w-4" />
+                          Yes
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-5 text-[#7c828c]">
+                        {row.closedMac ? (
+                          <Check className="h-4 w-4 text-[#4f5661]" />
+                        ) : (
+                          <X className="h-4 w-4 text-[#7c828c]" />
+                        )}
+                      </td>
+                      <td className="py-3.5 px-5 text-[#7c828c]">
+                        {row.openMac ? (
+                          <Check className="h-4 w-4 text-[#4f5661]" />
+                        ) : (
+                          <X className="h-4 w-4 text-[#7c828c]" />
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        </Reveal>
+      </section>
+
+      {/* 5. Closing Light-Mode Install CTA (Near-black primary button for strongest contrast) */}
+      <section id="install" className="mx-auto max-w-[1060px] px-6 pt-12 pb-20">
+        <Reveal>
+          <div className="wb-card p-8 sm:p-11 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7">
+              <span className="kicker-pill mb-4">Apache 2.0 · Single Windows installer</span>
+              <h2 className="font-editorial text-[36px] sm:text-[46px] leading-[1.08] text-[#101318]">
+                Try Dry-Run on your Windows PC in sixty seconds.
+              </h2>
+              <p className="mt-3 text-[15px] text-[#4f5661] max-w-[480px]">
+                No account, no subscription, and works offline right away with Demo mode or
+                Ollama. Upgrade to live Drive mode whenever you are ready.
+              </p>
+              <div className="mt-7 flex flex-wrap gap-3">
+                <a
+                  href={RELEASES_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#101318] hover:bg-[#1e232c] text-white px-5 py-3 text-[14px] font-medium shadow-sm transition-all active:scale-[0.98]"
+                >
+                  <Download className="h-4 w-4 shrink-0" />
+                  Download OpenSkydive (.exe)
+                </a>
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#eceef2] hover:bg-[#e3e6eb] text-[#101318] px-5 py-3 text-[14px] font-medium transition-colors"
+                >
+                  Star on GitHub
+                </a>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 pastel-peach rounded-2xl p-4">
+              <div className="pebble p-4 font-mono text-[12px] text-[#101318] space-y-1.5 overflow-x-auto">
+                <div className="text-[#7c828c]"># Build from source on Windows</div>
+                <div>git clone {REPO_URL}.git</div>
+                <div>cd openskydive/apps/desktop</div>
+                <div>npm install</div>
+                <div>npm run tauri dev</div>
+              </div>
+            </div>
+          </div>
+        </Reveal>
       </section>
 
       {/* Footer */}
-      <footer className="border-t border-[#DCE4F0] py-8">
-        <div className="mx-auto max-w-6xl px-6 flex flex-wrap items-center justify-between gap-4 text-[13px] text-[#64748B]">
-          <div>OpenSkydive for Windows - Apache 2.0 License</div>
+      <footer className="border-t border-[#101622]/[0.09] py-8">
+        <div className="mx-auto max-w-[1060px] px-6 flex flex-wrap items-center justify-between gap-4 text-[13px] text-[#7c828c]">
+          <div className="flex items-center gap-2">
+            <span className="font-editorial text-[17px] text-[#101318]">OpenSkydive</span>
+            <span>·</span>
+            <span>Windows 10 &amp; 11 · Apache 2.0</span>
+          </div>
           <div className="flex items-center gap-5">
-            <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-[#0A1628]">
+            <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-[#101318]">
               GitHub
             </a>
-            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="hover:text-[#0A1628]">
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="hover:text-[#101318]">
               Windows Releases
             </a>
           </div>
