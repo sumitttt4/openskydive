@@ -5,7 +5,7 @@ use crate::agent::capture::{
 use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
 use crate::agent::executor::{execute_command, AgentMode};
 use crate::agent::hooks::KillswitchState;
-use crate::agent::providers::{build_turn_context, stream_plan_turn, ProviderConfig};
+use crate::agent::providers::{build_turn_context, parse_model_spec, stream_plan_turn, ProviderConfig, ProviderVendor};
 use crate::agent::safety::{evaluate_command, SafetyAction, SafetyConfig, SafetyVerdict};
 use crate::agent::uia::inspect_window;
 use crate::storage::{AgentRunRecord, Storage};
@@ -167,6 +167,10 @@ pub fn spawn_agent_run(
     storage: Arc<Storage>,
     req: AgentRunRequest,
 ) -> Result<String> {
+    let (vendor, _) = parse_model_spec(&req.provider.model_spec)?;
+    if vendor == ProviderVendor::Demo && req.mode != AgentMode::DryRun {
+        anyhow::bail!("The scripted demo only supports Dry-Run. Select a vision model for live actions.");
+    }
     if runtime
         .running
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
