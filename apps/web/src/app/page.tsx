@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, AudioLines, Github, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
 const repo = "https://github.com/sumitttt4/openskydive";
@@ -22,6 +22,19 @@ const examples = [
 export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
+  const [installer, setInstaller] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("https://api.github.com/repos/sumitttt4/openskydive/releases/latest", { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(release => {
+        const asset = release?.assets?.find((item: { name: string }) =>
+          /x64.*setup\.exe$/i.test(item.name));
+        const url = asset?.browser_download_url;
+        if (!controller.signal.aborted && typeof url === "string" && url.startsWith(repo + "/releases/download/")) setInstaller(url);
+      }).catch(() => { /* Keep the releases link available offline or when rate limited. */ });
+    return () => controller.abort();
+  }, []);
   return (
     <main id="top">
       <header>
@@ -35,7 +48,7 @@ export default function Home() {
           <h1>Your desktop.<br/><em>Your model.</em></h1>
           <p>OpenSkydive is an open-source Windows assistant. Speak or type a task, preview each click, then let it work. Bring a vision model from OpenRouter, Gemini or OpenAI, or run one locally.</p>
           <div className="links">
-            <a className="primary" href={repo + "/releases"}><Download size={18}/>Windows releases</a>
+            <a className="primary" href={installer || repo + "/releases"}><Download size={18}/>{installer ? "Download Windows x64" : "Windows releases"}</a>
             <a href="#install">Setup guide ↓</a>
           </div>
         </div>
