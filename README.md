@@ -28,6 +28,24 @@ Speak or type what you want on Windows. OpenSkydive streams your screen and Wind
   - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
   - **Unbreakable Win32 Killswitch**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to halt immediately; move your mouse or press a key to auto-pause Drive mode.
 
+## Cloudflare Pages · openskydive.live
+
+The website in `apps/web` exports static files. The desktop app builds separately.
+
+For automatic builds, import this repository in Cloudflare Pages using Git integration. Choose the branch with these changes (`design/windows-task-preview` until merged, then `main`). Set the root directory to `apps/web`, the build command to `npm run build`, the output directory to `out` and `NODE_VERSION` to `22`. Use the project name `openskydive`. No API keys, Functions or Next.js runtime adapter are needed.
+
+For local preview with Node 22:
+
+```sh
+cd apps/web
+npm ci
+npm run preview
+```
+
+To publish manually from this directory, run `npx wrangler login` and `npm run deploy`. For a new Direct Upload project, first run `npx wrangler pages project create openskydive` and select the intended production branch. Use Git integration from the start if you want automatic builds. Wrangler uses the current branch for deployment, so a branch other than the configured production branch creates a preview.
+
+After the first deployment, open the Pages project's Custom domains panel and add `openskydive.live`. The apex domain must use Cloudflare nameservers in the same account. Verify the domain is active and HTTPS works. The production canonical URL is already configured in the web layout.
+
 ## Everyday use
 
 In Mission Control, load the offline demo for a first Dry-Run. For live tasks, choose a provider in Models, set its URL before entering a key and test the connection. Changing provider or URL clears the saved key. Use `lmstudio:your-model-id` or `openai-compatible:your-model-id` with your actual model ID. Custom servers need image input and streaming Chat Completions. A connection test alone cannot establish model compatibility.

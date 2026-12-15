@@ -1,26 +1,11 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Libertinus_Serif } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 
-const libertinusSerif = Libertinus_Serif({
-  subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
-  variable: "--font-serif",
-  adjustFontFallback: false,
-});
-
-const geist = Geist({
-  subsets: ["latin"],
-  variable: "--font-sans",
-});
-
-const geistMono = Geist_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
-});
-
 export const metadata: Metadata = {
+  metadataBase: new URL("https://openskydive.live"),
+  alternates: { canonical: "/" },
   title: "OpenSkydive for Windows - Open-source desktop agent",
   description:
     "Speak or type a Windows task, preview clicks and keystrokes in Dry-Run, and choose a local or cloud vision model.",
@@ -34,7 +19,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${libertinusSerif.variable} ${geist.variable} ${geistMono.variable}`}
+      className={`${GeistSans.variable} ${GeistMono.variable}`}
       style={{ colorScheme: "light" }}
     >
       <body className="antialiased">{children}</body>

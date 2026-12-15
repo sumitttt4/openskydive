@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+:root { --font-sans:var(--font-geist-sans); --font-mono:var(--font-geist-mono) }
+
 * { box-sizing:border-box }
 body { margin:0; color:#101316; background:#f2f1ed; --header:76px; font:15px/1.55 var(--font-sans),Arial,sans-serif }
 body::before {
