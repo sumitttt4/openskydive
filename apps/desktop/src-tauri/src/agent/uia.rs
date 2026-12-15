@@ -334,3 +334,6 @@ pub fn format_uia_hints(inspection: &WindowInspection, max_items: usize) -> Stri
     }
     lines.join("\n")
 }
+
+#[cfg(target_os = "windows")]
+pub(crate) use win_uia::is_process_elevated;

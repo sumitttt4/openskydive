@@ -1,0 +1,54 @@
+name: Check Live on Windows
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./apps/desktop/src-tauri -> target"
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Fetch bundled speech runtimes (sherpa-onnx + whisper.cpp)
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-runtimes.sh
+
+      - name: Verify runtimes are present
+        working-directory: apps/desktop/src-tauri/runtimes
+        shell: bash
+        run: |
+          test -f sherpa-onnx/sherpa-onnx-offline.exe
+          test -f whisper/whisper-cli.exe
+
+      - name: Check desktop and native code
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          npm test
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml

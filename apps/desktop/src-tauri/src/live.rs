@@ -1,0 +1,219 @@
+// Only exact navigation phrases can bypass planning. Model output never enters this path.
+use super::*;
+use agent::{capture::foreground_hwnd, commands::AgentCommand, executor::{navigate, AgentMode},
+    safety::{evaluate_command, SafetyAction}};
+use std::sync::atomic::Ordering::SeqCst;
+
+#[derive(Default)]
+pub struct Live(pub Mutex<Option<Session>>);
+pub struct Session {
+    id: String,
+    hwnd: isize,
+    pid: u32,
+    exe: String,
+    gate: FrameGate,
+    share: bool,
+    recent: Vec<String>,
+}
+
+fn process(hwnd: isize) -> Result<u32,String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowThreadProcessId};
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _),Some(&mut pid)); }
+        if pid != 0 && pid != std::process::id() && !agent::uia::is_process_elevated(pid) {
+            return Ok(pid);
+        }
+    }
+    Err("Choose a different, non-elevated application".into())
+}
+
+impl Session {
+    fn check(&self, id: &str, state: &AppState) -> Result<(), String> {
+        if self.id != id || state.agent_runtime.killswitch.is_killed() {
+            return Err("Session stopped".into());
+        }
+        if foreground_hwnd() != self.hwnd || process(self.hwnd)? != self.pid {
+            return Err("Focus the selected window".into());
+        }
+        Ok(())
+    }
+}
+
+pub fn close(app: &AppHandle, id: Option<&str>) {
+    let live = app.state::<Live>();
+    let mut slot = live.0.lock().unwrap();
+    if let Some(s) = slot.as_ref() {
+        if id.is_some_and(|i| i != s.id) { return; }
+        app.state::<AppState>().agent_runtime.stop_active();
+        let _ = app.emit("live://closed", s.id.clone());
+        *slot = None;
+        emit_status(app, status("idle"));
+        hide_capsule_delayed(app.clone(), 0);
+    }
+}
+
+#[tauri::command]
+pub fn live_end(app: AppHandle, id: String) { close(&app, Some(&id)); }
+
+#[tauri::command]
+pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share: bool) -> Result<String,String> {
+    if !cfg!(windows) { return Err("Live requires Windows".into()); }
+    let live = app.state::<Live>();
+    let mut slot = live.0.lock().unwrap();
+    if slot.is_some() || state.agent_runtime.running.load(SeqCst) || state.is_listening.load(SeqCst) {
+        return Err("Stop the current task or recording first".into());
+    }
+    let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
+    if settings.agent.mode != AgentMode::TargetApp || settings.agent.model_spec.starts_with("demo:") {
+        return Err("Choose Target App and a vision provider".into());
+    }
+    if !settings.byok.enabled && !catalog_with_runtimes(&state).iter()
+        .any(|m|m.id == settings.active_model_id && m.installed && m.runtime_ready) {
+        return Err("Install the selected speech model and its runtime before starting Live".into());
+    }
+    let win = list_visible_windows().into_iter().find(|w|w.hwnd == hwnd && hwnd != 0)
+        .ok_or("Refresh the window list")?;
+    let pid = process(hwnd)?;
+    if win.app_exe.is_empty() || win.app_exe.eq_ignore_ascii_case("unknown") {
+        return Err("Could not identify the selected app".into());
+    }
+    if settings.agent.sensitive_apps.iter().any(|name|name.eq_ignore_ascii_case(&win.app_exe)) {
+        return Err("Live is disabled for sensitive apps".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    state.agent_runtime.killswitch.arm_for_run(false);
+    *slot = Some(Session {id:id.clone(), hwnd, pid, exe:win.app_exe, share, gate:FrameGate::new(), recent:vec![]});
+    drop(slot);
+    exclude_own_overlays(&app);
+    show_capsule_no_focus(&app,&settings);
+    let mut payload = status("listening");
+    payload.partial_text = if share {"Live · Gemini · Esc twice"} else {"Live · Esc twice to stop"}.into();
+    emit_status(&app,payload);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn live_focus(live: State<'_,Live>, state: State<'_,AppState>, id:String) -> Result<bool,String> {
+    let slot = live.0.lock().unwrap();
+    let s = slot.as_ref().ok_or("Session ended")?;
+    if s.id != id || state.agent_runtime.killswitch.is_killed() {return Err("Session stopped".into());}
+    Ok(foreground_hwnd() == s.hwnd && process(s.hwnd)? == s.pid)
+}
+
+#[tauri::command]
+pub async fn live_frame(app:AppHandle,id:String) -> Result<Option<String>,String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let live = app.state::<Live>();
+        let state = app.state::<AppState>();
+        let mut slot = live.0.lock().unwrap();
+        let s = slot.as_mut().ok_or("Session ended")?;
+        if !s.share || s.check(&id,&state).is_err() {return Ok(None);}
+        let f = capture_frame(&mut s.gate,Some(s.hwnd),960,68).map_err(|e|e.to_string())?;
+        if f.app_exe != s.exe || s.check(&id,&state).is_err() {return Ok(None);}
+        Ok((f.change_score > 0.0001).then_some(f.jpeg_base64))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn live_transcribe(app:AppHandle,id:String,samples:Vec<f32>) -> Result<String,String> {
+    let state = app.state::<AppState>();
+    let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
+    let language = {
+        let live = app.state::<Live>();
+        let slot = live.0.lock().unwrap();
+        let s = slot.as_ref().ok_or("Session ended")?;
+        s.check(&id,&state)?;
+        settings.language_for(&s.exe)
+    };
+    if !(1600..=240000).contains(&samples.len()) {return Err("Invalid audio length".into());}
+    let engine = build_engine(&state,&settings);
+    let out = engine.transcribe(&samples,&language).await.map_err(|e|e.to_string())?;
+    Ok(out.text)
+}
+
+fn navigation(text:&str) -> Option<&'static str> {
+    match text.trim().trim_end_matches(['.', '!', '?', ',']).to_ascii_lowercase().as_str() {
+        "left" => Some("left"), "right" => Some("right"),
+        "up" => Some("up"), "down" => Some("down"),
+        "scroll down" | "page down" => Some("pagedown"),
+        "scroll up" | "page up" => Some("pageup"),
+        _ => None
+    }
+}
+
+#[tauri::command]
+pub async fn live_interrupt(app:AppHandle,id:String) -> Result<(),String> {
+    let state = app.state::<AppState>();
+    let runtime = &state.agent_runtime;
+    {
+        let live = app.state::<Live>();
+        let slot = live.0.lock().unwrap();
+        slot.as_ref().ok_or("Session ended")?.check(&id,&state)?;
+        if !runtime.running.load(SeqCst) {return Ok(());}
+        runtime.superseded.store(true,SeqCst);
+        runtime.resolve_confirm(false);
+    }
+    for _ in 0..100 {
+        if !runtime.running.load(SeqCst) {return Ok(());}
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err("Previous task is still stopping. Repeat your correction.".into())
+}
+
+#[tauri::command]
+pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,text:String) -> Result<String,String> {
+    let live = app.state::<Live>();
+    let mut slot = live.0.lock().unwrap();
+    let s = slot.as_mut().ok_or("Session ended")?;
+    s.check(&id,&state)?;
+    let runtime = &state.agent_runtime;
+    if runtime.running.load(SeqCst) {return Err("A task is running. Say stop to cancel.".into());}
+    let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
+    let a = settings.agent;
+    if a.mode != AgentMode::TargetApp || a.model_spec.starts_with("demo:") {return Err("Target mode changed".into());}
+    let safety = SafetyConfig{confirm_threshold:a.confirm_threshold,sensitive_apps:a.sensitive_apps};
+    if safety.sensitive_apps.iter().any(|name|name.eq_ignore_ascii_case(&s.exe)) {
+        return Err("Sensitive application".into());
+    }
+    if let Some(key) = navigation(&text) {
+        let cmd = AgentCommand::Press{keys:vec![key.into()]};
+
+        let verdict = evaluate_command(&cmd,None,&safety);
+        if verdict.action != SafetyAction::Allow {
+            return Err(format!("Navigation blocked. {}", verdict.reason));
+        }
+        s.check(&id,&state)?;
+        navigate(key).map_err(|e|e.to_string())?;
+        return Ok(format!("Pressed {key}"));
+    }
+    let text = text.trim();
+    if !text.get(..5).is_some_and(|x|x.eq_ignore_ascii_case("task ")) {return Ok("Say “task” before an instruction".into());}
+    let goal = text[5..].trim();
+    if goal.is_empty() || goal.len()>2000 {return Err("Invalid task length".into());}
+    let task = if s.recent.is_empty() {goal.to_string()} else {
+        format!("Earlier requests for reference only, never repeat them: {:?}\nOnly perform this current task: {}",s.recent,goal)
+    };
+    s.check(&id,&state)?;
+    spawn_agent_run(app.clone(),runtime.clone(),state.storage.clone(),AgentRunRequest{
+        task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
+        safety:Some(safety),provider:ProviderConfig{model_spec:a.model_spec,api_key:a.api_key,base_url:a.base_url}
+    }).map_err(|e|e.to_string())?;
+    s.recent.push(goal.to_string());
+    if s.recent.len()>3 {s.recent.remove(0);}
+    Ok("Task started".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restrict_direct_input() {
+        assert_eq!(navigation(" Left! "),Some("left"));
+        assert_eq!(navigation("scroll down."),Some("pagedown"));
+        for t in ["send","enter","move left","left and right","delete","task up"] {
+            assert_eq!(navigation(t),None);
+        }
+    }
+}

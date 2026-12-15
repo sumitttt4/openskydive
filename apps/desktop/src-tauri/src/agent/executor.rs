@@ -467,3 +467,22 @@ mod tests {
         assert!((my - 32798).abs() <= 40);
     }
 }
+
+// Navigation is already validated and has no coordinates. Avoid a screen grab and UIA walk.
+pub(crate) fn navigate(key: &str) -> Result<()> {
+    if !matches!(key, "left" | "right" | "up" | "down" | "pageup" | "pagedown") {
+        anyhow::bail!("Unsupported navigation key");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN,
+        };
+        for modifier in [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN] {
+            if unsafe { GetAsyncKeyState(modifier.0 as i32) } < 0 {
+                anyhow::bail!("Release modifier keys before navigating");
+            }
+        }
+    }
+    win_input::press_combo(&[key.to_string()])
+}

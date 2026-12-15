@@ -1,3 +1,4 @@
+mod live;
 mod connections;
 pub mod agent;
 pub mod audio;
@@ -222,6 +223,7 @@ fn hide_capsule_delayed(app: AppHandle, delay_ms: u64) {
         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         // A new dictation may have started while we were waiting; keep the overlay visible.
         if app.state::<AppState>().is_listening.load(Ordering::SeqCst)
+            || app.state::<live::Live>().0.lock().unwrap().is_some()
             || app.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
             return;
         }
@@ -377,6 +379,7 @@ fn disarm_cancel_key(app: &AppHandle) {
 }
 
 fn begin_capture(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    if app.state::<live::Live>().0.lock().unwrap().is_some() { return Ok(()); }
     if state.is_listening.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -1481,6 +1484,7 @@ fn agent_start_run(
     state: State<'_, AppState>,
     request: AgentRunRequest,
 ) -> Result<String, String> {
+    if app.state::<live::Live>().0.lock().unwrap().is_some() { return Err("End Live before starting a manual task".into()); }
     if request.task.trim().is_empty() {
         return Err("Enter or speak a task first.".into());
     }
@@ -1594,6 +1598,7 @@ pub fn run() {
             Some(vec!["--autostart"]),
         ))
         .manage(AppState::new())
+        .manage(live::Live::default())
         .manage(TrayHandles {
             pause_item: Mutex::new(None),
         })
@@ -1602,6 +1607,7 @@ pub fn run() {
             // "Open Dashboard" in the tray silently stops working.
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
+                    live::close(window.app_handle(), None);
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -1741,6 +1747,7 @@ pub fn run() {
             open_project_url,
             start_mic_test,
             stop_mic_test,
+            live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::live_transcribe, live::live_dispatch,
             agent_start_run,
             agent_stop_run,
             agent_resume_run,

@@ -1,3 +1,4 @@
+import {LivePanel} from "./LivePanel"
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -439,6 +440,7 @@ export function SkydiveDashboard({
               </div>
             )}
 
+            {settings.agent.mode==="target_app" && <LivePanel hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
             {/* Command Bar */}
             <form
               onSubmit={(e) => {

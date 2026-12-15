@@ -91,6 +91,7 @@ pub struct StageOverlayEvent {
 pub struct AgentRuntime {
     pub killswitch: Arc<KillswitchState>,
     pub running: AtomicBool,
+    pub superseded: AtomicBool,
     pub pending_confirm: Mutex<Option<oneshot::Sender<bool>>>,
     pub active_run_id: Mutex<Option<String>>,
 }
@@ -100,9 +101,14 @@ impl AgentRuntime {
         Self {
             killswitch: KillswitchState::new(),
             running: AtomicBool::new(false),
+            superseded: AtomicBool::new(false),
             pending_confirm: Mutex::new(None),
             active_run_id: Mutex::new(None),
         }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.superseded.load(Ordering::SeqCst) || self.killswitch.is_killed()
     }
 
     pub fn stop_active(&self) {
@@ -183,6 +189,7 @@ pub fn spawn_agent_run(
     }
 
     // Arm before handing off so a prompt Stop cannot be lost during startup.
+    runtime.superseded.store(false, Ordering::SeqCst);
     runtime.killswitch.arm_for_run(req.mode == AgentMode::Drive);
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
@@ -227,14 +234,14 @@ async fn run_loop(
 
     'turns: for turn in 1..=max_turns {
         last_turn = turn;
-        if runtime.killswitch.is_killed() {
+        if runtime.cancelled() {
             final_status = "killed".into();
             final_summary = "Stopped by killswitch (double-Esc or Stop)".into();
             break;
         }
 
         // Wait if paused by physical mouse/keyboard touch.
-        while runtime.killswitch.is_user_interrupted() && !runtime.killswitch.is_killed() {
+        while runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
             let _ = app.emit(
                 "agent://status",
                 AgentStatusEvent {
@@ -254,7 +261,7 @@ async fn run_loop(
             );
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
-        if runtime.killswitch.is_killed() {
+        if runtime.cancelled() {
             final_status = "killed".into();
             final_summary = "Stopped while paused".into();
             break;
@@ -289,10 +296,10 @@ async fn run_loop(
             if turn == 1 {
                 // Give the user time to focus the selected window without taking focus ourselves.
                 for _ in 0..50 {
-                    if foreground_hwnd() == hwnd || runtime.killswitch.is_killed() { break; }
+                    if foreground_hwnd() == hwnd || runtime.cancelled() { break; }
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 }
-                if runtime.killswitch.is_killed() {
+                if runtime.cancelled() {
                     final_status = "killed".into();
                     final_summary = "Stopped before target capture.".into();
                     break;
@@ -304,7 +311,7 @@ async fn run_loop(
                 break;
             }
         }
-        if runtime.killswitch.is_killed() {
+        if runtime.cancelled() {
             final_status = "killed".into();
             final_summary = "Stopped before capture.".into();
             break;
@@ -312,7 +319,7 @@ async fn run_loop(
         let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
         if captured.is_err() && target_hwnd.is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            if runtime.killswitch.is_killed() {
+            if runtime.cancelled() {
                 final_status = "killed".into();
                 final_summary = "Stopped during capture".into();
                 break;
@@ -413,7 +420,7 @@ async fn run_loop(
         loop {
             let chunk = match tokio::time::timeout(std::time::Duration::from_millis(150), rx.recv()).await {
                 Ok(value) => value,
-                Err(_) if !runtime.killswitch.is_killed() => continue,
+                Err(_) if !runtime.cancelled() => continue,
                 Err(_) => {
                     stream_handle.abort();
                     final_status = "killed".into();
@@ -427,7 +434,7 @@ async fn run_loop(
             };
 
             for item in parsed_lines {
-                if runtime.killswitch.is_killed() {
+                if runtime.cancelled() {
                     final_status = "killed".into();
                     final_summary = "Stopped by killswitch".into();
                     turn_done = true;
@@ -515,7 +522,7 @@ async fn run_loop(
                             if let Ok(mut slot) = runtime.pending_confirm.lock() {
                                 *slot = None;
                             }
-                            if !approved || runtime.killswitch.is_killed() {
+                            if !approved || runtime.cancelled() {
                                 feedback.push(format!("User declined '{}'", raw));
                                 let _ = app.emit(
                                     "agent://step",
@@ -604,7 +611,7 @@ async fn run_loop(
                             _ => {}
                         }
 
-                        if runtime.killswitch.is_killed() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd) {
+                        if runtime.cancelled() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd) {
                             stream_handle.abort();
                             final_status = "killed".into();
                             final_summary = "Run stopped or target lost focus before dispatch.".into();
