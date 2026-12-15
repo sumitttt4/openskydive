@@ -16,7 +16,26 @@ function lookup(route:string){
 export async function generateMetadata({params}:Props){
   const route=(await params).path.join("/");
   const {title,intro}=lookup(route);
-  return {title:title+" | OpenSkydive",description:intro,alternates:{canonical:"/"+route,types:{"application/rss+xml":"/feed.xml"}}};
+  const fullTitle=title+" | OpenSkydive";
+  return {
+    title:fullTitle,
+    description:intro,
+    alternates:{canonical:"/"+route,types:{"application/rss+xml":"/feed.xml"}},
+    openGraph:{
+      type:"website",
+      siteName:"OpenSkydive",
+      url:"/"+route,
+      title:fullTitle,
+      description:intro,
+      images:[{url:"/og.png",width:1200,height:630,alt:"OpenSkydive for Windows - Your desktop. Your model."}],
+    },
+    twitter:{
+      card:"summary_large_image",
+      title:fullTitle,
+      description:intro,
+      images:["/og.png"],
+    },
+  };
 }
 export default async function Page({params}:Props){
   const route=(await params).path.join("/");
