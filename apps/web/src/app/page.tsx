@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkflowLibrary } from "./WorkflowLibrary";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, AudioLines, Github, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
@@ -39,7 +40,7 @@ export default function Home() {
     <main id="top">
       <header>
         <a className="brand" href="#top"><span className="mark" />OpenSkydive</a>
-        <nav><a href="#demo">Demo</a><a href="#features">How it works</a><a href="#install">Setup</a></nav>
+        <nav><a href="#demo">Demo</a><a href="#features">How it works</a><a href="#workflows">Workflows</a><a href="#install">Setup</a></nav>
         <a className="source" href={repo}><Github size={17}/>GitHub <ArrowUpRight size={15}/></a>
       </header>
       <section className="hero">
@@ -92,6 +93,7 @@ export default function Home() {
           <article><Cpu/><h3>Connect a vision model for real tasks</h3><p>Choose Ollama, LM Studio, Claude, or a compatible server that accepts images and streams chat responses. Cloud models receive screen content even in Dry-Run. Provider fees may apply.</p></article>
         </div>
       </section>
+      <WorkflowLibrary />
       <footer><a href="#top">OpenSkydive ↑</a><a href={repo + "/blob/main/LICENSE"}>Apache 2.0</a></footer>
     </main>
   );
