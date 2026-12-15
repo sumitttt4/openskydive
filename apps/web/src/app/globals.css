@@ -5,9 +5,9 @@
 * { box-sizing:border-box }
 body { margin:0; color:#101316; background:#f2f1ed; --header:76px; font:15px/1.55 var(--font-sans),Arial,sans-serif }
 body::before {
-  content:""; position:absolute; inset:var(--header) 0 auto; height:clamp(110px,10vw,165px);
+  content:""; position:absolute; inset:0 0 auto; height:calc(var(--header) + clamp(110px,10vw,165px));
   pointer-events:none;
-  background:linear-gradient(180deg,#1547af 0%,#08388e 9%,#07529c 25%,#197bb2 41%,#75b3d0 57%,#c6dce4 72%,#e7ebea 86%,#f2f1ed 100%);
+  background:linear-gradient(180deg,#1547af 0%,#08388e 33%,#07529c 47%,#197bb2 58%,#75b3d0 70%,#c6dce4 81%,#e7ebea 91%,#f2f1ed 100%);
 }
 body::after {
   content:""; position:fixed; inset:0; pointer-events:none; z-index:2; opacity:.16;
@@ -15,7 +15,11 @@ body::after {
 main { position:relative; width:min(1200px,90%); margin:auto }
 header, nav, footer, a, .links, .voice, .bar, .status, .tabs, small { display:flex; align-items:center; gap:9px }
 header,footer,.bar { justify-content:space-between }
-header { height:var(--header) }
+header { height:var(--header); color:white }
+header a:hover { color:#d6efff }
+header .source { border-color:#ffffff73; background:#ffffff0d }
+header .source:hover { background:#ffffff24; color:white }
+header a:focus-visible { outline:2px solid white; outline-offset:4px }
 a { color:inherit; text-decoration:none; font-weight:550; font-size:14px; width:fit-content }
 a:hover { color:#bd410c }
 nav { gap:36px }
