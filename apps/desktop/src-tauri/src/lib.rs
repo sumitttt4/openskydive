@@ -689,7 +689,13 @@ fn finish_capture_and_transcribe(app: AppHandle) {
             ) {
                 emit_status(&app, error_status(err.to_string()));
             }
-            hide_capsule_delayed(app.clone(), 1600);
+            let companion = app.clone();
+            tauri::async_runtime::spawn(async move {
+                while companion.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                hide_capsule_delayed(companion, 1600);
+            });
             return;
         }
 
