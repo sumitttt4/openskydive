@@ -64,6 +64,13 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "OpenSkydive",
+    "homepage": "https://openskydive.live",
+    "copyright": "Copyright (c) 2026 OpenSkydive Contributors",
+    "license": "Apache-2.0",
+    "category": "Productivity",
+    "shortDescription": "Open-source voice and screen desktop assistant for Windows",
+    "longDescription": "Speak or type a Windows task, preview clicks and keystrokes in Dry-Run, and choose a local or cloud vision model.",
     "targets": [
       "nsis",
       "msi"
@@ -81,7 +88,13 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "compression": "zlib",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      },
+      "wix": {
+        "language": "en-US"
       }
     },
     "resources": [

@@ -22,7 +22,7 @@ export const posts=[
 ];
 export const pages:Record<string,[string,string,string[][]]>={
   download:["OpenSkydive for Windows","Download the Windows x64 installer directly from openskydive.live, or build from source.",[
-    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Current community builds are unsigned, so Windows SmartScreen may show a warning before first launch."],
+    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Until a trusted Windows code-signing certificate is configured, browsers and Windows SmartScreen may show an unknown publisher warning; if your browser flags the .exe, you can also use the standard .msi installer or verify the hash and build from source."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
   docs:["Documentation","Start with the offline demo, then connect a model and try your first workflow.",[]],
   "docs/getting-started":["Your first five minutes","You can try the interface without sharing a screenshot with a cloud provider.",[

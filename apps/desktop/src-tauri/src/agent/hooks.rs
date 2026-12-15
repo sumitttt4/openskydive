@@ -5,6 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Shared global killswitch and user-interruption state driven by Win32
 /// low-level keyboard and mouse hooks (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`).
 ///
+/// Hooks are installed only while an agent run or Live session is active and
+/// are unhooked as soon as the session ends so idle processes hold no hooks.
+///
 /// - Pressing `Esc` twice within 850ms triggers `killed = true` immediately.
 /// - Moving the physical mouse or pressing a physical key while `armed == true`
 ///   (Drive mode running) sets `user_interrupted = true` so the agent pauses.
@@ -15,6 +18,7 @@ pub struct KillswitchState {
     pub armed: AtomicBool,
     pub killed: AtomicBool,
     pub user_interrupted: AtomicBool,
+    live_active: AtomicBool,
     last_esc_ms: AtomicU64,
     last_mouse_x: std::sync::atomic::AtomicI32,
     last_mouse_y: std::sync::atomic::AtomicI32,
@@ -26,6 +30,7 @@ impl KillswitchState {
             armed: AtomicBool::new(false),
             killed: AtomicBool::new(false),
             user_interrupted: AtomicBool::new(false),
+            live_active: AtomicBool::new(false),
             last_esc_ms: AtomicU64::new(0),
             last_mouse_x: std::sync::atomic::AtomicI32::new(i32::MIN),
             last_mouse_y: std::sync::atomic::AtomicI32::new(i32::MIN),
@@ -38,15 +43,33 @@ impl KillswitchState {
         self.last_mouse_x.store(i32::MIN, Ordering::SeqCst);
         self.last_mouse_y.store(i32::MIN, Ordering::SeqCst);
         self.armed.store(watch_user_input, Ordering::SeqCst);
+        win_hooks::enable_hooks(watch_user_input);
+    }
+
+    pub fn arm_for_live(&self) {
+        self.live_active.store(true, Ordering::SeqCst);
+        self.arm_for_run(false);
     }
 
     pub fn disarm(&self) {
         self.armed.store(false, Ordering::SeqCst);
+        if self.live_active.load(Ordering::SeqCst) && !self.killed.load(Ordering::SeqCst) {
+            win_hooks::enable_hooks(false);
+        } else {
+            win_hooks::disable_hooks();
+        }
+    }
+
+    pub fn disarm_live(&self) {
+        self.live_active.store(false, Ordering::SeqCst);
+        self.disarm();
     }
 
     pub fn trigger_kill(&self) {
         self.killed.store(true, Ordering::SeqCst);
         self.armed.store(false, Ordering::SeqCst);
+        self.live_active.store(false, Ordering::SeqCst);
+        win_hooks::disable_hooks();
     }
 
     pub fn clear_pause(&self) {
@@ -106,16 +129,31 @@ fn now_ms() -> u64 {
 mod win_hooks {
     use super::*;
     use once_cell::sync::OnceCell;
+    use std::sync::Mutex;
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
-        WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+        CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
+        SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+        MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
+        WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
     };
 
     const LLMHF_INJECTED_FLAG: u32 = 0x0000_0001;
     static GLOBAL_STATE: OnceCell<Arc<KillswitchState>> = OnceCell::new();
+
+    struct ActiveHookThread {
+        thread_id: u32,
+        watch_mouse: bool,
+        join: std::thread::JoinHandle<()>,
+    }
+
+    static HOOK_THREAD: OnceCell<Mutex<Option<ActiveHookThread>>> = OnceCell::new();
+
+    fn hook_slot() -> &'static Mutex<Option<ActiveHookThread>> {
+        HOOK_THREAD.get_or_init(|| Mutex::new(None))
+    }
 
     unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
@@ -154,24 +192,77 @@ mod win_hooks {
         CallNextHookEx(None, code, wparam, lparam)
     }
 
-    /// Starts the dedicated Win32 hook message-loop thread once for the lifetime
-    /// of the application.
+    /// Registers the shared killswitch state. No Win32 hooks are installed until
+    /// an agent run or Live session is actively armed.
     pub fn start_global_hooks(state: Arc<KillswitchState>) {
-        if GLOBAL_STATE.set(state).is_err() {
+        let _ = GLOBAL_STATE.set(state);
+    }
+
+    fn stop_locked(slot: &mut Option<ActiveHookThread>) {
+        if let Some(active) = slot.take() {
+            let current = unsafe { GetCurrentThreadId() };
+            let _ = unsafe { PostThreadMessageW(active.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            if current != active.thread_id {
+                let _ = active.join.join();
+            }
+        }
+    }
+
+    pub fn enable_hooks(watch_mouse: bool) {
+        if GLOBAL_STATE.get().is_none() {
             return;
         }
-        std::thread::Builder::new()
+        let Ok(mut slot) = hook_slot().lock() else {
+            return;
+        };
+        if let Some(active) = slot.as_ref() {
+            if active.watch_mouse == watch_mouse {
+                return;
+            }
+        }
+        stop_locked(&mut slot);
+
+        let (tx, rx) = std::sync::mpsc::sync_channel::<u32>(1);
+        let Ok(join) = std::thread::Builder::new()
             .name("openskydive-win32-hooks".into())
-            .spawn(|| unsafe {
-                let _kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), None, 0);
-                let _ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
+            .spawn(move || unsafe {
                 let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), None, 0).ok();
+                let ms = if watch_mouse {
+                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0).ok()
+                } else {
+                    None
+                };
+                let _ = tx.send(GetCurrentThreadId());
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                if let Some(h) = ms {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+                if let Some(h) = kb {
+                    let _ = UnhookWindowsHookEx(h);
+                }
             })
-            .ok();
+        else {
+            return;
+        };
+
+        if let Ok(thread_id) = rx.recv() {
+            *slot = Some(ActiveHookThread {
+                thread_id,
+                watch_mouse,
+                join,
+            });
+        }
+    }
+
+    pub fn disable_hooks() {
+        if let Ok(mut slot) = hook_slot().lock() {
+            stop_locked(&mut slot);
+        }
     }
 }
 
@@ -179,6 +270,8 @@ mod win_hooks {
 mod win_hooks {
     use super::*;
     pub fn start_global_hooks(_state: Arc<KillswitchState>) {}
+    pub fn enable_hooks(_watch_mouse: bool) {}
+    pub fn disable_hooks() {}
 }
 
 pub use win_hooks::start_global_hooks;
@@ -213,5 +306,6 @@ mod tests {
         assert!(!ks.is_user_interrupted());
         ks.record_physical_mouse(200, 200, false);
         assert!(ks.is_user_interrupted());
+        ks.disarm();
     }
 }

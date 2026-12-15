@@ -25,7 +25,7 @@ const examples = [
 export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
-  const {installer,releaseName,loaded,available}=useRelease();
+  const {installer,exe,releaseName,loaded,available}=useRelease();
   const directReady = !loaded || available;
   return (
     <>
@@ -35,7 +35,7 @@ export default function Home() {
           <h1>Your desktop.<br/><em>Your model.</em></h1>
           <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady || undefined}><Download size={18}/>Download for Windows</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>Download for Windows</a>
             <a href="#workflows">Explore tasks ↓</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
@@ -74,7 +74,7 @@ export default function Home() {
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady || undefined}><Download size={17}/>Download for Windows</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>Download for Windows</a>
             <a href="/download">All download options →</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 installer (.exe and .msi)"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>

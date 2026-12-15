@@ -25,6 +25,7 @@ interface ReleaseAssetInfo {
   size: number;
   url: string;
   upstreamUrl: string;
+  contentType: string;
 }
 
 interface ResolvedRelease {
@@ -39,7 +40,7 @@ interface ResolvedRelease {
 const REPO = "sumitttt4/openskydive";
 const API_BASE = `https://api.github.com/repos/${REPO}`;
 const ALLOWED_PREFIX = `https://github.com/${REPO}/releases/download/`;
-const USER_AGENT = "OpenSkydive-Worker/1.0 (+https://openskydive.live)";
+const USER_AGENT = "OpenSkydive-Worker/1.1 (+https://openskydive.live)";
 
 function isValidAsset(asset: GitHubAsset | undefined): asset is Required<Pick<GitHubAsset, "name" | "size" | "state" | "browser_download_url">> {
   return Boolean(
@@ -51,6 +52,30 @@ function isValidAsset(asset: GitHubAsset | undefined): asset is Required<Pick<Gi
     typeof asset.size === "number" &&
     asset.size > 0
   );
+}
+
+function sanitizeSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+function contentTypeFor(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".exe")) return "application/vnd.microsoft.portable-executable";
+  if (lower.endsWith(".msi")) return "application/x-msi";
+  if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
+
+function buildAssetInfo(version: string, asset: Required<Pick<GitHubAsset, "name" | "size" | "browser_download_url">>): ReleaseAssetInfo {
+  const safeVersion = sanitizeSegment(version || "latest");
+  const safeName = sanitizeSegment(asset.name);
+  return {
+    name: asset.name,
+    size: asset.size,
+    url: `/releases/${safeVersion}/${safeName}`,
+    upstreamUrl: asset.browser_download_url,
+    contentType: contentTypeFor(asset.name),
+  };
 }
 
 function pickReleaseAssets(release: GitHubRelease | null): ResolvedRelease | null {
@@ -66,34 +91,14 @@ function pickReleaseAssets(release: GitHubRelease | null): ResolvedRelease | nul
 
   if (!exeAsset && !msiAsset) return null;
 
+  const version = typeof release.tag_name === "string" ? release.tag_name : "";
   return {
     available: true,
-    version: typeof release.tag_name === "string" ? release.tag_name : "",
+    version,
     publishedAt: typeof release.published_at === "string" ? release.published_at : "",
-    exe: exeAsset
-      ? {
-          name: exeAsset.name,
-          size: exeAsset.size,
-          url: "/download/windows",
-          upstreamUrl: exeAsset.browser_download_url,
-        }
-      : null,
-    msi: msiAsset
-      ? {
-          name: msiAsset.name,
-          size: msiAsset.size,
-          url: "/download/windows/msi",
-          upstreamUrl: msiAsset.browser_download_url,
-        }
-      : null,
-    checksums: checksumAsset
-      ? {
-          name: checksumAsset.name,
-          size: checksumAsset.size,
-          url: "/download/windows/sha256",
-          upstreamUrl: checksumAsset.browser_download_url,
-        }
-      : null,
+    exe: exeAsset ? buildAssetInfo(version, exeAsset) : null,
+    msi: msiAsset ? buildAssetInfo(version, msiAsset) : null,
+    checksums: checksumAsset ? buildAssetInfo(version, checksumAsset) : null,
   };
 }
 
@@ -138,15 +143,7 @@ async function resolveLatestRelease(): Promise<ResolvedRelease> {
   return empty;
 }
 
-function sanitizeFilename(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
-async function streamAsset(
-  request: Request,
-  asset: ReleaseAssetInfo | null,
-  contentType: string
-): Promise<Response> {
+async function streamAsset(request: Request, asset: ReleaseAssetInfo | null): Promise<Response> {
   if (!asset) {
     return new Response(null, {
       status: 302,
@@ -187,10 +184,10 @@ async function streamAsset(
   }
 
   const headers = new Headers();
-  headers.set("Content-Type", contentType);
-  headers.set("Content-Disposition", `attachment; filename="${sanitizeFilename(asset.name)}"`);
+  headers.set("Content-Type", asset.contentType);
+  headers.set("Content-Disposition", `attachment; filename="${sanitizeSegment(asset.name)}"`);
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Cache-Control", "public, max-age=3600");
+  headers.set("Cache-Control", "public, max-age=86400");
 
   const contentLength = upstream.headers.get("Content-Length") ?? String(asset.size);
   if (contentLength) headers.set("Content-Length", contentLength);
@@ -207,6 +204,16 @@ async function streamAsset(
   return new Response(request.method === "HEAD" ? null : upstream.body, {
     status: upstream.status,
     headers,
+  });
+}
+
+function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: asset ? asset.url : "/download",
+      "Cache-Control": asset ? "public, max-age=180" : "no-store",
+    },
   });
 }
 
@@ -235,19 +242,42 @@ export default {
         });
       }
 
+      if (path.startsWith("/releases/")) {
+        const parts = path.split("/").filter(Boolean);
+        if (parts.length === 3) {
+          const [, versionParam, filenameParam] = parts;
+          const release = await resolveLatestRelease();
+          const candidates = [release.exe, release.msi, release.checksums].filter(
+            (item): item is ReleaseAssetInfo => Boolean(item)
+          );
+          const match = candidates.find(
+            (item) =>
+              sanitizeSegment(release.version) === versionParam &&
+              sanitizeSegment(item.name) === filenameParam
+          );
+          if (match) {
+            return streamAsset(request, match);
+          }
+        }
+        return new Response("Release file not found.", {
+          status: 404,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
+
       if (path === "/download/windows" || path === "/download/windows/exe") {
         const release = await resolveLatestRelease();
-        return streamAsset(request, release.exe ?? release.msi, "application/octet-stream");
+        return redirectToVersionedAsset(release.exe ?? release.msi);
       }
 
       if (path === "/download/windows/msi") {
         const release = await resolveLatestRelease();
-        return streamAsset(request, release.msi ?? release.exe, "application/octet-stream");
+        return redirectToVersionedAsset(release.msi ?? release.exe);
       }
 
       if (path === "/download/windows/sha256") {
         const release = await resolveLatestRelease();
-        return streamAsset(request, release.checksums, "text/plain; charset=utf-8");
+        return redirectToVersionedAsset(release.checksums);
       }
     }
 

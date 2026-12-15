@@ -144,12 +144,12 @@ export function DownloadPanel(){
   return <div className="releaseBox"><small><i/>Windows · x64</small>
     <div className="links">
       {showDirect ? (
-        <a className="primary" href={exe?.url || installer} download><Download size={17}/>Download for Windows (.exe)</a>
+        <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>Download for Windows (.exe)</a>
       ) : (
         <span className="primary disabledBtn"><Download size={17}/>Preparing Windows installer...</span>
       )}
-      {msi && <a className="secondaryBtn" href={msi.url} download><Download size={16}/>Windows installer (.msi)</a>}
-      {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download>SHA-256 checksums</a>}
+      {msi && <a className="secondaryBtn" href={msi.url} download={msi.name}><Download size={16}/>Windows Installer (.msi)</a>}
+      {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download="SHA256SUMS.txt">SHA-256 checksums</a>}
     </div>
     <a className="macLink" href="#macos">On a Mac? Help build the macOS version ↓</a>
     <p role="status">

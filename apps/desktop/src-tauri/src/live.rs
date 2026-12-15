@@ -48,6 +48,7 @@ pub fn close(app: &AppHandle, id: Option<&str>) {
     if let Some(s) = slot.as_ref() {
         if id.is_some_and(|i| i != s.id) { return; }
         app.state::<AppState>().agent_runtime.stop_active();
+        app.state::<AppState>().agent_runtime.killswitch.disarm_live();
         let _ = app.emit("live://closed", s.id.clone());
         *slot = None;
         emit_status(app, status("idle"));
@@ -95,7 +96,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         allowed.push((handle,process(handle)?,target.app_exe.clone()));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    state.agent_runtime.killswitch.arm_for_run(false);
+    state.agent_runtime.killswitch.arm_for_live();
     *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe, share, gate:FrameGate::new(), recent:vec![]});
     drop(slot);
     exclude_own_overlays(&app);
