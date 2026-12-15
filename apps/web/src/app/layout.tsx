@@ -21,9 +21,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "OpenSkydive for Windows - Voice & Screen Agent, Any Model, Everywhere",
+  title: "OpenSkydive for Windows - Open-source desktop agent",
   description:
-    "Open-source Windows-native voice and screen agent. Works with OpenRouter, Gemini, Claude, OpenAI, or local Ollama. Available in Europe, India, Asia, and everywhere on Earth.",
+    "Speak or type a Windows task, preview clicks and keystrokes in Dry-Run, and choose a local or cloud vision model.",
 };
 
 export default function RootLayout({
