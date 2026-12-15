@@ -34,6 +34,8 @@ import type {
   WindowTargetInfo,
 } from "../types";
 
+import { starters, historyKey, keepRecent, parseWorkflows, readSnapshots, readWorkspace, withContext, workspaceKey, type Workspace, type Snapshot } from "../workflows";
+
 type TabId = "console" | "models" | "voice" | "safety" | "history";
 
 interface ProviderPreset {
@@ -154,6 +156,32 @@ export function SkydiveDashboard({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
 
+  const [workspace, setWorkspace] = useState(readWorkspace);
+  const [snapshots, setSnapshots] = useState(readSnapshots);
+  const [attach, setAttach] = useState(false);
+  const [includeContext, setIncludeContext] = useState(false);
+  const [starting, setStarting] = useState(false);
+
+  function persist(patch: Partial<Workspace>) {
+    try {
+      const next = { ...workspace, ...patch };
+      localStorage.setItem(workspaceKey, JSON.stringify(next));
+      setWorkspace(next);
+    } catch { setErrorBanner("Local storage full. Remove saved screenshots or tasks."); }
+  }
+
+  function saveTasks(tasks: string[]) {
+    try {
+      persist({ saved: parseWorkflows(JSON.stringify([...new Set([...tasks, ...workspace.saved])])) });
+    } catch (error) { setErrorBanner(String(error)); }
+  }
+
+  function storeSnapshots(next: Snapshot[]) {
+    if (next.length) localStorage.setItem(historyKey, JSON.stringify(next));
+    else localStorage.removeItem(historyKey);
+    setSnapshots(next);
+  }
+
   const isRunning = useMemo(() => {
     if (!status) return false;
     return ["capturing", "planning", "acting", "awaiting_confirm", "paused"].includes(status.phase);
@@ -200,6 +228,7 @@ export function SkydiveDashboard({
   }, [refreshWindows, refreshRuns]);
 
   useEffect(() => {
+    let disposed = false;
     let unStatus: (() => void) | undefined;
     let unStep: (() => void) | undefined;
 
@@ -208,13 +237,14 @@ export function SkydiveDashboard({
       if (["completed", "killed", "error"].includes(ev.phase)) {
         refreshRuns();
       }
-    }).then((fn) => (unStatus = fn));
+    }).then((fn) => { if (disposed) fn(); else unStatus = fn; });
 
     listenEvent<AgentStepEvent>("agent://step", (ev) => {
-      setSteps((prev) => [...prev, ev]);
-    }).then((fn) => (unStep = fn));
+      setSteps((prev) => prev[0]?.runId === ev.runId ? [...prev, ev] : [ev]);
+    }).then((fn) => { if (disposed) fn(); else unStep = fn; });
 
     return () => {
+      disposed = true;
       unStatus?.();
       unStep?.();
     };
@@ -222,12 +252,20 @@ export function SkydiveDashboard({
 
   const handleRunTask = async (overrideTask?: string) => {
     const prompt = (overrideTask ?? taskInput).trim();
-    if (!prompt) return;
+    if (!prompt || starting || isRunning) return;
+    if (settings.agent.mode === "target_app" && !targetHwnd) {
+      setErrorBanner("Choose a target window first.");
+      return;
+    }
+    setStarting(true);
     setErrorBanner(null);
     setSteps([]);
     try {
-      await api.agentStartRun({
-        task: prompt,
+      const snapshot = attach ? await api.agentCapturePreview(
+        settings.agent.mode === "target_app" ? targetHwnd : null
+      ) : null;
+      const id = await api.agentStartRun({
+        task: withContext(prompt, workspace.context, includeContext),
         mode: settings.agent.mode,
         provider: {
           modelSpec: settings.agent.modelSpec,
@@ -241,12 +279,23 @@ export function SkydiveDashboard({
           sensitiveApps: settings.agent.sensitiveApps,
         },
       });
+      setAttach(false);
+      setIncludeContext(false);
+      if (snapshot) {
+        try { storeSnapshots(keepRecent(snapshots, { id, jpeg: snapshot.frame.jpegBase64 })); }
+        catch { setErrorBanner("Task started, but its screenshot could not be saved."); }
+      }
+      await refreshRuns().catch(() => setErrorBanner("Could not refresh history."));
     } catch (err) {
       setErrorBanner(String(err));
-    }
+    } finally { setStarting(false); }
   };
 
   const handleCapturePreview = async () => {
+    if (settings.agent.mode === "target_app" && !targetHwnd) {
+      setErrorBanner("Choose a target window first.");
+      return;
+    }
     setCapturingPreview(true);
     setErrorBanner(null);
     try {
@@ -437,6 +486,7 @@ export function SkydiveDashboard({
                   <button
                     key={m}
                     type="button"
+                    disabled={isRunning || starting || (providerId(settings.agent.modelSpec) === "demo" && m !== "dry_run")}
                     onClick={() => saveAgentSettings({ mode: m })}
                     className={`text-left rounded-xl border p-3.5 transition-all ${
                       active
@@ -463,7 +513,7 @@ export function SkydiveDashboard({
                   onChange={(e) => setTargetHwnd(e.target.value ? Number(e.target.value) : null)}
                   className="flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-ink"
                 >
-                  <option value="">Active foreground window</option>
+                  <option value="">Select a window</option>
                   {windows.map((w) => (
                     <option key={w.hwnd} value={w.hwnd}>
                       {w.appExe} - {w.title}
@@ -480,6 +530,27 @@ export function SkydiveDashboard({
                 </button>
               </div>
             )}
+
+            {!workspace.onboarded ? (
+              <section className="rounded-2xl border border-line bg-surface p-5 space-y-3 text-sm">
+                <h2 className="font-semibold">Your first Windows task</h2>
+                <p>1. Close private windows. The offline demo reads your screen and previews a scripted click without sending input.</p>
+                <p>2. Load the demo, then press Dry-Run below. Press Esc twice to stop.</p>
+                <p>3. For real tasks, choose a vision model and test the connection. Cloud providers receive screen content even in Dry-Run.</p>
+                <div className="flex flex-wrap gap-4">
+                  <button className="text-sky-400" disabled={isRunning || starting} onClick={async () => {
+                    try {
+                      await saveAgentSettings({ mode: "dry_run" });
+                      setTaskInput("Show me a control in the current window");
+                      setIncludeContext(false);
+                      setAttach(false);
+                    } catch (err) { setErrorBanner(String(err)); }
+                  }}>{providerId(settings.agent.modelSpec) === "demo" ? "Load demo task" : "Prepare Dry-Run with current provider"}</button>
+                  <button className="underline" onClick={() => setTab("models")}>Choose model</button>
+                  <button className="text-muted" onClick={() => persist({ onboarded: true })}>Dismiss guide</button>
+                </div>
+              </section>
+            ) : <button className="text-xs underline text-muted" onClick={() => persist({ onboarded: false })}>Show setup guide</button>}
 
             {/* Command Bar */}
             <form
@@ -507,7 +578,7 @@ export function SkydiveDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={isRunning || !taskInput.trim()}
+                  disabled={starting || isRunning || !taskInput.trim()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-semibold px-4 py-2.5 text-[13px] transition-colors"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
@@ -540,7 +611,47 @@ export function SkydiveDashboard({
                   {settings.agent.modelSpec}
                 </button>
               </div>
+              <div className="flex flex-wrap gap-4 text-xs text-muted">
+                <button type="button" className="text-sky-400 disabled:opacity-50" disabled={!taskInput.trim()}
+                  onClick={() => saveTasks([taskInput.trim()])}>{workspace.saved.includes(taskInput.trim()) ? "Saved" : "Save workflow"}</button>
+                <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>
+                {workspace.context.trim() && <label><input type="checkbox" checked={includeContext} onChange={e => setIncludeContext(e.target.checked)} /> Include preferences in this prompt and run history</label>}
+              </div>
             </form>
+
+            <details className="rounded-2xl border border-line p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
+              <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
+              {[workspace.saved, starters].map((items, group) => (
+                <section key={group}>
+                  <h3 className="text-xs text-muted mt-4">{group ? "Community starters" : "My tasks"}</h3>
+                  {items.map(task => <div key={task} className="flex gap-4 py-2 border-b border-line">
+                    <button className="flex-1 text-left break-all" onClick={() => { setTaskInput(task); setIncludeContext(false); setAttach(false); }}>{task}</button>
+                    {!group && <button className="text-muted" onClick={() => persist({ saved: workspace.saved.filter(t => t !== task) })}>Remove</button>}
+                  </div>)}
+                </section>
+              ))}
+              <div className="flex gap-4 flex-wrap mt-4 text-sky-400">
+                <a download="workflows.json" href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(workspace.saved, null, 2))}>Export saved tasks</a>
+                <label>Import JSON <input className="max-w-52" type="file" accept=".json" onChange={async e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  try {
+                    if (file.size > 500000) throw new Error("File exceeds 500 KB.");
+                    saveTasks(parseWorkflows(await file.text()));
+                  } catch (err) { setErrorBanner(String(err)); }
+                }} /></label>
+              </div>
+            </details>
+            <details className="rounded-2xl border border-line p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Personal preferences</summary>
+              <p className="my-3 text-muted">Saved locally. Use the checkbox above to share these notes with your model for one typed task. Keep secrets out.</p>
+              <textarea aria-label="Personal preferences" rows={3} maxLength={800} placeholder="Prefer concise replies. Use British spelling."
+                className="w-full rounded-lg bg-subtle p-3 select-text" value={workspace.context}
+                onChange={e => { setIncludeContext(false); persist({ context: e.target.value }); }} />
+              <button className="text-xs underline" onClick={() => { setIncludeContext(false); persist({ context: "" }); }}>Clear preferences</button>
+            </details>
 
             {/* Interactive Safety Confirmation Banner */}
             {status?.phase === "awaiting_confirm" && status.confirm && (
@@ -1139,10 +1250,12 @@ export function SkydiveDashboard({
                   Local SQLite audit log of every OpenSkydive task.
                 </p>
               </div>
-              {runs.length > 0 && (
+              {(runs.length > 0 || snapshots.length > 0) && (
                 <button
                   type="button"
                   onClick={async () => {
+                    if (!window.confirm("Delete all run history and saved screenshots?")) return;
+                    storeSnapshots([]);
                     await api.agentClearRuns();
                     setRuns([]);
                   }}
@@ -1176,6 +1289,13 @@ export function SkydiveDashboard({
                         </span>
                       </div>
                       <p className="text-[12px] text-muted mt-1">{r.summary}</p>
+                      {snapshots.filter(item => item.id === r.id).map(item => (
+                        <details key={item.id} className="mt-2 text-xs">
+                          <summary className="cursor-pointer">Before this run · local screenshot</summary>
+                          <img loading="lazy" alt="Screen before this task" className="my-3 max-w-full rounded-lg" src={"data:image/jpeg;base64," + item.jpeg} />
+                          <button onClick={() => storeSnapshots(snapshots.filter(s => s.id !== r.id))}>Remove screenshot</button>
+                        </details>
+                      ))}
                       <div className="text-[11px] font-mono text-faint mt-1.5">
                         {r.modelSpec} - {r.stepsCount} step(s) - {(r.durationMs / 1000).toFixed(1)}s -{" "}
                         {r.appExe || "desktop"}
@@ -1184,6 +1304,8 @@ export function SkydiveDashboard({
                     <button
                       type="button"
                       onClick={() => {
+                        setIncludeContext(false);
+                        setAttach(false);
                         setTaskInput(r.task);
                         setTab("console");
                       }}
