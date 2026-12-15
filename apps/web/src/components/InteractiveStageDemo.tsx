@@ -273,15 +273,15 @@ export function InteractiveStageDemo() {
               </div>
               <div className="flex items-center gap-2 font-mono text-[10px]">
                 <span
-                  className="rounded px-1.5 py-0.5"
+                  className="rounded px-1.5 py-0.5 font-medium"
                   style={{
-                    backgroundColor: `${accentHex}28`,
-                    color: mode === "dry_run" ? "#FCD34D" : "#7DD3FC",
+                    backgroundColor: `${accentHex}38`,
+                    color: mode === "dry_run" ? "#FDE68A" : "#BAE6FD",
                   }}
                 >
                   {mode === "dry_run" ? "Dry-Run overlay" : "Driving Windows"}
                 </span>
-                <span className="text-slate-400">Esc x2 stop</span>
+                <span className="text-slate-300">Esc x2 stop</span>
               </div>
             </div>
 
