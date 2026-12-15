@@ -1,5 +1,5 @@
 use crate::agent::capture::{
-    capture_frame, capture_zoom_crop, exclude_window_from_capture, set_window_click_through,
+    capture_frame, capture_zoom_crop, foreground_hwnd, exclude_window_from_capture, set_window_click_through,
     FrameGate, ScreenRect,
 };
 use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
@@ -182,6 +182,8 @@ pub fn spawn_agent_run(
         anyhow::bail!("An OpenSkydive task is already running. Press Esc twice or Stop first.");
     }
 
+    // Arm before handing off so a prompt Stop cannot be lost during startup.
+    runtime.killswitch.arm_for_run(req.mode == AgentMode::Drive);
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
         *id = Some(run_id.clone());
@@ -206,9 +208,7 @@ async fn run_loop(
     let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
     let safety_cfg = req.safety.clone().unwrap_or_default();
     let dry_run = req.mode == AgentMode::DryRun;
-    let watch_user_input = !dry_run;
 
-    runtime.killswitch.arm_for_run(watch_user_input);
     exclude_own_overlays(&app);
 
     let mut gate = FrameGate::new();
@@ -284,6 +284,30 @@ async fn run_loop(
             None
         };
 
+        if let Some(hwnd) = target_hwnd {
+            if turn == 1 {
+                // Give the user time to focus the selected window without taking focus ourselves.
+                for _ in 0..50 {
+                    if foreground_hwnd() == hwnd || runtime.killswitch.is_killed() { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                if runtime.killswitch.is_killed() {
+                    final_status = "killed".into();
+                    final_summary = "Stopped before target capture.".into();
+                    break;
+                }
+                runtime.killswitch.armed.store(true, Ordering::SeqCst);
+            }
+            if foreground_hwnd() != hwnd {
+                final_summary = "Target window lost focus. No further actions sent.".into();
+                break;
+            }
+        }
+        if runtime.killswitch.is_killed() {
+            final_status = "killed".into();
+            final_summary = "Stopped before capture.".into();
+            break;
+        }
         let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
         if captured.is_err() && target_hwnd.is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -366,16 +390,19 @@ async fn run_loop(
         let crop_for_stream = pending_crop.take();
 
         let stream_handle = tokio::spawn(async move {
-            stream_plan_turn(
+            let result = stream_plan_turn(
                 &provider_cfg,
                 &context,
                 &frame_for_stream,
                 crop_for_stream.as_deref(),
                 &insp_for_stream,
                 &task_for_stream,
-                tx,
+                tx.clone(),
             )
-            .await
+            .await;
+            // Flush an unterminated line only on a clean provider response.
+            if result.is_ok() { let _ = tx.send("\n".into()); }
+            result
         });
 
         let mut parser = StreamingLineParser::new();
@@ -395,7 +422,7 @@ async fn run_loop(
             };
             let parsed_lines = match chunk {
                 Some(ref c) => parser.push_chunk(c),
-                None => parser.finish(),
+                None => Vec::new(),
             };
 
             for item in parsed_lines {
@@ -576,6 +603,12 @@ async fn run_loop(
                             _ => {}
                         }
 
+                        if runtime.killswitch.is_killed() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd) {
+                            stream_handle.abort();
+                            final_status = "killed".into();
+                            final_summary = "Run stopped or target lost focus before dispatch.".into();
+                            break 'turns;
+                        }
                         let exec = execute_command(&cmd, &frame, req.mode, true);
                         match exec {
                             Ok(outcome) => {
