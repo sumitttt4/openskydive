@@ -1,0 +1,11 @@
+{
+  "name": "openskydive",
+  "compatibility_date": "2026-10-01",
+  "build": {
+    "command": "npm --prefix apps/web ci --no-audit --no-fund && npm --prefix apps/web run build"
+  },
+  "assets": {
+    "directory": "./apps/web/out",
+    "not_found_handling": "404-page"
+  }
+}
