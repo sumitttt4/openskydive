@@ -167,6 +167,9 @@ pub fn spawn_agent_run(
     storage: Arc<Storage>,
     req: AgentRunRequest,
 ) -> Result<String> {
+    if req.mode == AgentMode::TargetApp && req.target_hwnd.unwrap_or(0) == 0 {
+        anyhow::bail!("Select a target window in Mission Control before running this task.");
+    }
     let (vendor, _) = parse_model_spec(&req.provider.model_spec)?;
     if vendor == ProviderVendor::Demo && req.mode != AgentMode::DryRun {
         anyhow::bail!("The scripted demo only supports Dry-Run. Select a vision model for live actions.");
@@ -214,12 +217,15 @@ async fn run_loop(
     let mut notes: Vec<String> = Vec::new();
     let mut trail: Vec<(f64, f64)> = Vec::new();
     let mut step_index: u32 = 0;
-    let mut final_status = "completed".to_string();
+    let mut final_status = "error".to_string();
+    let mut retries = 0u32;
+    let mut last_turn = 0;
     let mut final_summary = String::new();
     let mut last_app_exe = String::new();
     let mut pending_crop: Option<String> = None;
 
-    for turn in 1..=max_turns {
+    'turns: for turn in 1..=max_turns {
+        last_turn = turn;
         if runtime.killswitch.is_killed() {
             final_status = "killed".into();
             final_summary = "Stopped by killswitch (double-Esc or Stop)".into();
@@ -278,7 +284,17 @@ async fn run_loop(
             None
         };
 
-        let frame = match capture_frame(&mut gate, target_hwnd, 1280, 78) {
+        let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
+        if captured.is_err() && target_hwnd.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if runtime.killswitch.is_killed() {
+                final_status = "killed".into();
+                final_summary = "Stopped during capture".into();
+                break;
+            }
+            captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
+        }
+        let frame = match captured {
             Ok(f) => f,
             Err(e) => {
                 final_status = "error".into();
@@ -367,9 +383,18 @@ async fn run_loop(
         let mut commands_this_turn = 0u32;
 
         loop {
-            let chunk = rx.recv().await;
+            let chunk = match tokio::time::timeout(std::time::Duration::from_millis(150), rx.recv()).await {
+                Ok(value) => value,
+                Err(_) if !runtime.killswitch.is_killed() => continue,
+                Err(_) => {
+                    stream_handle.abort();
+                    final_status = "killed".into();
+                    final_summary = "Stopped while waiting for the model.".into();
+                    break 'turns;
+                }
+            };
             let parsed_lines = match chunk {
-                Some(c) => parser.push_chunk(&c),
+                Some(ref c) => parser.push_chunk(c),
                 None => parser.finish(),
             };
 
@@ -412,7 +437,9 @@ async fn run_loop(
                                     timestamp: Utc::now().to_rfc3339(),
                                 },
                             );
-                            continue;
+                            stream_handle.abort();
+                            final_summary = "Action blocked by the safety gate.".into();
+                            break 'turns;
                         }
 
                         // Interactive confirmation in live Drive / TargetApp mode.
@@ -457,7 +484,10 @@ async fn run_loop(
                             .and_then(|r| r.ok())
                             .unwrap_or(false);
 
-                            if !approved {
+                            if let Ok(mut slot) = runtime.pending_confirm.lock() {
+                                *slot = None;
+                            }
+                            if !approved || runtime.killswitch.is_killed() {
                                 feedback.push(format!("User declined '{}'", raw));
                                 let _ = app.emit(
                                     "agent://step",
@@ -476,8 +506,17 @@ async fn run_loop(
                                         timestamp: Utc::now().to_rfc3339(),
                                     },
                                 );
-                                continue;
+                                stream_handle.abort();
+                                final_status = "killed".into();
+                                final_summary = "Approval declined, expired or cancelled.".into();
+                                break 'turns;
                             }
+                        }
+
+                        if runtime.killswitch.is_user_interrupted() && !dry_run {
+                            stream_handle.abort();
+                            feedback.push("User interrupted. Inspect the current screen before continuing.".into());
+                            continue 'turns;
                         }
 
                         // Update stage overlay pointer before acting!
@@ -564,6 +603,8 @@ async fn run_loop(
                                 );
                             }
                             Err(e) => {
+                                final_status = "error".into();
+                                final_summary = format!("Step {step_index} failed. Check the app before retrying. {e}");
                                 feedback.push(format!("Execution error on '{raw}': {e}"));
                                 let _ = app.emit(
                                     "agent://step",
@@ -582,6 +623,8 @@ async fn run_loop(
                                         timestamp: Utc::now().to_rfc3339(),
                                     },
                                 );
+                                stream_handle.abort();
+                                break 'turns;
                             }
                         }
 
@@ -597,19 +640,32 @@ async fn run_loop(
             }
         }
 
-        if let Ok(Err(e)) = stream_handle.await {
-            final_status = "error".into();
-            final_summary = e.to_string();
-            break;
-        }
-
-        if turn_done {
-            break;
-        }
-        if commands_this_turn == 0 {
-            final_status = "completed".into();
-            final_summary = "Model emitted no further commands.".into();
-            break;
+        if turn_done || commands_this_turn >= 6 {
+            stream_handle.abort();
+            if turn_done { break; }
+        } else {
+            let failure = match stream_handle.await {
+                Ok(Ok(())) if commands_this_turn == 0 => Some(("No usable commands received.".to_owned(), true)),
+                Ok(Ok(())) => None,
+                Ok(Err(err)) => {
+                    let transient = err.downcast_ref::<reqwest::Error>()
+                        .map(|e| e.is_timeout() || e.is_connect()).unwrap_or(false)
+                        || ["HTTP 429:", "HTTP 502:", "HTTP 503:", "HTTP 504:"]
+                            .iter().any(|code| err.to_string().contains(*code));
+                    Some((err.to_string(), transient))
+                }
+                Err(err) => Some((format!("Planner stopped unexpectedly: {err}"), false)),
+            };
+            if let Some((reason, transient)) = failure {
+                if can_retry(transient, commands_this_turn, retries, turn, max_turns) {
+                    retries += 1;
+                    feedback.push("No action taken. Return a valid command or explicit done.".into());
+                    tokio::time::sleep(std::time::Duration::from_millis(500 * retries as u64)).await;
+                    continue;
+                }
+                final_summary = reason;
+                break;
+            }
         }
 
         // Small settle time for Windows UI animations before next screenshot.
@@ -617,15 +673,15 @@ async fn run_loop(
     }
 
     if final_summary.is_empty() {
-        final_summary = format!("Finished after {step_index} step(s).");
+        final_summary = format!("Turn limit reached after {step_index} step(s) without completion.");
     }
 
     runtime.killswitch.disarm();
-    runtime.running.store(false, Ordering::SeqCst);
     if let Ok(mut id) = runtime.active_run_id.lock() {
         *id = None;
     }
 
+    runtime.running.store(false, Ordering::SeqCst);
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     // Persist run history in SQLite.
@@ -650,7 +706,7 @@ async fn run_loop(
             task: req.task.clone(),
             mode: req.mode,
             model_spec: req.provider.model_spec.clone(),
-            turn: max_turns,
+            turn: last_turn,
             max_turns,
             message: final_summary,
             app_exe: last_app_exe,
@@ -662,6 +718,7 @@ async fn run_loop(
 
     // Keep the final Dry-Run preview visible briefly, then hide the stage overlay.
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    if runtime.running.load(Ordering::SeqCst) { return; }
     let _ = app.emit(
         "agent://stage",
         StageOverlayEvent {
@@ -684,4 +741,22 @@ async fn run_loop(
         },
         false,
     );
+}
+
+fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32) -> bool {
+    transient && commands == 0 && retries < 2 && turn < limit
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::can_retry;
+
+    #[test]
+    fn retry_only_before_actions_and_within_budget() {
+        assert!(can_retry(true, 0, 0, 1, 4));
+        assert!(!can_retry(true, 1, 0, 1, 4));
+        assert!(!can_retry(true, 0, 2, 3, 4));
+        assert!(!can_retry(true, 0, 0, 4, 4));
+        assert!(!can_retry(false, 0, 0, 1, 4));
+    }
 }
