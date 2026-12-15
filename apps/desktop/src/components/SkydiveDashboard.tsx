@@ -38,94 +38,8 @@ import { starters, historyKey, keepRecent, parseWorkflows, readSnapshots, readWo
 
 type TabId = "console" | "models" | "voice" | "safety" | "history";
 
-interface ProviderPreset {
-  id: string;
-  label: string;
-  badge: string;
-  spec: string;
-  baseUrl: string;
-  needsKey: boolean;
-  hint: string;
-}
-
-const PROVIDER_PRESETS: ProviderPreset[] = [
-  {
-    id: "demo",
-    label: "Demo (Scripted Offline)",
-    badge: "No key",
-    spec: "demo:scripted",
-    baseUrl: "",
-    needsKey: false,
-    hint: "Dry-Run only. Preview a scripted action without clicking or sending screenshots to a provider.",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    badge: "Vision models",
-    spec: "openrouter:google/gemini-2.5-flash",
-    baseUrl: "https://openrouter.ai/api/v1",
-    needsKey: true,
-    hint: "One key for Gemini, Claude, GPT, Qwen-VL, and 200+ vision models.",
-  },
-  {
-    id: "gemini",
-    label: "Google Gemini",
-    badge: "Fast vision",
-    spec: "gemini:gemini-2.5-flash",
-    baseUrl: "",
-    needsKey: true,
-    hint: "Direct Gemini streaming API with native image + 0..1000 coordinate grounding.",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    badge: "GPT vision",
-    spec: "openai:gpt-4o",
-    baseUrl: "https://api.openai.com/v1",
-    needsKey: true,
-    hint: "Direct OpenAI Chat Completions streaming with vision.",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic Claude",
-    badge: "Claude",
-    spec: "anthropic:claude-sonnet-4-20250514",
-    baseUrl: "",
-    needsKey: true,
-    hint: "Direct Anthropic Messages streaming API.",
-  },
-  {
-    id: "ollama",
-    label: "Ollama",
-    badge: "Local default",
-    spec: "ollama:qwen2.5vl:7b",
-    baseUrl: "http://localhost:11434/v1",
-    needsKey: false,
-    hint: "Run Qwen2.5-VL, UI-TARS, or Gemma vision models locally on your Windows GPU.",
-  },
-  {
-    id: "lmstudio",
-    label: "LM Studio",
-    badge: "Local default",
-    spec: "lmstudio:your-model-id",
-    baseUrl: "http://localhost:1234/v1",
-    needsKey: false,
-    hint: "Start the local server and replace your-model-id with your loaded vision model ID.",
-  },
-  {
-    id: "openai-compatible",
-    label: "Custom endpoint",
-    badge: "Bring your server",
-    spec: "openai-compatible:your-model-id",
-    baseUrl: "",
-    needsKey: false,
-    hint: "Use vLLM or another server supporting streaming Chat Completions with images.",
-  },
-];
-
-function providerId(spec: string) {
-  return spec.split(":", 1)[0].trim().toLowerCase();
-}
+import { Providers } from "./Providers";
+import "./providers.css";
 
 interface Props {
   settings: AppSettings;
@@ -150,8 +64,7 @@ export function SkydiveDashboard({
   const [capturingPreview, setCapturingPreview] = useState(false);
   const [runs, setRuns] = useState<AgentRunRecord[]>([]);
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
-  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [testingProvider, setTestingProvider] = useState(false);
+  const [settingsFilter, filterSettings] = useState("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
@@ -159,12 +72,17 @@ export function SkydiveDashboard({
   const [workspace, setWorkspace] = useState(readWorkspace);
   const [snapshots, setSnapshots] = useState(readSnapshots);
   const [attach, setAttach] = useState(false);
+  const currentTask=taskInput.trim();
+  const workflowNote=workspace.notes.find(([task])=>task===currentTask)?.[1] ?? "";
+  const [includeNote, setIncludeNote]=useState(false);
+  useEffect(()=>{setIncludeNote(false);setIncludeContext(false)},[currentTask]);
   const [includeContext, setIncludeContext] = useState(false);
   const [starting, setStarting] = useState(false);
 
   function persist(patch: Partial<Workspace>) {
     try {
       const next = { ...workspace, ...patch };
+      next.notes=next.notes.filter(([task])=>next.saved.includes(task));
       localStorage.setItem(workspaceKey, JSON.stringify(next));
       setWorkspace(next);
     } catch { setErrorBanner("Local storage full. Remove saved screenshots or tasks."); }
@@ -189,22 +107,7 @@ export function SkydiveDashboard({
 
   const saveAgentSettings = useCallback(
     async (patch: Partial<AppSettings["agent"]>) => {
-      const provider = providerId(patch.modelSpec ?? settings.agent.modelSpec);
-      const changed = provider !== providerId(settings.agent.modelSpec);
-      const baseUrl = patch.baseUrl ?? (changed
-        ? PROVIDER_PRESETS.find((item) => item.id === provider)?.baseUrl ?? ""
-        : settings.agent.baseUrl);
-      if (patch.modelSpec !== undefined || patch.baseUrl !== undefined || patch.apiKey !== undefined) {
-        setTestResult(null);
-      }
-      const next: AppSettings = {
-        ...settings,
-        agent: {
-          ...settings.agent, ...patch, baseUrl,
-          apiKey: changed || baseUrl !== settings.agent.baseUrl
-            ? "" : patch.apiKey ?? settings.agent.apiKey,
-        },
-      };
+      const next = { ...settings, agent: { ...settings.agent, ...patch } };
       const saved = await api.updateSettings(next);
       onSettingsChanged(saved);
     },
@@ -263,7 +166,10 @@ export function SkydiveDashboard({
     try {
       const snapshot = attach && settings.agent.mode !== "target_app" ? await api.agentCapturePreview(null) : null;
       const id = await api.agentStartRun({
-        task: withContext(prompt, workspace.context, includeContext),
+        task: withContext(prompt, [
+          includeContext ? workspace.context : "",
+          includeNote && prompt===currentTask ? workflowNote : ""
+        ].filter(Boolean).join("\n"),overrideTask===undefined),
         mode: settings.agent.mode,
         provider: {
           modelSpec: settings.agent.modelSpec,
@@ -278,6 +184,7 @@ export function SkydiveDashboard({
         },
       });
       setAttach(false);
+      setIncludeNote(false);
       setIncludeContext(false);
       if (snapshot) {
         try { storeSnapshots(keepRecent(snapshots, { id, jpeg: snapshot.frame.jpegBase64 })); }
@@ -308,23 +215,6 @@ export function SkydiveDashboard({
     }
   };
 
-  const handleTestProvider = async () => {
-    setTestingProvider(true);
-    setTestResult(null);
-    try {
-      const msg = await api.agentTestProvider({
-        modelSpec: settings.agent.modelSpec,
-        apiKey: settings.agent.apiKey,
-        baseUrl: settings.agent.baseUrl,
-      });
-      setTestResult({ ok: true, text: msg });
-    } catch (err) {
-      setTestResult({ ok: false, text: String(err) });
-    } finally {
-      setTestingProvider(false);
-    }
-  };
-
   const toggleTheme = async () => {
     const nextTheme = settings.appTheme === "dark" ? "light" : "dark";
     const saved = await api.updateSettings({ ...settings, appTheme: nextTheme });
@@ -350,15 +240,13 @@ export function SkydiveDashboard({
   };
 
   return (
-    <div className="h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
+    <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
       {/* Sidebar */}
       <aside className="w-[228px] shrink-0 border-r border-line bg-surface flex flex-col justify-between p-4">
         <div>
           <div className="flex items-center justify-between mb-6 px-1">
             <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400">
-                <Sparkles className="h-4 w-4" />
-              </div>
+              <img alt="" width="32" height="32" src="/mark.svg"/>
               <div>
                 <div className="text-[14px] font-semibold tracking-tight leading-none">
                   OpenSkydive
@@ -382,22 +270,23 @@ export function SkydiveDashboard({
             </button>
           </div>
 
+          <input type="search" aria-label="Search settings" className="settingsFilter" value={settingsFilter} onChange={e=>filterSettings(e.target.value)} placeholder="Search settings…"/>
           <nav className="space-y-1">
             {(
               [
                 ["console", "Mission Control", Activity],
-                ["models", "Models & Keys", Cpu],
+                ["models", "Providers", Cpu],
                 ["voice", "Voice & Hotkey", Mic],
                 ["safety", "Safety & Hooks", Shield],
                 ["history", "Run History", History],
               ] as const
-            ).map(([id, label, Icon]) => {
+            ).filter(([id,label]) => (id+" "+label).toLowerCase().includes(settingsFilter.trim().toLowerCase())).map(([id, label, Icon]) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setTab(id)}
+                  onClick={() => { setTab(id); filterSettings(""); }}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
                     active
                       ? "bg-sky-500/12 text-sky-400 border border-sky-500/25"
@@ -435,7 +324,7 @@ export function SkydiveDashboard({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-6">
+      <main key={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
           <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
             <span>{errorBanner}</span>
@@ -455,10 +344,10 @@ export function SkydiveDashboard({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-[26px] leading-tight">
-                  Windows Voice & Screen Agent
+                  Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  Talk or type a Windows task. OpenSkydive streams your screen + UI Automation tree to any model.
+                  Type a task or use your voice. Preview actions before letting OpenSkydive click and type.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -475,6 +364,27 @@ export function SkydiveDashboard({
               </div>
             </div>
 
+            {!workspace.onboarded ? (
+              <section className="welcomePanel">
+                <div className="eyeline">Getting started · Windows</div>
+                <h2>Your desktop. <em>Your model.</em></h2>
+                <p>Preview a scripted click offline, or connect a vision model to work with your own apps. Close private windows first.</p>
+                <div className="welcomeActions">
+                  <button className="osAction" disabled={starting||isRunning} onClick={()=>setTab("models")}>Choose a provider <Cpu size={15}/></button>
+                  <button className="osLink" disabled={starting||isRunning} onClick={async()=>{
+                    if(!settings.agent.modelSpec.startsWith("demo:")) { setTab("models"); return; }
+                    try {
+                      await saveAgentSettings({mode:"dry_run"});
+                      setTaskInput("Show me a control in the current window");
+                      setAttach(false); setIncludeContext(false);
+                      persist({onboarded:true});
+                    } catch(err){setErrorBanner(String(err))}
+                  }}>{settings.agent.modelSpec.startsWith("demo:")?"Load offline demo":"Manage accounts"}</button>
+                  <button className="skip" onClick={()=>persist({onboarded:true})}>Dismiss</button>
+                </div>
+              </section>
+            ) : <button className="text-xs underline text-muted" onClick={()=>persist({onboarded:false})}>Show setup guide</button>}
+
             {/* Mode Switcher */}
             <div className="grid grid-cols-3 gap-2.5">
               {(["dry_run", "drive", "target_app"] as AgentMode[]).map((m) => {
@@ -484,7 +394,7 @@ export function SkydiveDashboard({
                   <button
                     key={m}
                     type="button"
-                    disabled={isRunning || starting || (providerId(settings.agent.modelSpec) === "demo" && m !== "dry_run")}
+                    disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run")}
                     onClick={() => saveAgentSettings({ mode: m })}
                     className={`text-left rounded-xl border p-3.5 transition-all ${
                       active
@@ -528,27 +438,6 @@ export function SkydiveDashboard({
                 </button>
               </div>
             )}
-
-            {!workspace.onboarded ? (
-              <section className="rounded-2xl border border-line bg-surface p-5 space-y-3 text-sm">
-                <h2 className="font-semibold">Your first Windows task</h2>
-                <p>1. Close private windows. The offline demo reads your screen and previews a scripted click without sending input.</p>
-                <p>2. Load the demo, then press Dry-Run below. Press Esc twice to stop.</p>
-                <p>3. For real tasks, choose a vision model and test the connection. Cloud providers receive screen content even in Dry-Run.</p>
-                <div className="flex flex-wrap gap-4">
-                  <button className="text-sky-400" disabled={isRunning || starting} onClick={async () => {
-                    try {
-                      await saveAgentSettings({ mode: "dry_run" });
-                      setTaskInput("Show me a control in the current window");
-                      setIncludeContext(false);
-                      setAttach(false);
-                    } catch (err) { setErrorBanner(String(err)); }
-                  }}>{providerId(settings.agent.modelSpec) === "demo" ? "Load demo task" : "Prepare Dry-Run with current provider"}</button>
-                  <button className="underline" onClick={() => setTab("models")}>Choose model</button>
-                  <button className="text-muted" onClick={() => persist({ onboarded: true })}>Dismiss guide</button>
-                </div>
-              </section>
-            ) : <button className="text-xs underline text-muted" onClick={() => persist({ onboarded: false })}>Show setup guide</button>}
 
             {/* Command Bar */}
             <form
@@ -615,6 +504,20 @@ export function SkydiveDashboard({
                 {settings.agent.mode !== "target_app" && <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>}
                 {workspace.context.trim() && <label><input type="checkbox" checked={includeContext} onChange={e => setIncludeContext(e.target.checked)} /> Include preferences in this prompt and run history</label>}
               </div>
+              {workspace.saved.includes(currentTask)&&<div className="mt-3 space-y-2 text-xs">
+                <label>Private workflow notes
+                  <textarea aria-label="Private workflow notes" className="mt-1 w-full rounded-lg bg-subtle p-3 select-text"
+                    placeholder="For this workflow, use a three-column table." rows={2} maxLength={500}
+                    value={workflowNote} onChange={e=>{
+                      setIncludeNote(false);
+                      const notes=workspace.notes.filter(([task])=>task!==currentTask);
+                      if(e.target.value) notes.push([currentTask,e.target.value]);
+                      persist({notes});
+                    }}/>
+                </label>
+                <p className="text-muted">Stored locally, excluded from JSON exports. Keep secrets out.</p>
+                {workflowNote.trim()&&<label><input type="checkbox" checked={includeNote} onChange={e=>setIncludeNote(e.target.checked)}/> Include these notes in this run and its history</label>}
+              </div>}
             </form>
 
             <details className="rounded-2xl border border-line p-4 text-sm">
@@ -858,112 +761,11 @@ export function SkydiveDashboard({
           </div>
         )}
 
-        {/* TAB 2: MODELS & PROVIDERS */}
-        {tab === "models" && (
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div>
-              <h1 className="font-display text-[26px]">Models & Providers</h1>
-              <p className="text-[13px] text-muted mt-0.5">
-                Use any vision-capable model via a single <code className="font-mono">vendor:model</code> string - cloud or 100% local.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {PROVIDER_PRESETS.map((p) => {
-                const selected = settings.agent.modelSpec
-                  .toLowerCase()
-                  .startsWith(`${p.id}:`);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() =>
-                      saveAgentSettings({
-                        modelSpec: p.spec,
-                        baseUrl: p.baseUrl,
-                        ...(p.id === "demo" ? { mode: "dry_run" as const } : {}),
-                      })
-                    }
-                    className={`text-left rounded-xl border p-4 transition-all ${
-                      selected
-                        ? "border-sky-400/60 bg-sky-500/8"
-                        : "border-line bg-surface hover:border-line-strong"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13px] font-semibold">{p.label}</span>
-                      <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-sky-400">
-                        {p.badge}
-                      </span>
-                    </div>
-                    <div className="font-mono text-[11px] text-muted mt-1">{p.spec}</div>
-                    <p className="text-[11px] text-faint mt-2">{p.hint}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="block space-y-1.5">
-                  <span className="text-[12px] font-medium">Vision model (vendor:model)</span>
-                  <input
-                    type="text"
-                    value={settings.agent.modelSpec}
-                    onChange={(e) => saveAgentSettings({ modelSpec: e.target.value })}
-                    placeholder="openrouter:google/gemini-2.5-flash"
-                    className="w-full rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-[12px] select-text"
-                  />
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-[12px] font-medium">API Key (stored locally in SQLite)</span>
-                  <input
-                    type="password"
-                    value={settings.agent.apiKey}
-                    onChange={(e) => saveAgentSettings({ apiKey: e.target.value })}
-                    placeholder="sk-... / AIza... (not needed for Ollama or Demo)"
-                    className="w-full rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-[12px] select-text"
-                  />
-                </label>
-              </div>
-
-              <label className="block space-y-1.5">
-                <span className="text-[12px] font-medium">
-                  Server URL for OpenAI or compatible providers. Changing providers or URLs clears the saved key.
-                </span>
-                <input
-                  type="text"
-                  value={settings.agent.baseUrl}
-                  onChange={(e) => saveAgentSettings({ baseUrl: e.target.value })}
-                  placeholder="http://localhost:11434/v1"
-                  className="w-full rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-[12px] select-text"
-                />
-              </label>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={handleTestProvider}
-                  disabled={testingProvider}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-3.5 py-2 text-[12px]"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  {testingProvider ? "Testing..." : "Test Connection"}
-                </button>
-                {testResult && (
-                  <span
-                    className={`text-[12px] ${
-                      testResult.ok ? "text-emerald-400" : "text-red-400"
-                    }`}
-                  >
-                    {testResult.text}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
+          apply={config => saveAgentSettings({...config, mode:"dry_run"})}
+          onboarding={!workspace.onboarded}
+          done={() => { persist({ onboarded:true }); setTab("console"); }}
+        />}
 
         {/* TAB 3: VOICE & AUDIO */}
         {tab === "voice" && (
@@ -1321,3 +1123,4 @@ export function SkydiveDashboard({
     </div>
   );
 }
+

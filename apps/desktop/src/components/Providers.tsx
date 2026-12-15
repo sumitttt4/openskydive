@@ -1,0 +1,280 @@
+import { useState, useEffect, useRef } from "react";
+import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, Sparkles, Unplug, X } from "lucide-react";
+import { api, isTauriRuntime } from "../tauriApi";
+import type { ProviderConfig } from "../types";
+
+const choices = [
+  ["chatgpt", "ChatGPT", "Use an eligible ChatGPT Plus or Pro plan", "", ""],
+  ["gemini", "Gemini", "Google AI", "", "gemini-2.5-flash"],
+  ["openai", "OpenAI API", "Separate API billing", "https://api.openai.com/v1", "gpt-4o"],
+  ["anthropic", "Claude", "Anthropic Messages API", "", ""],
+  ["openrouter", "OpenRouter", "Hosted vision models", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"],
+  ["ollama", "Ollama", "Local server", "http://localhost:11434/v1", "qwen2.5vl:7b"],
+  ["lmstudio", "LM Studio", "Local server", "http://localhost:1234/v1", ""],
+  ["openai-compatible", "Custom endpoint", "OpenAI-compatible server, including vLLM", "", ""],
+] as const;
+
+type Account = ProviderConfig & { id: string; name: string };
+const demo: Account = { id:"demo", name:"Offline demo", modelSpec:"demo:scripted", apiKey:"", baseUrl:"" };
+const key = "openskydive.accounts.v1";
+// Store only labels and endpoints in WebView storage. The native agent owns its active key.
+const session = new Map<string, string>();
+const vendor = (spec:string) => spec.split(":")[0].toLowerCase();
+const model = (spec:string) => spec.slice(spec.indexOf(":")+1);
+const fixed = (id:string) => ["gemini","openai","anthropic","openrouter"].includes(id);
+const providerName = (spec:string) => choices.find(c=>c[0]===vendor(spec))?.[1] ?? vendor(spec);
+const reference = (value:string) => /^oauth:[0-9a-f-]{36}$/.test(value);
+type Model = {id:string;label:string};
+const clean = (a: Account) => ({id:a.id, name:a.name, modelSpec:a.modelSpec, baseUrl:a.baseUrl,connection:reference(a.apiKey)?a.apiKey:undefined});
+const fingerprint = (a:Account) => JSON.stringify(clean(a));
+
+export function loadAccounts(current: ProviderConfig) {
+  let rows: Account[] = [];
+  let active = demo.id;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || "{}");
+    rows = saved.rows.filter((a:Account)=>[a.id,a.name,a.modelSpec,a.baseUrl].every(x=>typeof x==="string") && a.id !== demo.id)
+      .map((a:Account & {connection?:string})=>({...clean(a),apiKey:a.connection && reference(a.connection) ? a.connection : session.get(fingerprint(a)) || ""}));
+    active = saved.active;
+  } catch { rows=[]; }
+  if (["demo","fake"].includes(vendor(current.modelSpec))) return {rows, active:demo.id};
+  const found = rows.find(a=>a.id===active && a.modelSpec===current.modelSpec && a.baseUrl===current.baseUrl);
+  if (found) found.apiKey=current.apiKey;
+  else {
+    const id = crypto.randomUUID();
+    rows.unshift({id, name:providerName(current.modelSpec), modelSpec:current.modelSpec, baseUrl:current.baseUrl, apiKey:current.apiKey});
+    active=id;
+  }
+  return {rows, active};
+}
+
+export function validateAccount(a:Account) {
+  if (vendor(a.modelSpec)==="chatgpt") {
+    if (!reference(a.apiKey)) return "Continue with ChatGPT first.";
+    if (!a.name.trim() || !model(a.modelSpec)) return "Choose a model and name this account.";
+    return "";
+  }
+  if (!a.name.trim() || !model(a.modelSpec).trim() || model(a.modelSpec)==="your-model-id") return "Enter an account name and a vision model ID.";
+  const id=vendor(a.modelSpec);
+  if (fixed(id) && !a.apiKey.trim()) return "Enter your provider API key.";
+  if (!fixed(id) || id==="openai") {
+    try {
+      const u=new URL(a.baseUrl);
+      const local=["localhost","127.0.0.1","[::1]"].includes(u.hostname);
+      if ((u.protocol!=="https:" && !(local && u.protocol==="http:")) || u.username || u.password || u.search || u.hash)
+        return "Use HTTPS or a local HTTP server without credentials, query parameters or fragments.";
+    } catch { return "Enter a valid server URL, including the protocol."; }
+  }
+  return "";
+}
+
+type Props = { current:ProviderConfig; busy:boolean; apply:(config:ProviderConfig)=>Promise<void>; done:()=>void; onboarding:boolean };
+export function Providers({current,busy,apply,done,onboarding}:Props) {
+  const [{rows,active},setList]=useState(()=>loadAccounts(current));
+  const [query,search]=useState("");
+  const [draft,edit]=useState<Account|null>(null);
+  const [pending,wait]=useState(false);
+  const [message,report]=useState("");
+  const [tested,test]=useState(false);
+  const [signing,setSigning]=useState(false);
+  const [local,setLocal]=useState<Record<string,Model[]>>({});
+  const [scanning,setScanning]=useState(false);
+  const [models,setModels]=useState<Model[]>([]);
+  const [finding,setFinding]=useState(false);
+  const [catalogError,setCatalogError]=useState("");
+  const [filter,setFilter]=useState("");
+  const attempt=useRef(0);
+  const initial=useRef<number|null>(null);
+  const kind=draft?vendor(draft.modelSpec):"";
+  const ref=draft && reference(draft.apiKey)?draft.apiKey:"";
+  const isChat=kind==="chatgpt";
+  const localChoice=choices.find(c=>c[0]===kind);
+  const detected=(kind==="ollama"||kind==="lmstudio") && draft?.baseUrl===localChoice?.[3] ? local[kind] : undefined;
+
+  async function scan(){
+    if(!isTauriRuntime()) return;
+    setScanning(true);
+    const found=await Promise.all(["ollama","lmstudio"].map(async id=>{
+      try {return [id,await api.providerCatalog(id)] as const}
+      catch {return [id,[]] as const}
+    }));
+    setLocal(Object.fromEntries(found) as Record<string,Model[]>);
+    setScanning(false);
+  }
+  useEffect(()=>{
+    const timer=setTimeout(scan,100);
+    return ()=>{
+      clearTimeout(timer);
+      attempt.current++;
+      if(initial.current!==null) void api.cancelSignIn().catch(()=>{});
+    };
+  },[]);
+  const [refresh,reload]=useState(0);
+  useEffect(()=>{
+    setModels([]);setFilter("");setCatalogError("");setFinding(false);
+    if (!isChat||!ref||!isTauriRuntime()) return;
+    let active=true;
+    setFinding(true);
+    api.providerCatalog("chatgpt",ref).then(items=>{
+      if(!active)return;
+      setModels(items);
+      if(!items.length)setCatalogError("No eligible models were returned. Check plan access.");
+    }).catch(err=>{if(active)setCatalogError(String(err))}).finally(()=>{if(active)setFinding(false)});
+    return ()=>{active=false};
+  },[ref,isChat,refresh]);
+  async function connect(){
+    if(!draft || !isTauriRuntime()){report("Open the Windows app to sign in. This preview does not connect accounts.");return;}
+    if(!draft.name.trim()||rows.some(a=>a.id!==draft.id&&a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){
+      report("Enter a unique account name first.");return;
+    }
+    const n=++attempt.current;
+    initial.current=n;setSigning(true);report("");test(false);
+    try{
+      const handle=await api.signIn(kind,ref||undefined);
+      if(n!==attempt.current)return;
+      const linked={...draft,apiKey:handle};
+      edit(linked);
+      const next=[...rows.filter(a=>a.id!==linked.id),linked];
+      setList({rows:next,active});
+      localStorage.setItem(key,JSON.stringify({rows:next.map(clean),active}));
+      reload(v=>v+1);
+      report(isChat?"Signed in. Choose an available model.":"OpenRouter connected. Save to use this account.");
+    }catch(e){if(n===attempt.current)report(String(e))}
+    finally{if(n===attempt.current){initial.current=null;setSigning(false)}}
+  }
+  async function cancel(){
+    ++attempt.current;initial.current=null;
+    try{await api.cancelSignIn();report("Sign-in cancelled.")}catch(err){report(String(err))}
+    finally{setSigning(false)}
+  }
+  function usage(){if(isTauriRuntime())void api.manageUsage().catch(e=>report(String(e)))}
+
+  function open(a:Account|null) { edit(a); report(""); test(false); }
+  function change(patch:Partial<Account>) {
+    if (!draft) return;
+    open({...draft,...patch,...(patch.baseUrl!==undefined && patch.baseUrl!==draft.baseUrl ? {apiKey:""} : {})});
+  }
+  async function commit(next:Account[], selection:Account) {
+    if (pending || busy || signing) return;
+    wait(true);
+    try {
+      const {modelSpec,baseUrl,apiKey}=selection;
+      if (selection.id!==active || selection===draft || selection.id===demo.id)
+        await apply({modelSpec,baseUrl,apiKey});
+      const removed=rows.filter(a=>reference(a.apiKey)&&!next.some(b=>b.apiKey===a.apiKey));
+      session.clear();
+      next.forEach(a=>{if(a.apiKey) session.set(fingerprint(a),a.apiKey)});
+      setList({rows:next,active:selection.id});
+      open(null);
+      localStorage.setItem(key,JSON.stringify({rows:next.map(clean),active:selection.id}));
+      for(const a of removed) await api.forgetSignIn(a.apiKey);
+    } catch(e) { report(String(e)); } finally { wait(false); }
+  }
+  const selected=rows.find(a=>a.id===active) ?? demo;
+  function choose(a:Account) {
+    if (a.id!==demo.id && validateAccount(a)) { open(a); return; }
+    void commit(rows,a);
+  }
+  async function check() {
+    if(!draft) return;
+    const error=validateAccount(draft);
+    if(error){report(error);return;}
+    wait(true);
+    try {
+      const {modelSpec,baseUrl,apiKey}=draft;
+      const result=await api.agentTestProvider({modelSpec,baseUrl,apiKey});
+      report(isTauriRuntime()?result:"Browser preview only. Use the Windows app to test the connection.");
+      test(isTauriRuntime());
+    } catch(e){report(String(e));test(false)} finally{wait(false)}
+  }
+  const matches=(...s:string[])=>s.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const filtered=rows.filter(a=>matches(a.name,a.modelSpec,providerName(a.modelSpec)));
+  const available=choices.filter(c=>matches(...c));
+  return <section className="providerPage">
+    <div className="eyeline">OpenSkydive / Settings</div>
+    <div className="pLine"><h1>Providers</h1>
+      <button className="osAction" onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
+    </div>
+    <div className="pBox pLine pDefault">
+      <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
+      <select aria-label="Default provider" disabled={busy||pending} value={active} onChange={e=>choose(rows.find(a=>a.id===e.target.value)??demo)}>
+        {[demo,...rows].map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
+      </select>
+    </div>
+    {vendor(selected.modelSpec)==="chatgpt" && <div className="planNote">Using ChatGPT plan · {model(selected.modelSpec)} <button onClick={usage}>Manage usage ↗</button></div>}
+    {onboarding && <button className="finish" onClick={done}>Continue with {selected.name} <ArrowRight size={15}/></button>}
+    <div className="pLine listTitle"><h2>Saved accounts</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
+    <div className="pBox">
+      {!filtered.length && <p className="pEmpty">{rows.length?"No matching accounts.":"Choose a provider below to add your first account."}</p>}
+      {filtered.map(a=><button key={a.id} className="pRow" onClick={()=>open(a)}>
+        <Cpu/><span><strong>{a.name}</strong><p>{providerName(a.modelSpec)} · {model(a.modelSpec)}</p></span>
+        <small>{active===a.id?"Default":validateAccount(a)?"Setup needed":"Saved"}</small><ChevronRight size={16}/>
+      </button>)}
+    </div>
+    <div className="pLine listTitle"><h2>Add an account</h2>{isTauriRuntime()&&<button className="osLink" disabled={scanning} onClick={scan}>{scanning?"Checking this PC…":"Refresh local models"}</button>}</div>
+    <div className="pBox">
+      {available.map(([id,name,hint,url,spec])=>{
+        const i=choices.findIndex(c=>c[0]===id);
+        const Icon = ({chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        return <button key={id} className="pRow" onClick={()=>open({id:crypto.randomUUID(),name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
+          <Icon style={{color:["var(--color-ink)","#5788ed","#20a889","#e27343","#5391ae","#8494aa","#6383c8","#dd7045"][i]}}/>
+          <span><strong>{name}</strong><p>{local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
+        </button>
+      })}
+      {!available.length && <p className="pEmpty">No matches. Use Add provider to configure a custom server.</p>}
+    </div>
+    {message&&!draft&&<p role="alert">{message}</p>}
+    {draft && <dialog className="providerDialog" aria-label="Provider account" ref={el=>{if(el&&!el.open)el.showModal?.()}} onCancel={e=>{e.preventDefault();if(!pending&&!signing)open(null)}}>
+      <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
+      <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>
+      {(isChat||kind==="openrouter")&&<div className="authCard">
+        <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Use your ChatGPT plan":"Connect OpenRouter"}</strong>
+        <p>{signing?"Finish sign-in in your browser. This window will update automatically.":isChat?"Eligible Plus and Pro users can approve plan usage. Usage limits apply. No automatic API billing.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
+        <div className="pLine">
+          {signing?<button className="osLink" onClick={cancel}>Cancel sign-in</button>:
+            <button className="osAction" disabled={pending||busy} onClick={connect}>{ref?"Reconnect":isChat?"Continue with ChatGPT":"Continue with OpenRouter"}</button>}
+          {isChat&&ref&&<button className="osLink" onClick={usage}>Manage usage ↗</button>}
+        </div>
+        {isChat&&!ref&&!signing&&<button className="apiAlternative" onClick={()=>open({...draft,modelSpec:"openai:gpt-4o",name:"OpenAI API",apiKey:"",baseUrl:"https://api.openai.com/v1"})}>Use an OpenAI API key instead · billed separately ↗</button>}
+      </div>}
+      <fieldset disabled={pending||busy||signing}>
+        <label>Account name<input maxLength={60} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
+        {!isChat&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
+        {isChat ? ref && <>
+          <div className="pLine modelLine"><strong>Models</strong><button className="osLink" disabled={finding} onClick={()=>reload(n=>n+1)}>Refresh</button></div>
+          {finding&&<p>Loading models…</p>}
+          {catalogError&&<p role="alert">{catalogError}</p>}
+          {models.length>0&&<>
+            <input aria-label="Search models" type="search" placeholder="Search models" value={filter} onChange={e=>setFilter(e.target.value)}/>
+            <div className="modelChoice">{models.filter(m=>(m.label+" "+m.id).toLowerCase().includes(filter.toLowerCase())).map(m=>
+              <button key={m.id} aria-pressed={model(draft.modelSpec)===m.id} onClick={()=>change({modelSpec:"chatgpt:"+m.id})}>{m.label}{model(draft.modelSpec)===m.id&&<Check size={15}/>}</button>)}</div>
+          </>}
+        </> : <>
+          {detected && detected.length>0 && <label>Detected on this PC<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:kind+":"+e.target.value})}>
+            <option value="">Choose a local model</option>
+            {detected.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+          </select></label>}
+          <label>Vision model ID<input placeholder="Exact model ID from your provider" value={model(draft.modelSpec)} onChange={e=>change({modelSpec:kind+":"+e.target.value.trim()})}/></label>
+          {!ref&&<label>API key {fixed(kind)?"":"(optional)"}<input type="password" autoComplete="off" value={draft.apiKey} onChange={e=>change({apiKey:e.target.value.trim()})}/></label>}
+          {!ref&&<p><KeyRound size={13}/> Default manual key stored in local SQLite. Changing the server clears it.</p>}
+          {!fixed(kind)&&<p>Choose a model that accepts images and streams Chat Completions. Model discovery alone can't verify vision support.</p>}
+        </>}
+        {ref&&<p>Credentials are encrypted on this PC. Removing the account deletes local credentials. Revoke remote access in your provider settings.</p>}
+        {message&&<p role="status" className={tested?"ok":""}>{message}</p>}
+        <div className="pLine">
+          <button className="osLink" onClick={check}>{tested?<Check size={14}/>:null}Test connection</button>
+          <button className="osAction" disabled={isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
+            const error=validateAccount(draft);
+            if(error){report(error);return;}
+            if(rows.some(a=>a.id!==draft.id && a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){report("Choose a unique account name.");return;}
+            void commit([...rows.filter(a=>a.id!==draft.id),draft],draft);
+          }}>Save as default</button>
+        </div>
+        {rows.some(a=>a.id===draft.id)&&<button className="remove" onClick={()=>{
+          if(window.confirm("Remove this saved account? Removing the default switches to the offline demo.")) void commit(rows.filter(a=>a.id!==draft.id),active===draft.id?demo:selected);
+        }}><Unplug size={14}/> Remove account</button>}
+      </fieldset>
+      {busy&&<p>Finish the current run to edit providers.</p>}
+    </dialog>}
+  </section>
+}

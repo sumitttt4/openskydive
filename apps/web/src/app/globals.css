@@ -5,22 +5,26 @@
 * { box-sizing:border-box }
 body { margin:0; color:#101316; background:#f2f1ed; --header:76px; font:15px/1.55 var(--font-sans),Arial,sans-serif }
 body::before {
-  content:""; position:absolute; inset:var(--header) 0 auto; height:clamp(110px,10vw,165px);
+  content:""; position:absolute; inset:0 0 auto; height:calc(var(--header) + clamp(110px,10vw,165px));
   pointer-events:none;
-  background:linear-gradient(180deg,#1547af 0%,#08388e 9%,#07529c 25%,#197bb2 41%,#75b3d0 57%,#c6dce4 72%,#e7ebea 86%,#f2f1ed 100%);
+  background:linear-gradient(180deg,#1547af 0%,#08388e 33%,#07529c 47%,#197bb2 58%,#75b3d0 70%,#c6dce4 81%,#e7ebea 91%,#f2f1ed 100%);
 }
 body::after {
   content:""; position:fixed; inset:0; pointer-events:none; z-index:2; opacity:.16;
   background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' width='180' height='180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.95' d='M0 0h180v180H0z'/%3E%3C/svg%3E") }
 main { position:relative; width:min(1200px,90%); margin:auto }
-header, nav, footer, a, .links, .voice, .bar, .status, .tabs, small { display:flex; align-items:center; gap:9px }
+header, nav, a, .links, .voice, .bar, .status, .tabs, small { display:flex; align-items:center; gap:9px }
 header,footer,.bar { justify-content:space-between }
-header { height:var(--header) }
+header { height:var(--header); color:white }
+header a:hover { color:#d6efff }
+header .source { border-color:#ffffff73; background:#ffffff0d }
+header .source:hover { background:#ffffff24; color:white }
+header a:focus-visible { outline:2px solid white; outline-offset:4px }
 a { color:inherit; text-decoration:none; font-weight:550; font-size:14px; width:fit-content }
 a:hover { color:#bd410c }
 nav { gap:36px }
 .brand { font-size:21px; letter-spacing:-1px; font-weight:700 }
-.mark { width:29px; height:27px; background:#fa6025; clip-path:polygon(0 0,50% 26%,100% 0,50% 100%) }
+
 .source,.primary { border-radius:11px; padding:10px 15px; border:1px solid #cacac6 }
 .hero,#install { display:grid; grid-template-columns:44fr 56fr; align-items:center; gap:4%; padding:clamp(130px,11vw,180px) 0 84px }
 small { font:600 11px/1.4 var(--font-mono),monospace; text-transform:uppercase; letter-spacing:1.3px; color:#46586c }
@@ -86,17 +90,58 @@ footer { padding-block:30px }
   @keyframes appear { from { opacity:0; transform:translateY(6px) } }
 }
 
-.library { border-top:1px solid #cececa; padding:56px 0 }
-.library p { max-width:690px }
-.library p:last-child { margin-top:30px }
-.filters { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:32px 0 20px }
-.library :is(input,select,textarea) { color:inherit; background:#ffffffa8; border:1px solid #c5c8c9; padding:12px; border-radius:10px; font:inherit }
-.library input { width:min(100%,360px) }
-.library details { border-bottom:1px solid #cececa }
-.library summary { font-size:clamp(17px,2vw,23px); padding:20px 0; cursor:pointer; letter-spacing:-.035em }
-.library summary span,.filters span { color:#46586c; font:12px var(--font-mono),monospace; letter-spacing:0 }
-.library summary span { float:right; line-height:2 }
-.library textarea { display:block; width:100%; resize:vertical }
-.library .links { margin:16px 0 24px }
-.library summary:hover { color:#104999 }
-@media(max-width:500px){.library summary span { float:none; display:block; margin-left:20px }}
+
+.brand img{width:36px;height:36px}
+.stars{display:flex;align-items:center;gap:5px;padding-left:10px;border-left:1px solid #ffffff55;font-variant-numeric:tabular-nums}
+.releaseNote{font-size:12px;color:#535c66;margin-top:16px}
+.releaseNote a{font-size:12px;display:inline;color:#104999;text-decoration:underline}
+.library{border-top:1px solid #cececa;padding:68px 0 94px}
+.library h2{margin-bottom:18px}
+.library p{max-width:600px}
+.library p:last-child{margin-top:32px;font-size:14px}
+.filters,.filters label,.filters div,.library summary,.taskIcon,.baseline{display:flex;align-items:center}
+.filters{gap:18px;margin:34px 0 14px;flex-wrap:wrap}
+.filters label{gap:9px;border:1px solid #d4d6d6;border-radius:12px;background:#fffc;padding:0 14px;color:#68747e;flex:1;min-width:220px;max-width:390px}
+.filters label:focus-within{outline:2px solid #1547af}
+.filters input{width:100%;outline:none;height:44px;font:inherit;color:#18222d}
+.filters div{background:#e4e4df;border-radius:24px;padding:4px}
+.filters span,.tag{margin-left:auto;font:12px var(--font-mono),monospace;color:#56616e}
+.library details{border-bottom:1px solid #d7d8d5}
+.library summary{cursor:pointer;gap:16px;list-style:none;padding:16px 0;font-size:18px;font-weight:500;letter-spacing:-.03em}
+.library summary::-webkit-details-marker{display:none}
+.taskIcon{justify-content:center;width:36px;height:36px;border-radius:11px;background:#e0e8f4;color:#104999;flex:none}
+.library summary:hover,.library details[open] summary{color:#104999}
+.expand{transition:transform .2s;flex:none}
+details[open] .expand{transform:rotate(45deg)}
+.library textarea{border-radius:12px;border:1px solid #cdd2d6;background:#fff;padding:16px;width:100%;font:inherit;resize:vertical}
+.library .links{margin:12px 0 24px}
+.empty{padding:30px 0}
+footer{position:relative;border:0;padding:70px 0 28px;color:white}
+footer:before{content:"";position:absolute;inset:0 calc(50% - 50vw);background:linear-gradient(163deg,#104ba8,#072a68);z-index:-1}
+body{overflow-x:clip}
+.footerGrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:36px;padding-bottom:56px}
+footer p,footer small,.baseline{color:#ccddf7}
+footer p{margin-top:14px;font-size:14px}
+footer small{margin-bottom:18px}
+footer a{margin-top:11px}
+footer a:hover{color:#fff;text-decoration:underline}
+footer .brand{margin-top:0}
+.baseline{justify-content:space-between;border-top:1px solid #fff4;padding-top:14px}
+.baseline a{font-size:12px}
+@media(max-width:680px){
+  .filters{gap:12px}
+  .filters label{flex-basis:100%;max-width:none}
+  .filters button{padding:8px 10px;font-size:12px}
+  .library summary{gap:10px;font-size:16px}
+  .tag{display:none}
+  .expand{margin-left:auto}
+  .footerGrid{grid-template-columns:1fr 1fr;gap:24px}
+  .footerGrid>div:first-child{grid-column:span 2}
+  .ghLabel{display:none}
+  .brand img{width:30px;height:30px}
+  .stars{padding-left:6px}
+  .intro .links{gap:18px}
+  #install .links{gap:15px}
+}
+@media(prefers-reduced-motion:reduce){.expand{transition:none}}
+

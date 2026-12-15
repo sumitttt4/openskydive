@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderVendor {
+    ChatGpt,
     OpenRouter,
     OpenAi,
     Gemini,
@@ -47,6 +48,7 @@ pub fn parse_model_spec(spec: &str) -> Result<(ProviderVendor, String)> {
             return Err(anyhow!("Enter a model ID after the provider prefix."));
         }
         let vendor = match vendor_raw.trim().to_lowercase().as_str() {
+            "chatgpt" => ProviderVendor::ChatGpt,
             "openrouter" => ProviderVendor::OpenRouter,
             "openai" => ProviderVendor::OpenAi,
             "gemini" | "google" => ProviderVendor::Gemini,
@@ -167,7 +169,15 @@ pub async fn stream_plan_turn(
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<()> {
     let (vendor, model) = parse_model_spec(&config.model_spec)?;
+    if vendor == ProviderVendor::ChatGpt {
+        let answer = crate::connections::plan(&config.api_key, &model, WINDOWS_SYSTEM_PROMPT, context_text, &frame.jpeg_base64, extra_crop_b64).await?;
+        tx.send(answer).map_err(|_| anyhow!("Run stopped"))?;
+        return Ok(());
+    }
+    let resolved = resolve_router(config, &vendor).await?;
+    let config = &resolved;
     match vendor {
+        ProviderVendor::ChatGpt => unreachable!(),
         ProviderVendor::Demo => stream_demo(task, inspection, tx).await,
         ProviderVendor::Gemini => {
             stream_gemini(&model, &config.api_key, context_text, frame, extra_crop_b64, tx).await
@@ -509,9 +519,25 @@ async fn stream_anthropic(
     Ok(())
 }
 
+async fn resolve_router(config: &ProviderConfig, vendor: &ProviderVendor) -> Result<ProviderConfig> {
+    let mut resolved = config.clone();
+    if config.api_key.starts_with("oauth:") {
+        if *vendor != ProviderVendor::OpenRouter { return Err(anyhow!("Wrong provider for this sign-in.")); }
+        resolved.api_key = crate::connections::credential(&config.api_key, "openrouter").await?;
+    }
+    Ok(resolved)
+}
+
 /// Quick health check for Settings -> Models ("Test Connection").
 pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String> {
     let (vendor, model) = parse_model_spec(&config.model_spec)?;
+    if vendor == ProviderVendor::ChatGpt {
+        let items = crate::connections::catalog("chatgpt", &config.api_key).await?;
+        if !items.iter().any(|m| m.id == model) { return Err(anyhow!("Select an available ChatGPT model.")); }
+        return Ok("Plan access confirmed. Run a Dry-Run to check image support.".into());
+    }
+    let resolved = resolve_router(config, &vendor).await?;
+    let config = &resolved;
     if vendor == ProviderVendor::Demo {
         return Ok("Demo scripted provider is ready (offline, no API key needed).".into());
     }
@@ -559,7 +585,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 return Err(anyhow!("Enter an OpenRouter API key first."));
             }
             let r = client
-                .get("https://openrouter.ai/api/v1/models")
+                .get("https://openrouter.ai/api/v1/key")
                 .bearer_auth(config.api_key.trim())
                 .send()
                 .await?;
@@ -583,7 +609,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 Err(anyhow!("Server at {url} returned HTTP {}", r.status()))
             }
         }
-        ProviderVendor::Demo => unreachable!(),
+        ProviderVendor::Demo | ProviderVendor::ChatGpt => unreachable!(),
     }
 }
 
@@ -627,3 +653,4 @@ mod tests {
         );
     }
 }
+

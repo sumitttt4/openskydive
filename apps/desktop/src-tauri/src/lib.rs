@@ -1,3 +1,4 @@
+mod connections;
 pub mod agent;
 pub mod audio;
 pub mod cleanup;
@@ -220,7 +221,8 @@ fn hide_capsule_delayed(app: AppHandle, delay_ms: u64) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         // A new dictation may have started while we were waiting; keep the overlay visible.
-        if app.state::<AppState>().is_listening.load(Ordering::SeqCst) {
+        if app.state::<AppState>().is_listening.load(Ordering::SeqCst)
+            || app.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
             return;
         }
         if let Some(capsule) = app.get_webview_window("capsule") {
@@ -1482,13 +1484,21 @@ fn agent_start_run(
     if request.task.trim().is_empty() {
         return Err("Enter or speak a task first.".into());
     }
-    spawn_agent_run(
-        app,
+    let id = spawn_agent_run(
+        app.clone(),
         state.agent_runtime.clone(),
         state.storage.clone(),
         request,
-    )
-    .map_err(|e| e.to_string())
+    ).map_err(|e| e.to_string())?;
+    let settings = state.storage.get_settings().unwrap_or_default();
+    show_capsule_no_focus(&app, &settings);
+    tauri::async_runtime::spawn(async move {
+        while app.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        hide_capsule_delayed(app, 1600);
+    });
+    Ok(id)
 }
 
 #[tauri::command]
@@ -1523,6 +1533,24 @@ fn agent_capture_preview(
     Ok(CapturePreviewPayload { frame, inspection })
 }
 
+#[tauri::command]
+async fn provider_sign_in(provider: String, previous: Option<String>) -> Result<String, String> {
+    connections::sign_in(provider, previous).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn provider_cancel() { connections::cancel(); }
+#[tauri::command]
+async fn provider_forget(id: String) -> Result<(), String> {
+    connections::forget(id).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn provider_catalog(provider: String, id: String) -> Result<Vec<connections::Model>, String> {
+    connections::catalog(&provider, &id).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn chatgpt_usage() -> Result<(), String> {
+    connections::launch("https://chatgpt.com/settings/usage").map_err(|e| e.to_string())
+}
 #[tauri::command]
 async fn agent_test_provider(config: ProviderConfig) -> Result<String, String> {
     test_provider_connection(&config)
@@ -1719,6 +1747,11 @@ pub fn run() {
             agent_confirm_step,
             agent_list_windows,
             agent_capture_preview,
+            provider_sign_in,
+            provider_cancel,
+            provider_forget,
+            provider_catalog,
+            chatgpt_usage,
             agent_test_provider,
             agent_list_runs,
             agent_clear_runs,
@@ -1778,3 +1811,4 @@ mod tests {
         assert_eq!(pretty_app_name("1password.exe"), "1password");
     }
 }
+

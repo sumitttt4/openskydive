@@ -54,6 +54,7 @@ export function Capsule() {
   const [shortcut, setShortcut] = useState("Alt+Space");
   const [showPartials, setShowPartials] = useState(true);
   const [agent, setAgent] = useState<AgentStatusEvent | null>(null);
+  const [stopError, setStopError] = useState(false);
   const [opacity, setOpacity] = useState(100);
 
   useEffect(() => {
@@ -64,7 +65,7 @@ export function Capsule() {
       if (disposed) fn();
       else unlisteners.push(fn);
     };
-    listenEvent<AgentStatusEvent>("agent://status", setAgent).then(subscribe);
+    listenEvent<AgentStatusEvent>("agent://status", event=>{setAgent(event);setStopError(false)}).then(subscribe);
 
     const applySettings = (s: AppSettings) => {
       setLook(lookFromSettings(s));
@@ -110,7 +111,14 @@ export function Capsule() {
             awaiting_confirm: "Check approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Task ended",
             killed: "Stopped", error: "Check history",
           }[agent.phase]}</span>
-          <span className="opacity-70">{["completed", "killed", "error"].includes(agent.phase) ? "History" : "Esc × 2"}</span>
+          {["completed","killed","error"].includes(agent.phase)
+            ? <span className="opacity-70">History</span>
+            : <button type="button" title="Stop task (Esc twice)" aria-label="Stop task"
+                className="rounded-full px-2 py-1 text-xs font-medium"
+                style={{background:"#ff7134",color:"#111"}}
+                onClick={()=>void api.agentStopRun().catch(()=>setStopError(true))}>
+                {stopError?"Esc × 2":"Stop"}
+              </button>}
         </div>
       ) : <OverlayPill
         look={look}
@@ -310,3 +318,4 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
     </div>
   );
 }
+

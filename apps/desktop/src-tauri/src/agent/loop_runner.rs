@@ -219,6 +219,7 @@ async fn run_loop(
     let mut step_index: u32 = 0;
     let mut final_status = "error".to_string();
     let mut retries = 0u32;
+    let mut last_dispatch: Option<(AgentCommand, String)> = None;
     let mut last_turn = 0;
     let mut final_summary = String::new();
     let mut last_app_exe = String::new();
@@ -609,6 +610,17 @@ async fn run_loop(
                             final_summary = "Run stopped or target lost focus before dispatch.".into();
                             break 'turns;
                         }
+                        // The planner can repeat a line in one stream or on the next turn.
+                        // Stop before dispatch. Never replay an ambiguous desktop action.
+                        if !dry_run && cmd.is_mutating() {
+                            if repeated_dispatch(last_dispatch.as_ref(), &cmd, &frame.jpeg_base64) {
+                                stream_handle.abort();
+                                final_status = "error".into();
+                                final_summary = "Stopped before repeating the same action on an unchanged screen. Check the target and preview again.".into();
+                                break 'turns;
+                            }
+                            last_dispatch = Some((cmd.clone(), frame.jpeg_base64.clone()));
+                        }
                         let exec = execute_command(&cmd, &frame, req.mode, true);
                         match exec {
                             Ok(outcome) => {
@@ -776,13 +788,26 @@ async fn run_loop(
     );
 }
 
+fn repeated_dispatch(last: Option<&(AgentCommand, String)>, cmd: &AgentCommand, frame: &str) -> bool {
+    matches!(last, Some((previous, screen)) if previous == cmd && screen.as_str() == frame)
+}
+
 fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32) -> bool {
     transient && commands == 0 && retries < 2 && turn < limit
 }
 
 #[cfg(test)]
 mod recovery_tests {
-    use super::can_retry;
+    use super::{can_retry, repeated_dispatch, AgentCommand};
+    #[test]
+    fn suppress_identical_dispatch_only() {
+        let cmd = AgentCommand::TypeText { text: "Hello".into() };
+        let last = (cmd.clone(), String::from("first"));
+        assert!(!repeated_dispatch(None, &cmd, "first"));
+        assert!(repeated_dispatch(Some(&last), &cmd, "first"));
+        assert!(!repeated_dispatch(Some(&last), &cmd, "second"));
+        assert!(!repeated_dispatch(Some(&last), &AgentCommand::Press { keys: vec!["Tab".into()] }, "first"));
+    }
 
     #[test]
     fn retry_only_before_actions_and_within_budget() {
@@ -793,3 +818,4 @@ mod recovery_tests {
         assert!(!can_retry(false, 0, 0, 1, 4));
     }
 }
+

@@ -5,7 +5,7 @@ export const starters = [
   "Read the visible error message and explain the next step without clicking anything.",
 ];
 
-export type Workspace = { saved: string[]; context: string; onboarded: boolean };
+export type Workspace = { saved: string[]; context: string; notes: [string,string][]; onboarded: boolean };
 export const workspaceKey = "openskydive.workspace.v1";
 export const historyKey = "openskydive.snapshots.v1";
 
@@ -21,13 +21,19 @@ export function parseWorkflows(input: string): string[] {
 export function readWorkspace(): Workspace {
   try {
     const raw = JSON.parse(localStorage.getItem(workspaceKey) || "{}");
+    const saved = parseWorkflows(JSON.stringify(raw.saved ?? []));
+    const notes: [string,string][] = [];
+    for(const pair of Array.isArray(raw.notes) ? raw.notes : []) {
+      if(Array.isArray(pair) && saved.includes(pair[0]) && typeof pair[1]==="string" &&
+         !notes.some(([task])=>task===pair[0])) notes.push([pair[0],pair[1].slice(0,500)]);
+    }
     return {
-      saved: parseWorkflows(JSON.stringify(raw.saved ?? [])),
+      saved, notes,
       context: typeof raw.context === "string" ? raw.context.slice(0, 800) : "",
       onboarded: raw.onboarded === true,
     };
   } catch {
-    return { saved: [], context: "", onboarded: false };
+    return { saved: [], notes: [], context: "", onboarded: false };
   }
 }
 
@@ -56,3 +62,4 @@ export function keepRecent(items: Snapshot[], next: Snapshot): Snapshot[] {
   }
   return result;
 }
+

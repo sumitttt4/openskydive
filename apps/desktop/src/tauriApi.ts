@@ -50,7 +50,7 @@ let previewSettings: AppSettings = {
   showCapsulePartials: true,
   overlayStyle: "notch",
   overlayTheme: "dark",
-  appTheme: "dark",
+  appTheme: "light",
   accentColor: "#38BDF8",
   pet: "",
   petImage: "",
@@ -313,9 +313,19 @@ export const api = {
     };
   },
 
+  signIn(provider: string, previous?: string) {
+    return tauriInvoke<string>("provider_sign_in", {provider, previous: previous ?? null});
+  },
+  cancelSignIn() { return tauriInvoke<void>("provider_cancel"); },
+  forgetSignIn(id: string) { return tauriInvoke<void>("provider_forget", {id}); },
+  providerCatalog(provider: string, id = "") {
+    return tauriInvoke<{id:string;label:string}[]>("provider_catalog", {provider,id});
+  },
+  manageUsage() { return tauriInvoke<void>("chatgpt_usage"); },
+
   async agentTestProvider(config: ProviderConfig): Promise<string> {
     if (isTauriRuntime()) return tauriInvoke("agent_test_provider", { config });
-    return `Preview OK: ${config.modelSpec}`;
+    return "Preview only. Open the desktop app to check this provider.";
   },
 
   async agentListRuns(limit = 50): Promise<AgentRunRecord[]> {
@@ -328,3 +338,4 @@ export const api = {
     previewRuns = [];
   },
 };
+

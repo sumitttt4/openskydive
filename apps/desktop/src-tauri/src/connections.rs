@@ -1,0 +1,610 @@
+//! Public-client sign-in. Only opaque account references cross the webview boundary.
+use aes_gcm::{
+    aead::{rand_core::RngCore, Aead, OsRng},
+    Aes256Gcm, KeyInit, Nonce,
+};
+use anyhow::{anyhow, bail, ensure, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use futures_util::StreamExt;
+use once_cell::sync::Lazy;
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    io::Write,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+use uuid::Uuid;
+
+const AUTH: &str = "https://auth.openai.com";
+const TOKEN: &str = "https://auth.openai.com/api/accounts/oauth/token";
+const API: &str = "https://api.openai.com/v1";
+const DIRECT: &str = "chatgpt.tokens.use.direct";
+static LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+
+fn client(seconds: u64) -> Result<Client> {
+    Ok(Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(seconds))
+        .build()?)
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn random() -> String {
+    let mut bytes = [0; 32];
+    OsRng.fill_bytes(&mut bytes);
+    B64.encode(bytes)
+}
+fn dir() -> Result<PathBuf> {
+    let path = directories::ProjectDirs::from("", "OpenSkydive", "OpenSkydive")
+        .ok_or_else(|| anyhow!("No app directory"))?
+        .data_local_dir()
+        .join("connections");
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+fn host_id() -> Result<String> {
+    let path = dir()?.join("host");
+    if !path.exists() {
+        let mut f = tempfile::NamedTempFile::new_in(dir()?)?;
+        f.write_all(Uuid::new_v4().to_string().as_bytes())?;
+        f.persist_noclobber(&path)?;
+    }
+    Ok(format!(
+        "urn:uuid:{}",
+        Uuid::parse_str(&std::fs::read_to_string(path)?)?
+    ))
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Secret {
+    provider: String,
+    client_id: String,
+    subject: String,
+    id_token: String,
+    access: String,
+    refresh: String,
+    scope: String,
+    expires: u64,
+}
+fn path(id: &str) -> Result<PathBuf> {
+    let uuid = Uuid::parse_str(
+        id.strip_prefix("oauth:")
+            .ok_or_else(|| anyhow!("Reconnect account"))?,
+    )?;
+    Ok(dir()?.join(format!("{uuid}.bin")))
+}
+#[cfg(windows)]
+fn vault(create: bool) -> Result<Aes256Gcm> {
+    let entry = keyring::Entry::new("OpenSkydive.OAuth", "local-encryption-key")?;
+    let key = match entry.get_password() {
+        Ok(s) => s,
+        Err(keyring::Error::NoEntry) if create => {
+            let s = random();
+            entry.set_password(&s)?;
+            s
+        }
+        _ => bail!("Windows Credential Manager is unavailable. Reconnect the account."),
+    };
+    Aes256Gcm::new_from_slice(&B64.decode(key)?).map_err(|_| anyhow!("Invalid credential key"))
+}
+#[cfg(not(windows))]
+fn vault(_: bool) -> Result<Aes256Gcm> {
+    bail!("Browser sign-in requires the Windows desktop app.")
+}
+fn store(id: &str, s: &Secret) -> Result<()> {
+    let dest = path(id)?;
+    let mut nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    let data = serde_json::to_vec(s)?;
+    let payload = aes_gcm::aead::Payload {
+        msg: &data,
+        aad: id.as_bytes(),
+    };
+    let enc = vault(true)?
+        .encrypt(Nonce::from_slice(&nonce), payload)
+        .map_err(|_| anyhow!("Credential protection failed"))?;
+    let mut f = tempfile::NamedTempFile::new_in(dir()?)?;
+    f.write_all(&nonce)?;
+    f.write_all(&enc)?;
+    f.as_file().sync_all()?;
+    f.persist(dest)?;
+    Ok(())
+}
+fn read(id: &str, provider: &str) -> Result<Secret> {
+    let data =
+        std::fs::read(path(id)?).map_err(|_| anyhow!("Account missing. Please reconnect."))?;
+    ensure!(data.len() > 28, "Invalid account");
+    let bytes = vault(false)?
+        .decrypt(
+            Nonce::from_slice(&data[..12]),
+            aes_gcm::aead::Payload {
+                msg: &data[12..],
+                aad: id.as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow!("Could not unlock account"))?;
+    let s: Secret = serde_json::from_slice(&bytes)?;
+    ensure!(s.provider == provider, "Wrong account provider");
+    Ok(s)
+}
+pub async fn forget(id: String) -> Result<()> {
+    let _guard = LOCK.lock().await;
+    match std::fs::remove_file(path(&id)?) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Deserialize)]
+struct Tokens {
+    access_token: String,
+    refresh_token: Option<String>,
+    scope: Option<String>,
+    id_token: Option<String>,
+    expires_in: u64,
+}
+async fn tokens(params: &[(&str, &str)]) -> Result<Tokens> {
+    let response = client(20)?.post(TOKEN).form(params).send().await?;
+    ensure!(
+        response.status().is_success(),
+        "ChatGPT authorization expired or was declined. Please sign in again."
+    );
+    Ok(response.json().await?)
+}
+fn permitted(scope: &str) -> bool {
+    scope.split_whitespace().any(|v| v == DIRECT)
+}
+pub async fn credential(id: &str, provider: &str) -> Result<String> {
+    let _guard = LOCK.lock().await;
+    let mut s = read(id, provider)?;
+    if provider == "chatgpt" {
+        ensure!(
+            permitted(&s.scope),
+            "Sign in and allow ChatGPT plan usage first."
+        );
+        if s.expires <= now() + 90 {
+            ensure!(!s.refresh.is_empty(), "Sign in to ChatGPT again.");
+            let t = tokens(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", &s.client_id),
+                ("resource", API),
+                ("refresh_token", &s.refresh),
+            ])
+            .await?;
+            s.access = t.access_token;
+            if let Some(r) = t.refresh_token {
+                s.refresh = r
+            }
+            if let Some(scope) = t.scope {
+                s.scope = scope
+            }
+            s.expires = now() + t.expires_in;
+            store(id, &s)?;
+            ensure!(permitted(&s.scope), "ChatGPT plan permission is disabled.");
+        }
+    }
+    Ok(s.access)
+}
+async fn verify(token: &str, client_id: &str, nonce: &str) -> Result<String> {
+    use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
+    let header = decode_header(token)?;
+    ensure!(
+        header.alg == Algorithm::RS256,
+        "Unexpected identity signature"
+    );
+    let kid = header.kid.ok_or_else(|| anyhow!("Missing identity key"))?;
+    let keys: JwkSet = client(12)?
+        .get(format!("{AUTH}/.well-known/jwks.json"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let jwk = keys
+        .find(&kid)
+        .ok_or_else(|| anyhow!("Unknown signing key"))?;
+    let mut policy = Validation::new(Algorithm::RS256);
+    policy.set_issuer(&[AUTH]);
+    policy.set_audience(&[client_id]);
+    policy.leeway = 30;
+    policy.set_required_spec_claims(&["iss", "aud", "sub", "exp"]);
+    let claims = decode::<Value>(token, &DecodingKey::from_jwk(jwk)?, &policy)?.claims;
+    ensure!(
+        claims["nonce"].as_str() == Some(nonce),
+        "Sign-in nonce mismatch"
+    );
+    Ok(claims["sub"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("Missing profile identity"))?
+        .to_owned())
+}
+
+pub fn launch(url: &str) -> Result<()> {
+    #[cfg(windows)]
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()?;
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        bail!("Open the Windows desktop app to sign in.")
+    }
+    #[cfg(windows)]
+    Ok(())
+}
+fn callback(request: &str, port: u16, state: &str) -> Option<(String, String)> {
+    let mut lines = request.lines();
+    let target = lines
+        .next()?
+        .strip_prefix("GET ")?
+        .split_whitespace()
+        .next()?;
+    if !target.starts_with("/auth/callback?")
+        || !lines.any(|l| l.eq_ignore_ascii_case(&format!("Host: 127.0.0.1:{port}")))
+    {
+        return None;
+    }
+    let url = Url::parse(&format!("http://127.0.0.1:{port}{target}")).ok()?;
+    let field = |key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    if field("state")?.as_str() != state {
+        return None;
+    }
+    Some((
+        field("code").unwrap_or_default(),
+        field("client_id").unwrap_or_default(),
+    ))
+}
+async fn request(socket: &mut TcpStream) -> Result<String> {
+    let mut buf = Vec::new();
+    while buf.len() < 16384 {
+        let mut part = [0; 1024];
+        let n = socket.read(&mut part).await?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&part[..n]);
+        if buf.windows(4).any(|s| s == b"\r\n\r\n") {
+            return Ok(String::from_utf8(buf)?);
+        }
+    }
+    bail!("Bad callback")
+}
+async fn receive(listener: TcpListener, port: u16, state: &str) -> Result<(String, String)> {
+    loop {
+        let (mut socket, _) = listener.accept().await?;
+        let Ok(Ok(raw)) = timeout(Duration::from_secs(2), request(&mut socket)).await else {
+            continue;
+        };
+        let result = callback(&raw, port, state);
+        let note = if result.is_some() {
+            "Return to OpenSkydive to finish sign-in."
+        } else {
+            "Invalid callback. Return to OpenSkydive."
+        };
+        let _=socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{note}").as_bytes()).await;
+        if let Some(pair) = result {
+            return Ok(pair);
+        }
+    }
+}
+
+static LOGIN: Lazy<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>> =
+    Lazy::new(|| std::sync::Mutex::new(None));
+pub fn cancel() {
+    if let Ok(mut slot) = LOGIN.lock() {
+        if let Some(tx) = slot.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+pub async fn sign_in(provider: String, previous: Option<String>) -> Result<String> {
+    ensure!(
+        matches!(provider.as_str(), "chatgpt" | "openrouter"),
+        "Unsupported browser provider"
+    );
+    let old = previous
+        .as_deref()
+        .map(|id| read(id, &provider))
+        .transpose()?;
+    let gpt = provider == "chatgpt";
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let callback = format!("http://127.0.0.1:{port}/auth/callback");
+    let state = random();
+    let nonce = random();
+    let verifier = random();
+    let challenge = B64.encode(Sha256::digest(verifier.as_bytes()));
+    let mut url = Url::parse(if gpt {
+        "https://auth.openai.com/api/accounts/authorize"
+    } else {
+        "https://openrouter.ai/auth"
+    })?;
+    url.query_pairs_mut()
+        .append_pair("state", &state)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    if gpt {
+        let host = host_id()?;
+        let mut q = url.query_pairs_mut();
+        q.append_pair("response_type", "code")
+            .append_pair("redirect_uri", &callback)
+            .append_pair(
+                "scope",
+                "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+            )
+            .append_pair("resource", API)
+            .append_pair("ext_agent_host_id", &host)
+            .append_pair("nonce", &nonce);
+        if let Some(s) = &old {
+            q.append_pair("client_id", &s.client_id);
+        } else {
+            q.append_pair("client_id", "dynamic_agent_client")
+                .append_pair("agent_name_hint", "OpenSkydive");
+        }
+    } else {
+        url.query_pairs_mut()
+            .append_pair("callback_url", &callback)
+            .append_pair("key_label", "OpenSkydive");
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    LOGIN
+        .lock()
+        .map_err(|_| anyhow!("Sign-in busy"))?
+        .replace(tx);
+    launch(url.as_str())?;
+    let pending =
+        async {
+            let (code, issued) = receive(listener, port, &state).await?;
+            ensure!(!code.is_empty(), "Sign-in cancelled");
+            let mut s = Secret {
+                provider: provider.clone(),
+                ..Default::default()
+            };
+            if gpt {
+                s.client_id = match old.as_ref() {
+                    Some(old) => {
+                        ensure!(
+                            issued.is_empty() || issued == old.client_id,
+                            "Unexpected client ID"
+                        );
+                        old.client_id.clone()
+                    }
+                    None => {
+                        ensure!(
+                            !issued.is_empty() && issued != "dynamic_agent_client",
+                            "Incomplete app registration"
+                        );
+                        issued
+                    }
+                };
+                let t = tokens(&[
+                    ("grant_type", "authorization_code"),
+                    ("client_id", &s.client_id),
+                    ("code", &code),
+                    ("code_verifier", &verifier),
+                    ("redirect_uri", &callback),
+                    ("resource", API),
+                ])
+                .await?;
+                s.id_token = t
+                    .id_token
+                    .ok_or_else(|| anyhow!("Missing identity token"))?;
+                s.subject = verify(&s.id_token, &s.client_id, &nonce).await?;
+                if let Some(old) = &old {
+                    ensure!(
+                        s.subject == old.subject,
+                        "Sign in with the original account or add a new account."
+                    )
+                }
+                s.access = t.access_token;
+                s.scope = t.scope.unwrap_or_default();
+                s.refresh = t.refresh_token.unwrap_or_default();
+                s.expires = now() + t.expires_in;
+            } else {
+                let data:Value=client(20)?.post("https://openrouter.ai/api/v1/auth/keys")
+                .json(&json!({"code":code,"code_verifier":verifier,"code_challenge_method":"S256"}))
+                .send().await?.error_for_status()?.json().await?;
+                s.access = data["key"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| anyhow!("No OpenRouter key returned"))?
+                    .to_string();
+            }
+            let id = previous.unwrap_or_else(|| format!("oauth:{}", Uuid::new_v4()));
+            let _guard = LOCK.lock().await;
+            store(&id, &s)?;
+            Ok(id)
+        };
+    tokio::select! {
+        _=rx=>Err(anyhow!("Sign-in cancelled.")),
+        result=timeout(Duration::from_secs(180),pending)=>result.map_err(|_|anyhow!("Sign-in timed out. Try again."))?,
+    }
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Model {
+    pub id: String,
+    label: String,
+}
+fn models(value: &Value, plan: bool) -> Vec<Model> {
+    let mut out = Vec::new();
+    if let Some(items) = value[if plan { "models" } else { "data" }].as_array() {
+        for item in items.iter().take(500) {
+            if plan && item["visibility"] != "list" {
+                continue;
+            }
+            let Some(id) = item[if plan { "slug" } else { "id" }].as_str() else {
+                continue;
+            };
+            if id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+                continue;
+            }
+            if item["input_modalities"]
+                .as_array()
+                .is_some_and(|a| !a.iter().any(|v| v == "image"))
+            {
+                continue;
+            }
+            out.push(Model {
+                id: id.into(),
+                label: item["display_name"].as_str().unwrap_or(id).into(),
+            });
+        }
+    }
+    out
+}
+pub async fn catalog(provider: &str, id: &str) -> Result<Vec<Model>> {
+    let plan = provider == "chatgpt";
+    let request = match provider {
+        "chatgpt" => client(15)?
+            .get(format!("{API}/models"))
+            .bearer_auth(credential(id, "chatgpt").await?),
+        "ollama" | "lmstudio" => {
+            let port = if provider == "ollama" { 11434 } else { 1234 };
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(3))
+                .build()?
+                .get(format!("http://127.0.0.1:{port}/v1/models"))
+        }
+        _ => bail!("Unsupported catalog"),
+    };
+    let resp = request
+        .send()
+        .await
+        .map_err(|_| anyhow!("Model server unavailable"))?;
+    ensure!(
+        resp.status().is_success(),
+        "Model list unavailable (HTTP {}).",
+        resp.status()
+    );
+    let data: Value = resp.json().await?;
+    Ok(models(&data, plan))
+}
+
+fn parse_response(data: &[u8]) -> Result<String> {
+    let mut text = String::new();
+    for line in std::str::from_utf8(data)?.lines() {
+        let Some(raw) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let event: Value = serde_json::from_str(raw.trim())?;
+        match event["type"].as_str() {
+            Some("response.output_text.delta") => {
+                text.push_str(event["delta"].as_str().unwrap_or_default())
+            }
+            Some("response.completed") => {
+                ensure!(!text.trim().is_empty(), "ChatGPT returned no commands.");
+                return Ok(text);
+            }
+            Some("response.failed" | "response.incomplete" | "error") => {
+                if raw.contains("subscription_sharing_usage_") {
+                    bail!("ChatGPT plan usage unavailable. Open Manage usage in Providers.")
+                }
+                bail!("ChatGPT did not complete this request. Check model and image support.")
+            }
+            _ => {}
+        }
+    }
+    bail!("ChatGPT response interrupted. No actions dispatched.")
+}
+
+pub async fn plan(
+    id: &str,
+    model: &str,
+    instructions: &str,
+    context: &str,
+    jpeg: &str,
+    crop: Option<&str>,
+) -> Result<String> {
+    let access = credential(id, "chatgpt").await?;
+    let mut content = vec![json!({"type":"input_text","text":context})];
+    for src in [Some(jpeg), crop].into_iter().flatten() {
+        content.push(
+            json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{src}")}),
+        );
+    }
+    let res = client(90)?
+        .post(format!("{API}/responses"))
+        .bearer_auth(access)
+        .json(
+            &json!({"model":model,"instructions":instructions,"store":false,"stream":true,
+            "input":[{"role":"user","content":content}]}),
+        )
+        .send()
+        .await?;
+    match res.status().as_u16() {
+        200 => {}
+        401 | 403 => bail!("Reconnect ChatGPT and allow plan usage."),
+        402 | 429 => bail!("ChatGPT plan usage unavailable. Open Manage usage in Providers."),
+        _ => bail!(
+            "ChatGPT request failed ({}). Check that this model accepts screenshots.",
+            res.status()
+        ),
+    }
+    let mut buf = Vec::new();
+    let mut stream = res.bytes_stream();
+    while let Some(result) = stream.next().await {
+        let bytes = result?;
+        ensure!(buf.len() + bytes.len() < 4_194_304, "Response too large");
+        buf.extend_from_slice(&bytes);
+    }
+    parse_response(&buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn state_and_host_must_match() {
+        let req="GET /auth/callback?state=xyz&code=abc&client_id=test HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n";
+        assert_eq!(
+            callback(req, 4567, "xyz"),
+            Some(("abc".into(), "test".into()))
+        );
+        assert!(callback(req, 4568, "xyz").is_none());
+        assert!(callback(req, 4567, "bad").is_none());
+        assert!(!permitted("openid email"));
+        assert!(permitted("openid chatgpt.tokens.use.direct"));
+    }
+    #[test]
+    fn partial_commands_are_never_returned() {
+        let prefix = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"click 1 2\"}\n";
+        assert!(parse_response(prefix.as_bytes()).is_err());
+        for terminal in [
+            "response.failed",
+            "error",
+            "response.incomplete",
+            "response.completed",
+        ] {
+            let result =
+                parse_response(format!("{prefix}data: {{\"type\":\"{terminal}\"}}\n").as_bytes());
+            assert_eq!(result.is_ok(), terminal == "response.completed");
+        }
+    }
+    #[test]
+    fn only_visible_models() {
+        assert_eq!(models(&json!({"models":[{"slug":"one","visibility":"list"},{"slug":"two","visibility":"hidden"}]}),true).len(),1);
+        assert_eq!(
+            models(&json!({"data":[{"id":"local:7b"}]}), false)[0].id,
+            "local:7b"
+        );
+    }
+}

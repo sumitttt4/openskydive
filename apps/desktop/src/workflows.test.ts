@@ -18,3 +18,16 @@ describe("workspace", () => {
     expect(keepRecent(list, { id: "big", jpeg: "x".repeat(1800000) })).toHaveLength(1);
   });
 });
+
+
+import { readWorkspace, workspaceKey } from "./workflows";
+it("retains only bounded notes for saved workflows",()=>{
+  localStorage.setItem(workspaceKey,JSON.stringify({saved:["draft"],notes:[["draft","a".repeat(550)],["unused","secret"],["draft","duplicate"]]}));
+  expect(readWorkspace().notes).toEqual([["draft","a".repeat(500)]]);
+  localStorage.removeItem(workspaceKey);
+});
+it("supports legacy workspaces without workflow notes",()=>{
+  localStorage.setItem(workspaceKey,JSON.stringify({saved:["draft"],context:"short"}));
+  expect(readWorkspace()).toMatchObject({saved:["draft"],notes:[],context:"short"});
+  localStorage.removeItem(workspaceKey);
+});

@@ -12,13 +12,6 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    env:
-      # Optional code signing. Add these repository secrets to sign the installers:
-      #   WINDOWS_CERTIFICATE           base64 of your .pfx code-signing certificate
-      #   WINDOWS_CERTIFICATE_PASSWORD  its password
-      # Without them the installers are built unsigned (Windows SmartScreen will warn).
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,16 +49,30 @@ jobs:
           test -f sherpa-onnx/sherpa-onnx-offline.exe
           test -f whisper/whisper-cli.exe
 
+      - name: Check desktop and native code
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
       - name: Import code-signing certificate (if configured)
-        if: env.WINDOWS_CERTIFICATE != ''
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         shell: pwsh
         working-directory: apps/desktop/src-tauri
         run: |
+          if (!$env:WINDOWS_CERTIFICATE) {
+            if ($env:GITHUB_REF_TYPE -eq 'tag') { throw 'Configure signing before publishing a release tag.' }
+            Write-Warning 'Unsigned test build only'
+            return
+          }
           $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           $pass = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
           $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pass
           Remove-Item $pfx
+          "SIGNER=$($cert.Thumbprint)" >> $env:GITHUB_ENV
           $conf = Get-Content tauri.conf.json -Raw | ConvertFrom-Json
           $win = $conf.bundle.windows
           $win | Add-Member -NotePropertyName certificateThumbprint -NotePropertyValue $cert.Thumbprint -Force
@@ -75,13 +82,33 @@ jobs:
           Write-Host "Signing with certificate $($cert.Subject)"
 
       - name: Build Tauri Windows installers (.exe and .msi)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: apps/desktop
+        run: npm run tauri -- build
+      - name: Validate installer pair, signatures and hashes
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Release tag and desktop version differ' }
+          New-Item -ItemType Directory -Path verified
+          foreach ($pattern in @('nsis/*x64*setup.exe', 'msi/*x64*.msi')) {
+            $files = @(Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/$pattern" -File)
+            if ($files.Count -ne 1 -or !$files[0].Length) { throw "Missing or ambiguous installer: $pattern" }
+            $file = $files[0]
+            if ($env:SIGNER) {
+              $sig = Get-AuthenticodeSignature $file.FullName
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:SIGNER) { throw "Invalid signature: $file" }
+            } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { throw 'Unsigned release blocked' }
+            Copy-Item $file.FullName verified/
+            "$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower())  $($file.Name)" >> verified/SHA256SUMS.txt
+          }
+      - uses: actions/upload-artifact@v4
         with:
-          projectPath: apps/desktop
-          tagName: v__VERSION__
-          releaseName: "OpenSkydive for Windows v__VERSION__"
-          releaseBody: "Open-source, model-agnostic real-time voice and screen agent for Windows. Download the NSIS `.exe` or `.msi` installer below."
-          releaseDraft: false
-          prerelease: false
+          name: windows-installers
+          path: verified/
+      - name: Publish verified release on tag push
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" verified/* --verify-tag --generate-notes
+

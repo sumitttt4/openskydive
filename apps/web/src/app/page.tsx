@@ -1,10 +1,12 @@
 "use client";
 
 import { WorkflowLibrary } from "./WorkflowLibrary";
-import { useEffect, useState } from "react";
-import { ArrowUpRight, AudioLines, Github, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
-const repo = "https://github.com/sumitttt4/openskydive";
+import {useRelease} from "./Site";
+import {FAQ, Reading} from "./Resources";
+const repo="https://github.com/sumitttt4/openskydive";
 const examples = [
   { name: "Email", task: "Tell Maya the Windows build is ready to test.",
     app: "Mail", title: "Launch update", detail: "To   •   Maya",
@@ -23,35 +25,19 @@ const examples = [
 export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
-  const [installer, setInstaller] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("https://api.github.com/repos/sumitttt4/openskydive/releases/latest", { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(release => {
-        const asset = release?.assets?.find((item: { name: string }) =>
-          /x64.*setup\.exe$/i.test(item.name));
-        const url = asset?.browser_download_url;
-        if (!controller.signal.aborted && typeof url === "string" && url.startsWith(repo + "/releases/download/")) setInstaller(url);
-      }).catch(() => { /* Keep the releases link available offline or when rate limited. */ });
-    return () => controller.abort();
-  }, []);
+  const {installer,noRelease,releaseName}=useRelease();
   return (
-    <main id="top">
-      <header>
-        <a className="brand" href="#top"><span className="mark" />OpenSkydive</a>
-        <nav><a href="#demo">Demo</a><a href="#features">How it works</a><a href="#workflows">Workflows</a><a href="#install">Setup</a></nav>
-        <a className="source" href={repo}><Github size={17}/>GitHub <ArrowUpRight size={15}/></a>
-      </header>
+    <>
       <section className="hero">
         <div className="intro">
           <small><i/>Open source for Windows</small>
           <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>OpenSkydive is an open-source Windows assistant. Speak or type a task, preview each click, then let it work. Bring a vision model from OpenRouter, Gemini or OpenAI, or run one locally.</p>
+          <p>Tell OpenSkydive what to do on your Windows PC. Preview the clicks and keystrokes, then let it act. Use a local vision model or connect a cloud provider.</p>
           <div className="links">
-            <a className="primary" href={installer || repo + "/releases"}><Download size={18}/>{installer ? "Download Windows x64" : "Windows releases"}</a>
-            <a href="#install">Setup guide ↓</a>
+            <a className="primary" href={installer || "/download"}><Download size={18}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
+            <a href="#workflows">Explore tasks ↓</a>
           </div>
+          <div className="releaseNote">{releaseName || (noRelease ? "No x64 installer in the latest release" : "Windows x64 · Open source · Apache 2.0")}</div>
         </div>
         <div className="sky" id="demo">
           <div className="tabs" role="group" aria-label="Simulated tasks">
@@ -79,22 +65,31 @@ export default function Home() {
         <small>How it works</small>
         <h2>From a request to a click.</h2>
         <div className="steps">
-          <article><Mic/><h3>Give it a task</h3><p>Hold <kbd>Alt + Space</kbd> to speak or type a request. Choose a local speech model to transcribe on your PC.</p></article>
+          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. Choose a local speech model to transcribe on your PC.</p></article>
           <article><ScanEye/><h3>Preview the steps</h3><p>The agent reads screenshots and Windows controls. Dry-Run shows proposed actions without moving your mouse or typing.</p></article>
           <article><ShieldCheck/><h3>Take control</h3><p>Drive can click and type. Some sensitive actions prompt for approval. Press <kbd>Esc</kbd> twice quickly to stop a run.</p></article>
         </div>
       </section>
       <section id="install">
-        <div><small>Getting started</small><h2>Try it without an API key.</h2>
-          <a className="primary" href={repo + "#local-development-on-windows"}>Build from source <ArrowUpRight size={17}/></a>
+        <div><small>Getting started</small><h2>Try the offline demo.</h2>
+          <div className="links">
+            <a className="primary" href={installer || "/download"}><Download size={17}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
+            <a href={repo + "#local-development-on-windows"}>Build from source <ArrowUpRight size={15}/></a>
+          </div>
+          <div className="releaseNote">{releaseName || "Source builds require Node.js, Rust and Visual Studio Build Tools."} <a href={repo + "/releases"}>All releases ↗</a></div>
         </div>
         <div className="options">
-          <article><Check/><h3>Start with the scripted demo</h3><p>Check <a href={repo + "/releases"}>GitHub Releases</a> for a Windows installer or build locally. Select <code>demo:scripted</code> and Dry-Run to explore the overlay offline.</p></article>
+          <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>
           <article><Cpu/><h3>Connect a vision model for real tasks</h3><p>Choose Ollama, LM Studio, Claude, or a compatible server that accepts images and streams chat responses. Cloud models receive screen content even in Dry-Run. Provider fees may apply.</p></article>
         </div>
       </section>
+      <section className="providerStrip"><small><i/>Model providers</small><h2>Choose where your screen goes.</h2>
+        <p>Run a vision model on your PC or connect a hosted service. Check where screenshots go before your first task.</p>
+        <div className="links"><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
+      </section>
       <WorkflowLibrary />
-      <footer><a href="#top">OpenSkydive ↑</a><a href={repo + "/blob/main/LICENSE"}>Apache 2.0</a></footer>
-    </main>
+      <Reading/>
+      <FAQ/>
+    </>
   );
 }

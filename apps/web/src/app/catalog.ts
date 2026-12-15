@@ -1,0 +1,12 @@
+export const catalog = [
+  ["Notes", "Launch checklist", "In a blank Notepad document, draft three checks for testing a Windows installer. Leave the file unsaved.", "Open a blank Notepad tab and bring it to the front.", "Three checks appear in the unsaved tab. No installer runs."],
+  ["Browser", "Find documentation", "In a new browser tab, search for Microsoft Windows keyboard shortcuts. Stop at the search results.", "Open your browser with a blank tab. The search query will go to your search engine.", "The results page is visible and no result has been opened."],
+  ["Review", "Explain an error", "Read the visible error. Explain what it means and suggest one next step. Do not click or type.", "Keep the full error visible. Hide any keys, personal details or customer data.", "An explanation and one suggested next step, with no changes to the app."],
+  ["Notes", "Meeting outline", "In an empty Notepad window, write a meeting outline with sections for decisions, open questions and next steps. Leave it unsaved.", "Open a blank Notepad tab. Keep your meeting notes in a separate window.", "An unsaved outline with sections for decisions, open questions and next steps."],
+  ["Review", "Read a chart", "Summarize the visible chart in two sentences. Mention any axis labels you cannot read. Do not interact with the app.", "Show the chart, legend and axis labels together. Use sample data first.", "Two sentences summarizing the chart, with unreadable labels flagged."],
+  ["Browser", "Find a section", "Use Find on the current page to locate the word installation. Stop after highlighting the first match.", "Open a documentation page containing the word installation.", "The first match is highlighted on the same page. No links are opened."],
+  ["Review", "Compare options", "Read the visible comparison table. List the differences between the first two options without clicking or purchasing anything.", "Show both columns of the comparison table and their row labels.", "A list of differences between the first two options. Neither option is selected."],
+  ["Notes", "Draft a bug report", "In a blank Notepad document, write a bug report template with headings for environment, steps, expected result and actual result. Leave it unsaved.", "Open an empty Notepad tab. Leave any private logs out of view.", "An unsaved template with environment, steps, expected result and actual result headings."],
+] as const;
+
+export const workflowPath=(title:string)=>"workflows/"+title.toLowerCase().replaceAll(" ","-");

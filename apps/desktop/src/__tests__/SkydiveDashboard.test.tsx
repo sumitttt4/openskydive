@@ -1,31 +1,35 @@
-import { describe, expect, it } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { App } from "../App";
+
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("OpenSkydive Windows Desktop UI", () => {
   it("renders Mission Control in Dry-Run mode by default and switches tabs", async () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText("Windows Voice & Screen Agent")).toBeTruthy();
+      expect(screen.getByRole("heading", {name:"Mission Control"})).toBeTruthy();
     });
 
     expect(screen.getByText("OpenSkydive")).toBeTruthy();
     expect(screen.getAllByText("Dry-Run").length).toBeGreaterThan(0);
 
-    // Switch to Models & Keys tab
-    fireEvent.click(screen.getByText("Models & Keys"));
-    expect(screen.getByText("Models & Providers")).toBeTruthy();
+    // Switch to Providers tab
+    fireEvent.click(screen.getByText("Providers"));
+    expect(screen.getByRole("heading",{ name:"Providers" })).toBeTruthy();
     expect(screen.getByText("OpenRouter")).toBeTruthy();
     for (const label of ["Ollama", "LM Studio", "Custom endpoint"]) {
       expect(screen.getByText(label)).toBeTruthy();
     }
     fireEvent.click(screen.getByText("LM Studio"));
     await screen.findByDisplayValue("http://localhost:1234/v1");
-    expect(screen.getByDisplayValue("lmstudio:your-model-id")).toBeTruthy();
+    expect((screen.getByLabelText("Vision model ID") as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByLabelText("Close"));
     fireEvent.click(screen.getByText("Ollama"));
     await screen.findByDisplayValue("http://localhost:11434/v1");
-    expect(screen.getByDisplayValue("ollama:qwen2.5vl:7b")).toBeTruthy();
+    expect(screen.getByDisplayValue("qwen2.5vl:7b")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Close"));
 
     // Switch to Safety & Hooks tab
     fireEvent.click(screen.getByText("Safety & Hooks"));
@@ -47,3 +51,4 @@ describe("OpenSkydive Windows Desktop UI", () => {
     });
   });
 });
+
