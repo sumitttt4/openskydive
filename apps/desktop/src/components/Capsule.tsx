@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { AlertCircle, Check, ClipboardCheck } from "lucide-react";
 import { api, listenEvent } from "../tauriApi";
 import type {
+  AgentStatusEvent,
   AppSettings,
   DictationStatusPayload,
   OverlayStyle,
@@ -52,11 +53,18 @@ export function Capsule() {
   const [look, setLook] = useState<OverlayLook>({ style: "capsule", theme: "dark", accent: "#10B981", pet: "" });
   const [shortcut, setShortcut] = useState("Alt+Space");
   const [showPartials, setShowPartials] = useState(true);
+  const [agent, setAgent] = useState<AgentStatusEvent | null>(null);
   const [opacity, setOpacity] = useState(100);
 
   useEffect(() => {
     document.documentElement.classList.add("capsule-mode");
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
+    const subscribe = (fn: () => void) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
+    };
+    listenEvent<AgentStatusEvent>("agent://status", setAgent).then(subscribe);
 
     const applySettings = (s: AppSettings) => {
       setLook(lookFromSettings(s));
@@ -65,20 +73,22 @@ export function Capsule() {
       setOpacity(s.overlayOpacity ?? 100);
     };
     api.getSettings().then(applySettings).catch(() => {});
-    listenEvent<AppSettings>("settings://updated", applySettings).then((fn) => unlisteners.push(fn));
+    listenEvent<AppSettings>("settings://updated", applySettings).then(subscribe);
 
     listenEvent<RmsPayload>("dictation://rms", (payload) => {
       if (payload.bars && payload.bars.length === BAR_COUNT) setBars(payload.bars);
       setElapsedMs(payload.elapsedMs || 0);
-    }).then((fn) => unlisteners.push(fn));
+    }).then(subscribe);
 
     listenEvent<DictationStatusPayload>("dictation://status", (payload) => {
+      if (payload.phase === "listening") setAgent(null);
       setStatus(payload);
       if (payload.phase !== "listening") setBars(DEFAULT_BARS);
       if (payload.phase === "listening" && !payload.partialText) setElapsedMs(0);
-    }).then((fn) => unlisteners.push(fn));
+    }).then(subscribe);
 
     return () => {
+      disposed = true;
       document.documentElement.classList.remove("capsule-mode");
       unlisteners.forEach((fn) => fn());
     };
@@ -91,7 +101,18 @@ export function Capsule() {
       }`}
       style={{ opacity: Math.min(100, Math.max(30, opacity)) / 100 }}
     >
-      <OverlayPill
+      {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
+        <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg"
+          style={{ width: 248, height: 44, background: look.theme === "dark" ? "#141519" : "#fff", color: look.theme === "dark" ? "white" : "#141519" }}>
+          <span className="rounded-full w-2 h-2" style={{ background: agent.phase === "error" ? "#ef5757" : look.accent }} />
+          <span>{{
+            capturing: "Reading screen", planning: "Planning", acting: agent.mode === "dry_run" ? "Previewing" : "Working",
+            awaiting_confirm: "Check approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Task ended",
+            killed: "Stopped", error: "Check history",
+          }[agent.phase]}</span>
+          <span className="opacity-70">{["completed", "killed", "error"].includes(agent.phase) ? "History" : "Esc × 2"}</span>
+        </div>
+      ) : <OverlayPill
         look={look}
         phase={status.phase}
         appExe={status.appExe}
@@ -101,7 +122,7 @@ export function Capsule() {
         seconds={(elapsedMs / 1000).toFixed(1)}
         shortcut={formatShortcut(shortcut)}
         dragRegion
-      />
+      />}
     </div>
   );
 }
