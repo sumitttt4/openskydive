@@ -34,15 +34,18 @@ impl Default for ProviderConfig {
         Self {
             model_spec: "demo:scripted".into(),
             api_key: String::new(),
-            base_url: "http://localhost:11434/v1".into(),
+            base_url: String::new(),
         }
     }
 }
 
-pub fn parse_model_spec(spec: &str) -> (ProviderVendor, String) {
+pub fn parse_model_spec(spec: &str) -> Result<(ProviderVendor, String)> {
     let trimmed = spec.trim();
     if let Some((vendor_raw, model_raw)) = trimmed.split_once(':') {
         let model = model_raw.trim().to_string();
+        if model.is_empty() {
+            return Err(anyhow!("Enter a model ID after the provider prefix."));
+        }
         let vendor = match vendor_raw.trim().to_lowercase().as_str() {
             "openrouter" => ProviderVendor::OpenRouter,
             "openai" => ProviderVendor::OpenAi,
@@ -51,14 +54,30 @@ pub fn parse_model_spec(spec: &str) -> (ProviderVendor, String) {
             "ollama" => ProviderVendor::Ollama,
             "local" | "lmstudio" | "vllm" | "openai-compatible" => ProviderVendor::Local,
             "demo" | "fake" => ProviderVendor::Demo,
-            _ => ProviderVendor::OpenRouter,
+            _ => return Err(anyhow!("Unknown provider. Use vendor:model, for example ollama:qwen2.5vl:7b or openrouter:org/model.")),
         };
-        (vendor, model)
-    } else if trimmed.is_empty() {
-        (ProviderVendor::Demo, "scripted".into())
+        Ok((vendor, model))
     } else {
-        (ProviderVendor::OpenRouter, trimmed.to_string())
+        Err(anyhow!("Specify the provider explicitly, e.g. openrouter:org/model or demo:scripted."))
     }
+}
+
+fn compatible_base(config: &ProviderConfig, vendor: &ProviderVendor) -> Result<String> {
+    let raw = config.base_url.trim().trim_end_matches('/');
+    let base = match (vendor, raw) {
+        (ProviderVendor::OpenAi, "") => "https://api.openai.com/v1",
+        (ProviderVendor::Ollama, "") => "http://localhost:11434/v1",
+        (ProviderVendor::Local, "") => return Err(anyhow!("Enter your compatible server's base URL.")),
+        _ => raw.strip_suffix("/chat/completions").unwrap_or(raw),
+    };
+    let url = reqwest::Url::parse(base).context("Invalid provider URL")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
+        || url.query().is_some() || url.fragment().is_some()
+        || !url.username().is_empty() || url.password().is_some()
+    {
+        return Err(anyhow!("Enter an HTTP(S) base URL without credentials, query or fragment."));
+    }
+    Ok(base.to_owned())
 }
 
 pub const WINDOWS_SYSTEM_PROMPT: &str = r#"You are OpenSkydive, a real-time voice and screen agent operating a Windows 11/10 computer for the user by emitting short command lines. Each line is executed the moment you finish writing it.
@@ -147,7 +166,7 @@ pub async fn stream_plan_turn(
     task: &str,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<()> {
-    let (vendor, model) = parse_model_spec(&config.model_spec);
+    let (vendor, model) = parse_model_spec(&config.model_spec)?;
     match vendor {
         ProviderVendor::Demo => stream_demo(task, inspection, tx).await,
         ProviderVendor::Gemini => {
@@ -169,37 +188,9 @@ pub async fn stream_plan_turn(
             )
             .await
         }
-        ProviderVendor::OpenAi => {
-            let url = if config.base_url.trim().is_empty()
-                || config.base_url.contains("localhost:11434")
-            {
-                "https://api.openai.com/v1/chat/completions".to_string()
-            } else {
-                format!("{}/chat/completions", config.base_url.trim_end_matches('/'))
-            };
-            stream_openai_compat(
-                &url,
-                &model,
-                &config.api_key,
-                false,
-                context_text,
-                frame,
-                extra_crop_b64,
-                tx,
-            )
-            .await
-        }
-        ProviderVendor::Ollama | ProviderVendor::Local => {
-            let base = if config.base_url.trim().is_empty() {
-                "http://localhost:11434/v1"
-            } else {
-                config.base_url.trim().trim_end_matches('/')
-            };
-            let url = if base.ends_with("/chat/completions") {
-                base.to_string()
-            } else {
-                format!("{base}/chat/completions")
-            };
+        ProviderVendor::OpenAi | ProviderVendor::Ollama | ProviderVendor::Local => {
+            let base = compatible_base(config, &vendor)?;
+            let url = format!("{base}/chat/completions");
             stream_openai_compat(
                 &url,
                 &model,
@@ -520,7 +511,7 @@ async fn stream_anthropic(
 
 /// Quick health check for Settings -> Models ("Test Connection").
 pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String> {
-    let (vendor, model) = parse_model_spec(&config.model_spec);
+    let (vendor, model) = parse_model_spec(&config.model_spec)?;
     if vendor == ProviderVendor::Demo {
         return Ok("Demo scripted provider is ready (offline, no API key needed).".into());
     }
@@ -542,7 +533,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 .send()
                 .await?;
             if r.status().is_success() {
-                Ok(format!("Connected to Gemini ({model})."))
+                Ok(format!("Reached Gemini. Vision support for {model} is unverified."))
             } else {
                 Err(anyhow!("Gemini returned HTTP {}", r.status()))
             }
@@ -558,7 +549,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 .send()
                 .await?;
             if r.status().is_success() {
-                Ok(format!("Connected to Anthropic ({model})."))
+                Ok(format!("Reached Anthropic. Vision support for {model} is unverified."))
             } else {
                 Err(anyhow!("Anthropic returned HTTP {}", r.status()))
             }
@@ -573,38 +564,23 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 .send()
                 .await?;
             if r.status().is_success() {
-                Ok(format!("Connected to OpenRouter ({model})."))
+                Ok(format!("Reached OpenRouter. Vision support for {model} is unverified."))
             } else {
                 Err(anyhow!("OpenRouter returned HTTP {}", r.status()))
             }
         }
-        ProviderVendor::OpenAi => {
-            if config.api_key.trim().is_empty() {
-                return Err(anyhow!("Enter an OpenAI API key first."));
-            }
-            let r = client
-                .get("https://api.openai.com/v1/models")
-                .bearer_auth(config.api_key.trim())
-                .send()
-                .await?;
-            if r.status().is_success() {
-                Ok(format!("Connected to OpenAI ({model})."))
-            } else {
-                Err(anyhow!("OpenAI returned HTTP {}", r.status()))
-            }
-        }
-        ProviderVendor::Ollama | ProviderVendor::Local => {
-            let base = if config.base_url.trim().is_empty() {
-                "http://localhost:11434/v1"
-            } else {
-                config.base_url.trim().trim_end_matches('/')
-            };
+        ProviderVendor::OpenAi | ProviderVendor::Ollama | ProviderVendor::Local => {
+            let base = compatible_base(config, &vendor)?;
             let url = format!("{base}/models");
-            let r = client.get(&url).send().await?;
+            let mut request = client.get(&url);
+            if !config.api_key.trim().is_empty() {
+                request = request.bearer_auth(config.api_key.trim());
+            }
+            let r = request.send().await?;
             if r.status().is_success() {
-                Ok(format!("Connected to local server at {base} ({model})."))
+                Ok(format!("Reached {base}. Vision support for {model} is unverified."))
             } else {
-                Err(anyhow!("Local server at {url} returned HTTP {}", r.status()))
+                Err(anyhow!("Server at {url} returned HTTP {}", r.status()))
             }
         }
         ProviderVendor::Demo => unreachable!(),
@@ -616,21 +592,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejects_ambiguous_routes() {
+        for spec in ["", "org/model", "ollma:qwen", "openai: "] {
+            assert!(parse_model_spec(spec).is_err());
+        }
+    }
+
+    #[test]
+    fn normalizes_custom_endpoints() {
+        let mut config = ProviderConfig::default();
+        config.base_url = "http://localhost:1234/v1/chat/completions/".into();
+        assert_eq!(compatible_base(&config, &ProviderVendor::Local).unwrap(), "http://localhost:1234/v1");
+        config.base_url.clear();
+        assert!(compatible_base(&config, &ProviderVendor::Local).is_err());
+    }
+
+    #[test]
     fn parses_vendor_model_specs() {
         assert_eq!(
-            parse_model_spec("openrouter:google/gemini-2.5-flash"),
+            parse_model_spec("openrouter:google/gemini-2.5-flash").unwrap(),
             (ProviderVendor::OpenRouter, "google/gemini-2.5-flash".into())
         );
         assert_eq!(
-            parse_model_spec("ollama:qwen2.5vl:7b"),
+            parse_model_spec("ollama:qwen2.5vl:7b").unwrap(),
             (ProviderVendor::Ollama, "qwen2.5vl:7b".into())
         );
         assert_eq!(
-            parse_model_spec("gemini:gemini-2.5-flash"),
+            parse_model_spec("gemini:gemini-2.5-flash").unwrap(),
             (ProviderVendor::Gemini, "gemini-2.5-flash".into())
         );
         assert_eq!(
-            parse_model_spec("demo:scripted"),
+            parse_model_spec("demo:scripted").unwrap(),
             (ProviderVendor::Demo, "scripted".into())
         );
     }
