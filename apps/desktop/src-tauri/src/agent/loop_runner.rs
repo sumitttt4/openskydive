@@ -1,0 +1,683 @@
+use crate::agent::capture::{
+    capture_frame, capture_zoom_crop, exclude_window_from_capture, set_window_click_through,
+    FrameGate, ScreenRect,
+};
+use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
+use crate::agent::executor::{execute_command, AgentMode};
+use crate::agent::hooks::KillswitchState;
+use crate::agent::providers::{build_turn_context, stream_plan_turn, ProviderConfig};
+use crate::agent::safety::{evaluate_command, SafetyAction, SafetyConfig, SafetyVerdict};
+use crate::agent::uia::inspect_window;
+use crate::storage::{AgentRunRecord, Storage};
+use anyhow::Result;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunRequest {
+    pub task: String,
+    pub mode: AgentMode,
+    pub provider: ProviderConfig,
+    pub target_hwnd: Option<isize>,
+    pub max_turns: Option<u32>,
+    pub safety: Option<SafetyConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentStepEvent {
+    pub run_id: String,
+    pub step_index: u32,
+    pub turn: u32,
+    pub raw: String,
+    pub label: String,
+    pub verdict: SafetyVerdict,
+    pub status: String, // "previewed" | "executed" | "awaiting_confirm" | "denied" | "skipped" | "error"
+    pub detail: String,
+    pub norm_point: Option<(i32, i32)>,
+    pub capture_ms: u64,
+    pub dispatch_ms: u64,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmPromptPayload {
+    pub run_id: String,
+    pub step_index: u32,
+    pub command_label: String,
+    pub raw: String,
+    pub reason: String,
+    pub risk_score: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentStatusEvent {
+    pub run_id: String,
+    pub phase: String, // "idle" | "capturing" | "planning" | "acting" | "awaiting_confirm" | "paused" | "completed" | "killed" | "error"
+    pub task: String,
+    pub mode: AgentMode,
+    pub model_spec: String,
+    pub turn: u32,
+    pub max_turns: u32,
+    pub message: String,
+    pub app_exe: String,
+    pub is_elevated: bool,
+    pub elapsed_ms: u64,
+    pub confirm: Option<ConfirmPromptPayload>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageOverlayEvent {
+    pub visible: bool,
+    pub mode: AgentMode,
+    pub phase: String,
+    pub pointer_norm: Option<(f64, f64)>,
+    pub highlight_label: Option<String>,
+    pub status_text: String,
+    pub recent_trail: Vec<(f64, f64)>,
+}
+
+pub struct AgentRuntime {
+    pub killswitch: Arc<KillswitchState>,
+    pub running: AtomicBool,
+    pub pending_confirm: Mutex<Option<oneshot::Sender<bool>>>,
+    pub active_run_id: Mutex<Option<String>>,
+}
+
+impl AgentRuntime {
+    pub fn new() -> Self {
+        Self {
+            killswitch: KillswitchState::new(),
+            running: AtomicBool::new(false),
+            pending_confirm: Mutex::new(None),
+            active_run_id: Mutex::new(None),
+        }
+    }
+
+    pub fn stop_active(&self) {
+        self.killswitch.trigger_kill();
+        if let Ok(mut slot) = self.pending_confirm.lock() {
+            if let Some(tx) = slot.take() {
+                let _ = tx.send(false);
+            }
+        }
+    }
+
+    pub fn resolve_confirm(&self, approved: bool) -> bool {
+        if let Ok(mut slot) = self.pending_confirm.lock() {
+            if let Some(tx) = slot.take() {
+                let _ = tx.send(approved);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn resume_from_pause(&self) {
+        self.killswitch.clear_pause();
+    }
+}
+
+/// Configures the `stage` transparent overlay window to cover the capture rect,
+/// be click-through, and be excluded from screen captures (`WDA_EXCLUDEFROMCAPTURE`).
+pub fn sync_stage_window(app: &AppHandle, rect: ScreenRect, show: bool) {
+    if let Some(stage) = app.get_webview_window("stage") {
+        if show {
+            let _ = stage.set_position(PhysicalPosition::new(rect.x, rect.y));
+            let _ = stage.set_size(PhysicalSize::new(rect.width.max(1) as u32, rect.height.max(1) as u32));
+            let _ = stage.show();
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = stage.hwnd() {
+                let raw = hwnd.0 as isize;
+                let _ = exclude_window_from_capture(raw);
+                let _ = set_window_click_through(raw, true);
+            }
+        } else {
+            let _ = stage.hide();
+        }
+    }
+}
+
+/// Applies `WDA_EXCLUDEFROMCAPTURE` to OpenSkydive's floating bar (`capsule`) as well.
+pub fn exclude_own_overlays(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    for label in ["capsule", "stage"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if let Ok(hwnd) = win.hwnd() {
+                let _ = exclude_window_from_capture(hwnd.0 as isize);
+            }
+        }
+    }
+}
+
+pub fn spawn_agent_run(
+    app: AppHandle,
+    runtime: Arc<AgentRuntime>,
+    storage: Arc<Storage>,
+    req: AgentRunRequest,
+) -> Result<String> {
+    if runtime
+        .running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        anyhow::bail!("An OpenSkydive task is already running. Press Esc twice or Stop first.");
+    }
+
+    let run_id = Uuid::new_v4().to_string();
+    if let Ok(mut id) = runtime.active_run_id.lock() {
+        *id = Some(run_id.clone());
+    }
+
+    let run_id_clone = run_id.clone();
+    tauri::async_runtime::spawn(async move {
+        run_loop(app, runtime, storage, run_id_clone, req).await;
+    });
+
+    Ok(run_id)
+}
+
+async fn run_loop(
+    app: AppHandle,
+    runtime: Arc<AgentRuntime>,
+    storage: Arc<Storage>,
+    run_id: String,
+    req: AgentRunRequest,
+) {
+    let started = std::time::Instant::now();
+    let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
+    let safety_cfg = req.safety.clone().unwrap_or_default();
+    let dry_run = req.mode == AgentMode::DryRun;
+    let watch_user_input = !dry_run;
+
+    runtime.killswitch.arm_for_run(watch_user_input);
+    exclude_own_overlays(&app);
+
+    let mut gate = FrameGate::new();
+    let mut confirmed: Vec<String> = Vec::new();
+    let mut feedback: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut trail: Vec<(f64, f64)> = Vec::new();
+    let mut step_index: u32 = 0;
+    let mut final_status = "completed".to_string();
+    let mut final_summary = String::new();
+    let mut last_app_exe = String::new();
+    let mut pending_crop: Option<String> = None;
+
+    for turn in 1..=max_turns {
+        if runtime.killswitch.is_killed() {
+            final_status = "killed".into();
+            final_summary = "Stopped by killswitch (double-Esc or Stop)".into();
+            break;
+        }
+
+        // Wait if paused by physical mouse/keyboard touch.
+        while runtime.killswitch.is_user_interrupted() && !runtime.killswitch.is_killed() {
+            let _ = app.emit(
+                "agent://status",
+                AgentStatusEvent {
+                    run_id: run_id.clone(),
+                    phase: "paused".into(),
+                    task: req.task.clone(),
+                    mode: req.mode,
+                    model_spec: req.provider.model_spec.clone(),
+                    turn,
+                    max_turns,
+                    message: "Paused because you moved the mouse or typed. Click Resume or press Esc twice to stop.".into(),
+                    app_exe: last_app_exe.clone(),
+                    is_elevated: false,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    confirm: None,
+                },
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        if runtime.killswitch.is_killed() {
+            final_status = "killed".into();
+            final_summary = "Stopped while paused".into();
+            break;
+        }
+
+        // 1. Capture screen + inspect Windows UI Automation tree.
+        let _ = app.emit(
+            "agent://status",
+            AgentStatusEvent {
+                run_id: run_id.clone(),
+                phase: "capturing".into(),
+                task: req.task.clone(),
+                mode: req.mode,
+                model_spec: req.provider.model_spec.clone(),
+                turn,
+                max_turns,
+                message: format!("Turn {turn}/{max_turns}: capturing Windows screen & UIA tree..."),
+                app_exe: last_app_exe.clone(),
+                is_elevated: false,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                confirm: None,
+            },
+        );
+
+        let target_hwnd = if req.mode == AgentMode::TargetApp {
+            req.target_hwnd
+        } else {
+            None
+        };
+
+        let frame = match capture_frame(&mut gate, target_hwnd, 1280, 78) {
+            Ok(f) => f,
+            Err(e) => {
+                final_status = "error".into();
+                final_summary = format!("Screen capture failed: {e}");
+                break;
+            }
+        };
+
+        sync_stage_window(&app, frame.capture_rect, true);
+        let inspection = inspect_window(target_hwnd, &frame);
+        last_app_exe = inspection.app_exe.clone();
+
+        if inspection.is_elevated && !dry_run {
+            feedback.push(format!(
+                "Warning: {} is running as Administrator; SendInput may be blocked by Windows UIPI.",
+                inspection.app_exe
+            ));
+        }
+
+        let _ = app.emit(
+            "agent://stage",
+            StageOverlayEvent {
+                visible: true,
+                mode: req.mode,
+                phase: "planning".into(),
+                pointer_norm: trail.last().copied(),
+                highlight_label: Some(format!("Planning turn {turn}/{max_turns}...")),
+                status_text: format!("{} - {}", req.provider.model_spec, req.task),
+                recent_trail: trail.clone(),
+            },
+        );
+
+        let _ = app.emit(
+            "agent://status",
+            AgentStatusEvent {
+                run_id: run_id.clone(),
+                phase: "planning".into(),
+                task: req.task.clone(),
+                mode: req.mode,
+                model_spec: req.provider.model_spec.clone(),
+                turn,
+                max_turns,
+                message: format!("Streaming plan from {}...", req.provider.model_spec),
+                app_exe: inspection.app_exe.clone(),
+                is_elevated: inspection.is_elevated,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                confirm: None,
+            },
+        );
+
+        let context = build_turn_context(
+            &req.task,
+            &frame,
+            &inspection,
+            turn,
+            max_turns,
+            &confirmed,
+            &feedback,
+            &notes,
+            dry_run,
+        );
+
+        // 2. Stream planner lines and execute each line as it arrives!
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let provider_cfg = req.provider.clone();
+        let frame_for_stream = frame.clone();
+        let insp_for_stream = inspection.clone();
+        let task_for_stream = req.task.clone();
+        let crop_for_stream = pending_crop.take();
+
+        let stream_handle = tokio::spawn(async move {
+            stream_plan_turn(
+                &provider_cfg,
+                &context,
+                &frame_for_stream,
+                crop_for_stream.as_deref(),
+                &insp_for_stream,
+                &task_for_stream,
+                tx,
+            )
+            .await
+        });
+
+        let mut parser = StreamingLineParser::new();
+        let mut turn_done = false;
+        let mut commands_this_turn = 0u32;
+
+        loop {
+            let chunk = rx.recv().await;
+            let parsed_lines = match chunk {
+                Some(c) => parser.push_chunk(&c),
+                None => parser.finish(),
+            };
+
+            for item in parsed_lines {
+                if runtime.killswitch.is_killed() {
+                    final_status = "killed".into();
+                    final_summary = "Stopped by killswitch".into();
+                    turn_done = true;
+                    break;
+                }
+
+                match item {
+                    ParsedLine::Prose(_) => continue,
+                    ParsedLine::Rejected { raw, reason } => {
+                        feedback.push(format!("Rejected '{raw}': {reason}"));
+                        continue;
+                    }
+                    ParsedLine::Command { cmd, raw } => {
+                        step_index += 1;
+                        commands_this_turn += 1;
+
+                        let verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
+
+                        if verdict.action == SafetyAction::Deny {
+                            feedback.push(format!("Denied '{}': {}", raw, verdict.reason));
+                            let _ = app.emit(
+                                "agent://step",
+                                AgentStepEvent {
+                                    run_id: run_id.clone(),
+                                    step_index,
+                                    turn,
+                                    raw,
+                                    label: cmd.short_label(),
+                                    verdict,
+                                    status: "denied".into(),
+                                    detail: "Blocked by Windows safety gate".into(),
+                                    norm_point: None,
+                                    capture_ms: frame.capture_ms,
+                                    dispatch_ms: 0,
+                                    timestamp: Utc::now().to_rfc3339(),
+                                },
+                            );
+                            continue;
+                        }
+
+                        // Interactive confirmation in live Drive / TargetApp mode.
+                        if verdict.action == SafetyAction::Confirm && !dry_run {
+                            let prompt = ConfirmPromptPayload {
+                                run_id: run_id.clone(),
+                                step_index,
+                                command_label: cmd.short_label(),
+                                raw: raw.clone(),
+                                reason: verdict.reason.clone(),
+                                risk_score: verdict.risk_score,
+                            };
+                            let _ = app.emit(
+                                "agent://status",
+                                AgentStatusEvent {
+                                    run_id: run_id.clone(),
+                                    phase: "awaiting_confirm".into(),
+                                    task: req.task.clone(),
+                                    mode: req.mode,
+                                    model_spec: req.provider.model_spec.clone(),
+                                    turn,
+                                    max_turns,
+                                    message: format!("Confirm action: {}", cmd.short_label()),
+                                    app_exe: inspection.app_exe.clone(),
+                                    is_elevated: inspection.is_elevated,
+                                    elapsed_ms: started.elapsed().as_millis() as u64,
+                                    confirm: Some(prompt),
+                                },
+                            );
+
+                            let (c_tx, c_rx) = oneshot::channel::<bool>();
+                            if let Ok(mut slot) = runtime.pending_confirm.lock() {
+                                *slot = Some(c_tx);
+                            }
+
+                            let approved = tokio::time::timeout(
+                                std::time::Duration::from_secs(30),
+                                c_rx,
+                            )
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                            .unwrap_or(false);
+
+                            if !approved {
+                                feedback.push(format!("User declined '{}'", raw));
+                                let _ = app.emit(
+                                    "agent://step",
+                                    AgentStepEvent {
+                                        run_id: run_id.clone(),
+                                        step_index,
+                                        turn,
+                                        raw,
+                                        label: cmd.short_label(),
+                                        verdict,
+                                        status: "skipped".into(),
+                                        detail: "Declined by user".into(),
+                                        norm_point: None,
+                                        capture_ms: frame.capture_ms,
+                                        dispatch_ms: 0,
+                                        timestamp: Utc::now().to_rfc3339(),
+                                    },
+                                );
+                                continue;
+                            }
+                        }
+
+                        // Update stage overlay pointer before acting!
+                        if let Some((tx_n, ty_n)) = cmd.target_point() {
+                            trail.push((tx_n, ty_n));
+                            if trail.len() > 8 {
+                                trail.remove(0);
+                            }
+                            let _ = app.emit(
+                                "agent://stage",
+                                StageOverlayEvent {
+                                    visible: true,
+                                    mode: req.mode,
+                                    phase: if dry_run { "dry_run" } else { "acting" }.into(),
+                                    pointer_norm: Some((tx_n, ty_n)),
+                                    highlight_label: Some(cmd.short_label()),
+                                    status_text: req.task.clone(),
+                                    recent_trail: trail.clone(),
+                                },
+                            );
+                        }
+
+                        // Handle special meta commands.
+                        match &cmd {
+                            AgentCommand::Note { text } => {
+                                notes.push(text.clone());
+                            }
+                            AgentCommand::Say { text } => {
+                                let _ = app.emit(
+                                    "agent://status",
+                                    AgentStatusEvent {
+                                        run_id: run_id.clone(),
+                                        phase: "acting".into(),
+                                        task: req.task.clone(),
+                                        mode: req.mode,
+                                        model_spec: req.provider.model_spec.clone(),
+                                        turn,
+                                        max_turns,
+                                        message: text.clone(),
+                                        app_exe: inspection.app_exe.clone(),
+                                        is_elevated: inspection.is_elevated,
+                                        elapsed_ms: started.elapsed().as_millis() as u64,
+                                        confirm: None,
+                                    },
+                                );
+                            }
+                            AgentCommand::Inspect { x, y, w, h } => {
+                                if let Ok(crop) = capture_zoom_crop(&frame, *x, *y, *w, *h, true) {
+                                    pending_crop = Some(crop);
+                                }
+                            }
+                            AgentCommand::Done { summary } => {
+                                final_status = "completed".into();
+                                final_summary = summary.clone();
+                                turn_done = true;
+                            }
+                            _ => {}
+                        }
+
+                        let exec = execute_command(&cmd, &frame, req.mode, true);
+                        match exec {
+                            Ok(outcome) => {
+                                confirmed.push(raw.clone());
+                                let _ = app.emit(
+                                    "agent://step",
+                                    AgentStepEvent {
+                                        run_id: run_id.clone(),
+                                        step_index,
+                                        turn,
+                                        raw,
+                                        label: cmd.short_label(),
+                                        verdict,
+                                        status: if outcome.dry_run {
+                                            "previewed".into()
+                                        } else {
+                                            "executed".into()
+                                        },
+                                        detail: outcome.detail,
+                                        norm_point: outcome.norm_point,
+                                        capture_ms: frame.capture_ms,
+                                        dispatch_ms: outcome.dispatch_ms,
+                                        timestamp: Utc::now().to_rfc3339(),
+                                    },
+                                );
+                            }
+                            Err(e) => {
+                                feedback.push(format!("Execution error on '{raw}': {e}"));
+                                let _ = app.emit(
+                                    "agent://step",
+                                    AgentStepEvent {
+                                        run_id: run_id.clone(),
+                                        step_index,
+                                        turn,
+                                        raw,
+                                        label: cmd.short_label(),
+                                        verdict,
+                                        status: "error".into(),
+                                        detail: e.to_string(),
+                                        norm_point: None,
+                                        capture_ms: frame.capture_ms,
+                                        dispatch_ms: 0,
+                                        timestamp: Utc::now().to_rfc3339(),
+                                    },
+                                );
+                            }
+                        }
+
+                        if turn_done || commands_this_turn >= 6 {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if chunk.is_none() || turn_done || commands_this_turn >= 6 {
+                break;
+            }
+        }
+
+        if let Ok(Err(e)) = stream_handle.await {
+            final_status = "error".into();
+            final_summary = e.to_string();
+            break;
+        }
+
+        if turn_done {
+            break;
+        }
+        if commands_this_turn == 0 {
+            final_status = "completed".into();
+            final_summary = "Model emitted no further commands.".into();
+            break;
+        }
+
+        // Small settle time for Windows UI animations before next screenshot.
+        tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+    }
+
+    if final_summary.is_empty() {
+        final_summary = format!("Finished after {step_index} step(s).");
+    }
+
+    runtime.killswitch.disarm();
+    runtime.running.store(false, Ordering::SeqCst);
+    if let Ok(mut id) = runtime.active_run_id.lock() {
+        *id = None;
+    }
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    // Persist run history in SQLite.
+    let _ = storage.insert_agent_run(&AgentRunRecord {
+        id: run_id.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        task: req.task.clone(),
+        mode: req.mode,
+        model_spec: req.provider.model_spec.clone(),
+        status: final_status.clone(),
+        summary: final_summary.clone(),
+        steps_count: step_index,
+        duration_ms: elapsed_ms,
+        app_exe: last_app_exe.clone(),
+    });
+
+    let _ = app.emit(
+        "agent://status",
+        AgentStatusEvent {
+            run_id: run_id.clone(),
+            phase: final_status.clone(),
+            task: req.task.clone(),
+            mode: req.mode,
+            model_spec: req.provider.model_spec.clone(),
+            turn: max_turns,
+            max_turns,
+            message: final_summary,
+            app_exe: last_app_exe,
+            is_elevated: false,
+            elapsed_ms,
+            confirm: None,
+        },
+    );
+
+    // Keep the final Dry-Run preview visible briefly, then hide the stage overlay.
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let _ = app.emit(
+        "agent://stage",
+        StageOverlayEvent {
+            visible: false,
+            mode: req.mode,
+            phase: "idle".into(),
+            pointer_norm: None,
+            highlight_label: None,
+            status_text: String::new(),
+            recent_trail: Vec::new(),
+        },
+    );
+    sync_stage_window(
+        &app,
+        ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        false,
+    );
+}

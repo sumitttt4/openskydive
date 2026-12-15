@@ -1,0 +1,637 @@
+use crate::agent::capture::CapturedFrame;
+use crate::agent::uia::{format_uia_hints, WindowInspection};
+use anyhow::{anyhow, Context, Result};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderVendor {
+    OpenRouter,
+    OpenAi,
+    Gemini,
+    Anthropic,
+    Ollama,
+    Local,
+    Demo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderConfig {
+    /// `vendor:model` string, e.g. `openrouter:google/gemini-2.5-flash`, `gemini:gemini-2.5-flash`,
+    /// `openai:gpt-4o`, `anthropic:claude-sonnet-4-20250514`, `ollama:qwen2.5vl:7b`, `demo:scripted`.
+    pub model_spec: String,
+    pub api_key: String,
+    /// Optional override base URL (used for Ollama, LM Studio, vLLM, or custom proxies).
+    pub base_url: String,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            model_spec: "demo:scripted".into(),
+            api_key: String::new(),
+            base_url: "http://localhost:11434/v1".into(),
+        }
+    }
+}
+
+pub fn parse_model_spec(spec: &str) -> (ProviderVendor, String) {
+    let trimmed = spec.trim();
+    if let Some((vendor_raw, model_raw)) = trimmed.split_once(':') {
+        let model = model_raw.trim().to_string();
+        let vendor = match vendor_raw.trim().to_lowercase().as_str() {
+            "openrouter" => ProviderVendor::OpenRouter,
+            "openai" => ProviderVendor::OpenAi,
+            "gemini" | "google" => ProviderVendor::Gemini,
+            "anthropic" | "claude" => ProviderVendor::Anthropic,
+            "ollama" => ProviderVendor::Ollama,
+            "local" | "lmstudio" | "vllm" | "openai-compatible" => ProviderVendor::Local,
+            "demo" | "fake" => ProviderVendor::Demo,
+            _ => ProviderVendor::OpenRouter,
+        };
+        (vendor, model)
+    } else if trimmed.is_empty() {
+        (ProviderVendor::Demo, "scripted".into())
+    } else {
+        (ProviderVendor::OpenRouter, trimmed.to_string())
+    }
+}
+
+pub const WINDOWS_SYSTEM_PROMPT: &str = r#"You are OpenSkydive, a real-time voice and screen agent operating a Windows 11/10 computer for the user by emitting short command lines. Each line is executed the moment you finish writing it.
+
+Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
+
+Commands (coordinates are on a 0-1000 normalized grid over the attached screenshot: 0 0 is top-left, 1000 1000 is bottom-right):
+move X Y
+click X Y [left|right|middle] [xN]
+double X Y
+drag X1 Y1 X2 Y2
+scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)
+type "text"               (types Unicode text into the focused field; \n for Enter)
+press KEY[+KEY]           (Windows shortcuts: e.g. press win+s, press ctrl+l, press ctrl+t, press alt+tab, press enter)
+wait MS                   (max 10000)
+inspect X Y W H           (zoom into a region on the 0-1000 grid; you receive the crop next turn)
+say "short reply"         (brief spoken/HUD status update to the user)
+note "text"               (remember something for later turns)
+done "summary"            (the whole task is complete)
+
+How to work on Windows:
+- Start with the single most useful command immediately; speed matters.
+- Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot and Windows UI Automation tree showing the result.
+- End the turn after anything that changes the screen significantly (launching an app, loading a page, opening a dialog).
+- Prefer reliable Windows shortcuts: win+s opens Windows Search, ctrl+l focuses the browser address bar, ctrl+t opens a new tab, alt+tab switches apps, win+e opens File Explorer.
+- Use the provided Windows UI Automation control coordinates when available; click the center of targets.
+- Never guess coordinates outside 0..1000.
+- Never send, delete, buy, post, submit, or run destructive PowerShell/CMD commands unless the user clearly asked for it.
+- When the task is complete, write done "summary". If you need user clarification, write say "..." then done "waiting on user".
+"#;
+
+pub fn build_turn_context(
+    task: &str,
+    frame: &CapturedFrame,
+    inspection: &WindowInspection,
+    turn: u32,
+    max_turns: u32,
+    confirmed: &[String],
+    feedback: &[String],
+    notes: &[String],
+    dry_run: bool,
+) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("Task: {task}"));
+    if !notes.is_empty() {
+        let recent: Vec<&str> = notes.iter().rev().take(5).rev().map(|s| s.as_str()).collect();
+        lines.push(format!("Notes: {}", recent.join(" | ")));
+    }
+    lines.push(format!(
+        "Screenshot: {}x{} px (captured in {}ms, change={:.2}); write every X Y on the 0-1000 grid.",
+        frame.width, frame.height, frame.capture_ms, frame.change_score
+    ));
+    lines.push(format_uia_hints(inspection, 45));
+    lines.push(format!(
+        "Confirmed commands: {}",
+        if confirmed.is_empty() {
+            "none".to_string()
+        } else {
+            let tail: Vec<&str> = confirmed.iter().rev().take(12).rev().map(|s| s.as_str()).collect();
+            tail.join("; ")
+        }
+    ));
+    if !feedback.is_empty() {
+        let tail: Vec<&str> = feedback.iter().rev().take(6).rev().map(|s| s.as_str()).collect();
+        lines.push(format!("Feedback: {}", tail.join(" | ")));
+    }
+    if dry_run {
+        lines.push(
+            "Mode: dry-run. Commands are previewed on the overlay and NOT executed, so the screenshot stays on the original screen. Assume confirmed commands succeeded, emit the next steps, and finish with done \"summary\"."
+                .into(),
+        );
+    }
+    lines.push(format!(
+        "Turn {turn} of {max_turns}. Reply with command lines only."
+    ));
+    lines.join("\n")
+}
+
+/// Streams raw text chunks from the configured model provider into `tx`.
+pub async fn stream_plan_turn(
+    config: &ProviderConfig,
+    context_text: &str,
+    frame: &CapturedFrame,
+    extra_crop_b64: Option<&str>,
+    inspection: &WindowInspection,
+    task: &str,
+    tx: mpsc::UnboundedSender<String>,
+) -> Result<()> {
+    let (vendor, model) = parse_model_spec(&config.model_spec);
+    match vendor {
+        ProviderVendor::Demo => stream_demo(task, inspection, tx).await,
+        ProviderVendor::Gemini => {
+            stream_gemini(&model, &config.api_key, context_text, frame, extra_crop_b64, tx).await
+        }
+        ProviderVendor::Anthropic => {
+            stream_anthropic(&model, &config.api_key, context_text, frame, extra_crop_b64, tx).await
+        }
+        ProviderVendor::OpenRouter => {
+            stream_openai_compat(
+                "https://openrouter.ai/api/v1/chat/completions",
+                &model,
+                &config.api_key,
+                true,
+                context_text,
+                frame,
+                extra_crop_b64,
+                tx,
+            )
+            .await
+        }
+        ProviderVendor::OpenAi => {
+            let url = if config.base_url.trim().is_empty()
+                || config.base_url.contains("localhost:11434")
+            {
+                "https://api.openai.com/v1/chat/completions".to_string()
+            } else {
+                format!("{}/chat/completions", config.base_url.trim_end_matches('/'))
+            };
+            stream_openai_compat(
+                &url,
+                &model,
+                &config.api_key,
+                false,
+                context_text,
+                frame,
+                extra_crop_b64,
+                tx,
+            )
+            .await
+        }
+        ProviderVendor::Ollama | ProviderVendor::Local => {
+            let base = if config.base_url.trim().is_empty() {
+                "http://localhost:11434/v1"
+            } else {
+                config.base_url.trim().trim_end_matches('/')
+            };
+            let url = if base.ends_with("/chat/completions") {
+                base.to_string()
+            } else {
+                format!("{base}/chat/completions")
+            };
+            stream_openai_compat(
+                &url,
+                &model,
+                &config.api_key,
+                false,
+                context_text,
+                frame,
+                extra_crop_b64,
+                tx,
+            )
+            .await
+        }
+    }
+}
+
+async fn stream_demo(
+    task: &str,
+    inspection: &WindowInspection,
+    tx: mpsc::UnboundedSender<String>,
+) -> Result<()> {
+    let target = inspection
+        .elements
+        .iter()
+        .find(|e| !e.is_password && !e.name.is_empty())
+        .map(|e| (e.center_norm1000.0, e.center_norm1000.1, e.name.clone()))
+        .unwrap_or((500, 420, "active window center".into()));
+
+    let script = vec![
+        format!("say \"Demo planner analyzing Windows screen for: {}\"\n", task.replace('"', "'")),
+        format!("move {} {}\n", target.0, target.1),
+        format!("click {} {}\n", target.0, target.1),
+        "wait 250\n".to_string(),
+        format!(
+            "done \"Demo complete: located '{}' at ({}, {}) on {}. Switch to OpenRouter, Gemini, OpenAI, Anthropic, or Ollama for live vision planning.\"\n",
+            target.2.replace('"', "'"),
+            target.0,
+            target.1,
+            inspection.app_exe
+        ),
+    ];
+
+    for line in script {
+        let _ = tx.send(line);
+        tokio::time::sleep(std::time::Duration::from_millis(240)).await;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_openai_compat(
+    url: &str,
+    model: &str,
+    api_key: &str,
+    is_openrouter: bool,
+    context_text: &str,
+    frame: &CapturedFrame,
+    extra_crop_b64: Option<&str>,
+    tx: mpsc::UnboundedSender<String>,
+) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+
+    let mut content = vec![
+        json!({ "type": "text", "text": context_text }),
+        json!({
+            "type": "image_url",
+            "image_url": {
+                "url": format!("data:image/jpeg;base64,{}", frame.jpeg_base64),
+                "detail": "high"
+            }
+        }),
+    ];
+    if let Some(crop) = extra_crop_b64 {
+        content.push(json!({
+            "type": "image_url",
+            "image_url": {
+                "url": format!("data:image/jpeg;base64,{crop}"),
+                "detail": "high"
+            }
+        }));
+    }
+
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "temperature": 0.1,
+        "max_tokens": 512,
+        "messages": [
+            { "role": "system", "content": WINDOWS_SYSTEM_PROMPT },
+            { "role": "user", "content": content }
+        ]
+    });
+
+    let mut req = client.post(url).json(&body);
+    if !api_key.trim().is_empty() {
+        req = req.bearer_auth(api_key.trim());
+    }
+    if is_openrouter {
+        req = req
+            .header("HTTP-Referer", "https://github.com/openskydive")
+            .header("X-Title", "OpenSkydive for Windows");
+    }
+
+    let resp = req
+        .send()
+        .await
+        .with_context(|| format!("Failed to reach model endpoint {url}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_text = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("Provider returned HTTP {status}: {err_text}"));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if data == "[DONE]" || data.is_empty() {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(data) {
+                    if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
+                        if !delta.is_empty() {
+                            let _ = tx.send(delta.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn stream_gemini(
+    model: &str,
+    api_key: &str,
+    context_text: &str,
+    frame: &CapturedFrame,
+    extra_crop_b64: Option<&str>,
+    tx: mpsc::UnboundedSender<String>,
+) -> Result<()> {
+    if api_key.trim().is_empty() {
+        return Err(anyhow!("Gemini API key is required"));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+    );
+
+    let mut parts = vec![
+        json!({ "text": context_text }),
+        json!({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": frame.jpeg_base64
+            }
+        }),
+    ];
+    if let Some(crop) = extra_crop_b64 {
+        parts.push(json!({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": crop
+            }
+        }));
+    }
+
+    let body = json!({
+        "system_instruction": { "parts": [{ "text": WINDOWS_SYSTEM_PROMPT }] },
+        "contents": [{ "role": "user", "parts": parts }],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 512
+        }
+    });
+
+    let resp = client
+        .post(&url)
+        .header("x-goog-api-key", api_key.trim())
+        .json(&body)
+        .send()
+        .await
+        .context("Failed to reach Gemini API")?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_text = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("Gemini returned HTTP {status}: {err_text}"));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if data.is_empty() {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(data) {
+                    if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
+                        for p in parts {
+                            if let Some(t) = p["text"].as_str() {
+                                if !t.is_empty() {
+                                    let _ = tx.send(t.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn stream_anthropic(
+    model: &str,
+    api_key: &str,
+    context_text: &str,
+    frame: &CapturedFrame,
+    extra_crop_b64: Option<&str>,
+    tx: mpsc::UnboundedSender<String>,
+) -> Result<()> {
+    if api_key.trim().is_empty() {
+        return Err(anyhow!("Anthropic API key is required"));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+
+    let mut content = vec![
+        json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": "image/jpeg",
+                "data": frame.jpeg_base64
+            }
+        }),
+        json!({ "type": "text", "text": context_text }),
+    ];
+    if let Some(crop) = extra_crop_b64 {
+        content.push(json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": "image/jpeg",
+                "data": crop
+            }
+        }));
+    }
+
+    let body = json!({
+        "model": model,
+        "max_tokens": 512,
+        "temperature": 0.1,
+        "stream": true,
+        "system": WINDOWS_SYSTEM_PROMPT,
+        "messages": [{ "role": "user", "content": content }]
+    });
+
+    let resp = client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", api_key.trim())
+        .header("anthropic-version", "2023-06-01")
+        .json(&body)
+        .send()
+        .await
+        .context("Failed to reach Anthropic API")?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_text = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("Anthropic returned HTTP {status}: {err_text}"));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if data.is_empty() {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(data) {
+                    if v["type"].as_str() == Some("content_block_delta") {
+                        if let Some(t) = v["delta"]["text"].as_str() {
+                            if !t.is_empty() {
+                                let _ = tx.send(t.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Quick health check for Settings -> Models ("Test Connection").
+pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String> {
+    let (vendor, model) = parse_model_spec(&config.model_spec);
+    if vendor == ProviderVendor::Demo {
+        return Ok("Demo scripted provider is ready (offline, no API key needed).".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    match vendor {
+        ProviderVendor::Gemini => {
+            if config.api_key.trim().is_empty() {
+                return Err(anyhow!("Enter a Gemini API key first."));
+            }
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}"
+            );
+            let r = client
+                .get(&url)
+                .header("x-goog-api-key", config.api_key.trim())
+                .send()
+                .await?;
+            if r.status().is_success() {
+                Ok(format!("Connected to Gemini ({model})."))
+            } else {
+                Err(anyhow!("Gemini returned HTTP {}", r.status()))
+            }
+        }
+        ProviderVendor::Anthropic => {
+            if config.api_key.trim().is_empty() {
+                return Err(anyhow!("Enter an Anthropic API key first."));
+            }
+            let r = client
+                .get("https://api.anthropic.com/v1/models")
+                .header("x-api-key", config.api_key.trim())
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await?;
+            if r.status().is_success() {
+                Ok(format!("Connected to Anthropic ({model})."))
+            } else {
+                Err(anyhow!("Anthropic returned HTTP {}", r.status()))
+            }
+        }
+        ProviderVendor::OpenRouter => {
+            if config.api_key.trim().is_empty() {
+                return Err(anyhow!("Enter an OpenRouter API key first."));
+            }
+            let r = client
+                .get("https://openrouter.ai/api/v1/models")
+                .bearer_auth(config.api_key.trim())
+                .send()
+                .await?;
+            if r.status().is_success() {
+                Ok(format!("Connected to OpenRouter ({model})."))
+            } else {
+                Err(anyhow!("OpenRouter returned HTTP {}", r.status()))
+            }
+        }
+        ProviderVendor::OpenAi => {
+            if config.api_key.trim().is_empty() {
+                return Err(anyhow!("Enter an OpenAI API key first."));
+            }
+            let r = client
+                .get("https://api.openai.com/v1/models")
+                .bearer_auth(config.api_key.trim())
+                .send()
+                .await?;
+            if r.status().is_success() {
+                Ok(format!("Connected to OpenAI ({model})."))
+            } else {
+                Err(anyhow!("OpenAI returned HTTP {}", r.status()))
+            }
+        }
+        ProviderVendor::Ollama | ProviderVendor::Local => {
+            let base = if config.base_url.trim().is_empty() {
+                "http://localhost:11434/v1"
+            } else {
+                config.base_url.trim().trim_end_matches('/')
+            };
+            let url = format!("{base}/models");
+            let r = client.get(&url).send().await?;
+            if r.status().is_success() {
+                Ok(format!("Connected to local server at {base} ({model})."))
+            } else {
+                Err(anyhow!("Local server at {url} returned HTTP {}", r.status()))
+            }
+        }
+        ProviderVendor::Demo => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_vendor_model_specs() {
+        assert_eq!(
+            parse_model_spec("openrouter:google/gemini-2.5-flash"),
+            (ProviderVendor::OpenRouter, "google/gemini-2.5-flash".into())
+        );
+        assert_eq!(
+            parse_model_spec("ollama:qwen2.5vl:7b"),
+            (ProviderVendor::Ollama, "qwen2.5vl:7b".into())
+        );
+        assert_eq!(
+            parse_model_spec("gemini:gemini-2.5-flash"),
+            (ProviderVendor::Gemini, "gemini-2.5-flash".into())
+        );
+        assert_eq!(
+            parse_model_spec("demo:scripted"),
+            (ProviderVendor::Demo, "scripted".into())
+        );
+    }
+}

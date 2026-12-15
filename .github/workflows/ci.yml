@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-and-desktop-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build and test desktop frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Build OpenSkydive landing page
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./apps/desktop/src-tauri -> target"
+
+      - name: Build desktop dist for Tauri context
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Rust tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --lib
+
+  # Builds the real installer on Windows (bundled speech runtimes included), then launches the
+  # app to prove it starts and that a second launch hands over to the first instead of running twice.
+  package-windows:
+    runs-on: windows-latest
+    needs: rust-windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./apps/desktop/src-tauri -> target"
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Fetch bundled speech runtimes
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-runtimes.sh
+
+      - name: Verify runtimes are present
+        working-directory: apps/desktop/src-tauri/runtimes
+        shell: bash
+        run: |
+          test -f sherpa-onnx/sherpa-onnx-offline.exe
+          test -f whisper/whisper-cli.exe
+
+      - name: Build installers
+        working-directory: apps/desktop
+        run: npx tauri build
+
+      - name: Smoke test (starts, stays up, single instance)
+        working-directory: apps/desktop/src-tauri/target/release
+        shell: pwsh
+        run: |
+          $exe = @("openskydive.exe", "OpenSkydive.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem *.exe; throw "Built app not found" }
+          $first = Start-Process -FilePath ".\$exe" -PassThru
+          Start-Sleep -Seconds 20
+          if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
+          $second = Start-Process -FilePath ".\$exe" -PassThru
+          if (-not $second.WaitForExit(20000)) { throw "Second launch kept running: single-instance is broken" }
+          if ($first.HasExited) { throw "First instance died when a second was launched" }
+          Write-Host "OK: app stayed up; second launch exited with $($second.ExitCode)"
+          Stop-Process -Id $first.Id -Force
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: openskydive-windows-installers
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          retention-days: 14

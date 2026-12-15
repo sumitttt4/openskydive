@@ -1,0 +1,469 @@
+use crate::agent::capture::CapturedFrame;
+use crate::agent::commands::{AgentCommand, MouseBtn};
+use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentMode {
+    /// Plans and draws annotations/companion pointer on screen, executes nothing.
+    DryRun,
+    /// Full live desktop control on Windows with safety gate + killswitch.
+    Drive,
+    /// Scoped to a specific Windows HWND (capture & UIA locked to target app).
+    TargetApp,
+}
+
+impl Default for AgentMode {
+    fn default() -> Self {
+        Self::DryRun
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionOutcome {
+    pub executed: bool,
+    pub dry_run: bool,
+    pub dispatch_ms: u64,
+    pub physical_point: Option<(i32, i32)>,
+    pub norm_point: Option<(i32, i32)>,
+    pub detail: String,
+}
+
+/// Executes one validated `AgentCommand` on Windows (or simulates it in Dry-Run).
+pub fn execute_command(
+    cmd: &AgentCommand,
+    frame: &CapturedFrame,
+    mode: AgentMode,
+    norm1000: bool,
+) -> Result<ExecutionOutcome> {
+    let t0 = std::time::Instant::now();
+    let dry_run = mode == AgentMode::DryRun;
+
+    let (physical_point, norm_point) = if let Some((x, y)) = cmd.target_point() {
+        let (px, py) = frame.model_to_physical(x, y, norm1000);
+        let (nx, ny) = frame.physical_to_norm1000(px, py);
+        (Some((px, py)), Some((nx, ny)))
+    } else {
+        (None, None)
+    };
+
+    if dry_run {
+        // Small visual beat so the user can see the companion glide in Dry-Run.
+        std::thread::sleep(Duration::from_millis(160));
+        return Ok(ExecutionOutcome {
+            executed: false,
+            dry_run: true,
+            dispatch_ms: t0.elapsed().as_millis() as u64,
+            physical_point,
+            norm_point,
+            detail: format!("Dry-run preview: {}", cmd.short_label()),
+        });
+    }
+
+    match cmd {
+        AgentCommand::Move { x, y } => {
+            let (px, py) = frame.model_to_physical(*x, *y, norm1000);
+            win_input::smooth_move_to(px, py, frame)?;
+        }
+        AgentCommand::Click { x, y, button, clicks } => {
+            let (px, py) = frame.model_to_physical(*x, *y, norm1000);
+            win_input::smooth_move_to(px, py, frame)?;
+            for i in 0..(*clicks).max(1) {
+                win_input::mouse_click(*button)?;
+                if i + 1 < *clicks {
+                    std::thread::sleep(Duration::from_millis(65));
+                }
+            }
+        }
+        AgentCommand::DoubleClick { x, y } => {
+            let (px, py) = frame.model_to_physical(*x, *y, norm1000);
+            win_input::smooth_move_to(px, py, frame)?;
+            win_input::mouse_click(MouseBtn::Left)?;
+            std::thread::sleep(Duration::from_millis(60));
+            win_input::mouse_click(MouseBtn::Left)?;
+        }
+        AgentCommand::Drag { x1, y1, x2, y2 } => {
+            let (sx, sy) = frame.model_to_physical(*x1, *y1, norm1000);
+            let (ex, ey) = frame.model_to_physical(*x2, *y2, norm1000);
+            win_input::smooth_move_to(sx, sy, frame)?;
+            win_input::mouse_down(MouseBtn::Left)?;
+            std::thread::sleep(Duration::from_millis(40));
+            win_input::smooth_move_to(ex, ey, frame)?;
+            std::thread::sleep(Duration::from_millis(40));
+            win_input::mouse_up(MouseBtn::Left)?;
+        }
+        AgentCommand::Scroll { x, y, dx, dy } => {
+            let (px, py) = frame.model_to_physical(*x, *y, norm1000);
+            win_input::smooth_move_to(px, py, frame)?;
+            win_input::mouse_scroll(*dx, *dy)?;
+        }
+        AgentCommand::TypeText { text } => {
+            win_input::type_unicode(text)?;
+        }
+        AgentCommand::Press { keys } => {
+            win_input::press_combo(keys)?;
+        }
+        AgentCommand::Wait { ms } => {
+            std::thread::sleep(Duration::from_millis((*ms).min(10_000)));
+        }
+        AgentCommand::Inspect { .. }
+        | AgentCommand::Say { .. }
+        | AgentCommand::Note { .. }
+        | AgentCommand::Done { .. } => {}
+    }
+
+    Ok(ExecutionOutcome {
+        executed: true,
+        dry_run: false,
+        dispatch_ms: t0.elapsed().as_millis() as u64,
+        physical_point,
+        norm_point,
+        detail: format!("Executed: {}", cmd.short_label()),
+    })
+}
+
+/// Converts Windows physical virtual-desktop coordinates `(px, py)` into
+/// `SendInput` `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` 0..65535 units.
+pub fn physical_to_sendinput_abs(
+    px: i32,
+    py: i32,
+    v_x: i32,
+    v_y: i32,
+    v_w: i32,
+    v_h: i32,
+) -> (i32, i32) {
+    let w = (v_w - 1).max(1) as f64;
+    let h = (v_h - 1).max(1) as f64;
+    let nx = (((px - v_x) as f64 / w).clamp(0.0, 1.0) * 65535.0).round() as i32;
+    let ny = (((py - v_y) as f64 / h).clamp(0.0, 1.0) * 65535.0).round() as i32;
+    (nx, ny)
+}
+
+#[cfg(target_os = "windows")]
+mod win_input {
+    use super::*;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+        MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+        MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+        VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9,
+        VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+        VK_SPACE, VK_TAB, VK_UP,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    fn send_inputs(inputs: &[INPUT]) -> Result<()> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent == 0 {
+            return Err(anyhow!(
+                "SendInput was blocked (target window may be Administrator-elevated / UIPI)"
+            ));
+        }
+        Ok(())
+    }
+
+    fn move_abs(px: i32, py: i32, frame: &CapturedFrame) -> Result<()> {
+        let vd = frame.virtual_desktop;
+        let (ax, ay) = physical_to_sendinput_abs(px, py, vd.x, vd.y, vd.width, vd.height);
+        let inp = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: ax,
+                    dy: ay,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        send_inputs(&[inp])
+    }
+
+    pub fn smooth_move_to(tx: i32, ty: i32, frame: &CapturedFrame) -> Result<()> {
+        let mut cur = POINT::default();
+        let has_cur = unsafe { GetCursorPos(&mut cur).is_ok() };
+        if !has_cur {
+            return move_abs(tx, ty, frame);
+        }
+        let steps = 8;
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            // Ease-out cubic for natural companion glide.
+            let ease = 1.0 - (1.0 - t).powi(3);
+            let nx = cur.x as f64 + (tx - cur.x) as f64 * ease;
+            let ny = cur.y as f64 + (ty - cur.y) as f64 * ease;
+            move_abs(nx.round() as i32, ny.round() as i32, frame)?;
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        Ok(())
+    }
+
+    pub fn mouse_down(btn: MouseBtn) -> Result<()> {
+        let flag = match btn {
+            MouseBtn::Left => MOUSEEVENTF_LEFTDOWN,
+            MouseBtn::Right => MOUSEEVENTF_RIGHTDOWN,
+            MouseBtn::Middle => MOUSEEVENTF_MIDDLEDOWN,
+        };
+        send_inputs(&[INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flag,
+                    ..Default::default()
+                },
+            },
+        }])
+    }
+
+    pub fn mouse_up(btn: MouseBtn) -> Result<()> {
+        let flag = match btn {
+            MouseBtn::Left => MOUSEEVENTF_LEFTUP,
+            MouseBtn::Right => MOUSEEVENTF_RIGHTUP,
+            MouseBtn::Middle => MOUSEEVENTF_MIDDLEUP,
+        };
+        send_inputs(&[INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flag,
+                    ..Default::default()
+                },
+            },
+        }])
+    }
+
+    pub fn mouse_click(btn: MouseBtn) -> Result<()> {
+        mouse_down(btn)?;
+        std::thread::sleep(Duration::from_millis(20));
+        mouse_up(btn)
+    }
+
+    pub fn mouse_scroll(dx: i32, dy: i32) -> Result<()> {
+        // Freefall convention: dy > 0 scrolls down; Win32 WHEEL_DELTA negative scrolls down.
+        if dy != 0 {
+            let notches = ((dy as f64 / 120.0).round() as i32).clamp(-15, 15);
+            let delta = if notches == 0 {
+                if dy > 0 { -120 } else { 120 }
+            } else {
+                -notches * 120
+            };
+            send_inputs(&[INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        mouseData: delta as u32,
+                        dwFlags: MOUSEEVENTF_WHEEL,
+                        ..Default::default()
+                    },
+                },
+            }])?;
+        }
+        if dx != 0 {
+            let delta = (dx.clamp(-1200, 1200)) as u32;
+            send_inputs(&[INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        mouseData: delta,
+                        dwFlags: MOUSEEVENTF_HWHEEL,
+                        ..Default::default()
+                    },
+                },
+            }])?;
+        }
+        Ok(())
+    }
+
+    pub fn type_unicode(text: &str) -> Result<()> {
+        for ch in text.chars() {
+            if ch == '\n' {
+                press_vk(VK_RETURN)?;
+                continue;
+            }
+            if ch == '\t' {
+                press_vk(VK_TAB)?;
+                continue;
+            }
+            let mut buf = [0u16; 2];
+            for &unit in ch.encode_utf16(&mut buf) {
+                let down = INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(0),
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                };
+                let up = INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(0),
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                };
+                send_inputs(&[down, up])?;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        Ok(())
+    }
+
+    fn press_vk(vk: VIRTUAL_KEY) -> Result<()> {
+        let down = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    ..Default::default()
+                },
+            },
+        };
+        let up = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        };
+        send_inputs(&[down, up])
+    }
+
+    pub fn press_combo(keys: &[String]) -> Result<()> {
+        let mut vks = Vec::with_capacity(keys.len());
+        for k in keys {
+            vks.push(
+                key_name_to_vk(k).ok_or_else(|| anyhow!("Unsupported Windows key '{k}'"))?,
+            );
+        }
+        let mut seq = Vec::with_capacity(vks.len() * 2);
+        for &vk in &vks {
+            seq.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        ..Default::default()
+                    },
+                },
+            });
+        }
+        for &vk in vks.iter().rev() {
+            seq.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            });
+        }
+        send_inputs(&seq)
+    }
+
+    fn key_name_to_vk(k: &str) -> Option<VIRTUAL_KEY> {
+        let vk = match k {
+            "ctrl" => VK_CONTROL,
+            "alt" => VK_MENU,
+            "shift" => VK_SHIFT,
+            "win" => VK_LWIN,
+            "enter" => VK_RETURN,
+            "tab" => VK_TAB,
+            "escape" => VK_ESCAPE,
+            "backspace" => VK_BACK,
+            "delete" => VK_DELETE,
+            "space" => VK_SPACE,
+            "up" => VK_UP,
+            "down" => VK_DOWN,
+            "left" => VK_LEFT,
+            "right" => VK_RIGHT,
+            "home" => VK_HOME,
+            "end" => VK_END,
+            "pageup" => VK_PRIOR,
+            "pagedown" => VK_NEXT,
+            "f1" => VK_F1,
+            "f2" => VK_F2,
+            "f3" => VK_F3,
+            "f4" => VK_F4,
+            "f5" => VK_F5,
+            "f6" => VK_F6,
+            "f7" => VK_F7,
+            "f8" => VK_F8,
+            "f9" => VK_F9,
+            "f10" => VK_F10,
+            "f11" => VK_F11,
+            "f12" => VK_F12,
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0].to_ascii_uppercase();
+                if b.is_ascii_alphanumeric() {
+                    VIRTUAL_KEY(b as u16)
+                } else {
+                    match b {
+                        b'/' => VIRTUAL_KEY(0xBF),
+                        b'.' => VIRTUAL_KEY(0xBE),
+                        b',' => VIRTUAL_KEY(0xBC),
+                        b'-' => VIRTUAL_KEY(0xBD),
+                        b'=' => VIRTUAL_KEY(0xBB),
+                        b'[' => VIRTUAL_KEY(0xDB),
+                        b']' => VIRTUAL_KEY(0xDD),
+                        b';' => VIRTUAL_KEY(0xBA),
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        };
+        Some(vk)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_input {
+    use super::*;
+    pub fn smooth_move_to(_tx: i32, _ty: i32, _frame: &CapturedFrame) -> Result<()> { Ok(()) }
+    pub fn mouse_down(_btn: MouseBtn) -> Result<()> { Ok(()) }
+    pub fn mouse_up(_btn: MouseBtn) -> Result<()> { Ok(()) }
+    pub fn mouse_click(_btn: MouseBtn) -> Result<()> { Ok(()) }
+    pub fn mouse_scroll(_dx: i32, _dy: i32) -> Result<()> { Ok(()) }
+    pub fn type_unicode(_text: &str) -> Result<()> { Ok(()) }
+    pub fn press_combo(_keys: &[String]) -> Result<()> { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_negative_virtual_desktop_coords_to_sendinput_range() {
+        let (x, y) = physical_to_sendinput_abs(-1920, 0, -1920, 0, 3840, 1080);
+        assert_eq!((x, y), (0, 0));
+
+        let (mx, my) = physical_to_sendinput_abs(0, 540, -1920, 0, 3840, 1080);
+        assert!((mx - 32776).abs() <= 20);
+        assert!((my - 32798).abs() <= 40);
+    }
+}

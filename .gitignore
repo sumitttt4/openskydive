@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.next/
+out/
+.wrangler/
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/dist/
+apps/web/.next/
+apps/web/out/
+
+# Local speech models and binary weights (never commit)
+models/
+*.bin
+*.onnx
+*.gguf
+*.pt
+*.safetensors
+
+# SQLite local user databases
+*.db
+*.db-shm
+*.db-wal
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+apps/desktop/src-tauri/gen/
+*.tsbuildinfo
+
+# Speech runtimes fetched at build time
+apps/desktop/src-tauri/runtimes/*
+!apps/desktop/src-tauri/runtimes/README.md

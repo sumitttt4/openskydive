@@ -1,0 +1,87 @@
+name: Release Windows Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      # Optional code signing. Add these repository secrets to sign the installers:
+      #   WINDOWS_CERTIFICATE           base64 of your .pfx code-signing certificate
+      #   WINDOWS_CERTIFICATE_PASSWORD  its password
+      # Without them the installers are built unsigned (Windows SmartScreen will warn).
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./apps/desktop/src-tauri -> target"
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Fetch bundled speech runtimes (sherpa-onnx + whisper.cpp)
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/fetch-runtimes.sh
+
+      - name: Verify runtimes are present
+        working-directory: apps/desktop/src-tauri/runtimes
+        shell: bash
+        run: |
+          test -f sherpa-onnx/sherpa-onnx-offline.exe
+          test -f whisper/whisper-cli.exe
+
+      - name: Import code-signing certificate (if configured)
+        if: env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $pass = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pass
+          Remove-Item $pfx
+          $conf = Get-Content tauri.conf.json -Raw | ConvertFrom-Json
+          $win = $conf.bundle.windows
+          $win | Add-Member -NotePropertyName certificateThumbprint -NotePropertyValue $cert.Thumbprint -Force
+          $win | Add-Member -NotePropertyName digestAlgorithm -NotePropertyValue "sha256" -Force
+          $win | Add-Member -NotePropertyName timestampUrl -NotePropertyValue "http://timestamp.digicert.com" -Force
+          $conf | ConvertTo-Json -Depth 32 | Set-Content tauri.conf.json -Encoding utf8
+          Write-Host "Signing with certificate $($cert.Subject)"
+
+      - name: Build Tauri Windows installers (.exe and .msi)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: v__VERSION__
+          releaseName: "OpenSkydive for Windows v__VERSION__"
+          releaseBody: "Open-source, model-agnostic real-time voice and screen agent for Windows. Download the NSIS `.exe` or `.msi` installer below."
+          releaseDraft: false
+          prerelease: false

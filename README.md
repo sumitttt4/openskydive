@@ -1,0 +1,83 @@
+# OpenSkydive for Windows
+
+Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
+
+Speak or type what you want on Windows. OpenSkydive streams your screen and Windows UI Automation control tree to **any vision model** (OpenRouter, Google Gemini, OpenAI, Anthropic, Ollama, LM Studio, or vLLM), shows a live click-through companion overlay on your desktop, and executes actions safely line by line.
+
+## Key Capabilities
+
+- **Windows-First, Single `.exe` Installer (Zero Python)**: Pure Rust backend inside Tauri v2. Ships as native NSIS `.exe` and `.msi` installers with zero Python runtime or `.venv` setup.
+- **Any Model (`vendor:model`)**:
+  - `demo:scripted` (works offline with zero API key right out of the box)
+  - `openrouter:google/gemini-2.5-flash` (or any OpenRouter vision model)
+  - `gemini:gemini-2.5-flash`
+  - `openai:gpt-4o`
+  - `anthropic:claude-sonnet-4-20250514`
+  - `ollama:qwen2.5vl:7b` / LM Studio / vLLM (100% local & private)
+- **Built-in Offline Voice Input**: Reuses WASAPI audio capture (`cpal`) + local offline Parakeet TDT v3 / Whisper Large v3 Turbo speech recognition. Hold `Alt + Space` anywhere on Windows to speak a task directly to OpenSkydive.
+- **Windows-Native Grounding & Capture**:
+  - Multi-monitor & Per-Monitor DPI-aware virtual desktop coordinate mapping (`MOUSEEVENTF_VIRTUALDESK`).
+  - Frame-diff change gating (`FrameGate`) so unchanged frames are flagged.
+  - `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so OpenSkydive's own Notch/Bar and Stage overlay never pollute screenshots.
+  - Windows **UI Automation (`IUIAutomation`)** control extraction (buttons, edits, tabs, links) with automatic password-field redaction (`IsPassword`) and Admin/UIPI elevation detection.
+- **Safety First**:
+  - **Dry-Run by default**: plans steps and renders the live animated Stage overlay without injecting any mouse or keyboard events.
+  - **Drive Mode & Target-App Mode**: live Windows `SendInput` execution or window-scoped capture.
+  - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
+  - **Unbreakable Win32 Killswitch**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to halt immediately; move your mouse or press a key to auto-pause Drive mode.
+
+## Project Structure
+
+```text
+openskydive/
+├── apps/
+│   └── desktop/
+│       ├── src/                        # React 19 + Tailwind CSS v4 (Mission Control, StageOverlay, Capsule)
+│       └── src-tauri/
+│           └── src/
+│               ├── agent/
+│               │   ├── capture.rs      # Multi-monitor Win32 capture, FrameGate, WDA_EXCLUDEFROMCAPTURE
+│               │   ├── uia.rs          # Windows IUIAutomation tree + UIPI elevation check + password guard
+│               │   ├── hooks.rs        # Win32 WH_KEYBOARD_LL + WH_MOUSE_LL double-Esc killswitch & pause
+│               │   ├── commands.rs     # Streaming line-by-line command DSL parser
+│               │   ├── safety.rs       # Windows safety gate (deny/confirm/allow rules + UIA target risk)
+│               │   ├── executor.rs     # DPI-aware SendInput VIRTUALDESK + smooth glide + Dry-Run mode
+│               │   ├── providers.rs    # Streaming HTTP adapters (OpenRouter, Gemini, OpenAI, Anthropic, Ollama, Demo)
+│               │   └── loop_runner.rs  # Async streaming planner <-> safety <-> executor loop
+│               ├── audio.rs            # WASAPI audio capture
+│               ├── transcribe.rs       # Local Parakeet / Whisper + BYOK STT
+│               ├── storage.rs          # Local SQLite settings & agent run history
+│               └── lib.rs              # Tauri v2 commands, tray, shortcuts, voice-to-agent routing
+├── .github/workflows/                  # Automated Windows CI & NSIS/MSI release builds
+├── LICENSE                             # Apache 2.0
+└── NOTICE                              # Attributions (BetterWispr, Freefall)
+```
+
+## Local Development on Windows
+
+Prerequisites:
+- Node.js 20+
+- Rust stable (`rustup`)
+- Visual Studio Build Tools 2022 with **Desktop development with C++** (MSVC linker `link.exe`)
+
+```powershell
+cd apps\desktop
+npm install
+npm run tauri dev
+```
+
+Run tests:
+
+```powershell
+# Frontend unit tests (Vitest)
+cd apps\desktop
+npm test
+
+# Rust backend tests (requires MSVC Build Tools on Windows)
+cd apps\desktop\src-tauri
+cargo test --lib
+```
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

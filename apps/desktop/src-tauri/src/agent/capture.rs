@@ -1,0 +1,541 @@
+use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, RgbImage};
+use serde::{Deserialize, Serialize};
+use std::io::Cursor;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowTargetInfo {
+    pub hwnd: isize,
+    pub title: String,
+    pub app_exe: String,
+    pub rect: ScreenRect,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedFrame {
+    /// Width of the encoded screenshot image sent to the model.
+    pub width: u32,
+    /// Height of the encoded screenshot image sent to the model.
+    pub height: u32,
+    /// Virtual desktop physical rect that was captured.
+    pub capture_rect: ScreenRect,
+    /// Virtual desktop total bounds (for SendInput VIRTUALDESK normalization).
+    pub virtual_desktop: ScreenRect,
+    /// Base64-encoded JPEG bytes (without data: prefix).
+    pub jpeg_base64: String,
+    /// Capture timestamp in ms since Unix epoch.
+    pub timestamp_ms: u64,
+    /// Normalized 0.0..=1.0 L1 diff against previous frame (1.0 on first frame).
+    pub change_score: f32,
+    /// Capture + encode latency in ms.
+    pub capture_ms: u64,
+    /// Active or target window title.
+    pub window_title: String,
+    /// Active or target process exe name.
+    pub app_exe: String,
+    /// Target HWND if scoped to a single window.
+    pub target_hwnd: Option<isize>,
+}
+
+impl CapturedFrame {
+    /// Converts model coordinates (either screenshot pixels or 0..1000 normalized grid)
+    /// into Windows virtual-desktop physical pixel coordinates.
+    pub fn model_to_physical(&self, x: f64, y: f64, norm1000: bool) -> (i32, i32) {
+        let (nx, ny) = if norm1000 {
+            ((x / 1000.0).clamp(0.0, 1.0), (y / 1000.0).clamp(0.0, 1.0))
+        } else {
+            (
+                (x / (self.width.max(1) as f64)).clamp(0.0, 1.0),
+                (y / (self.height.max(1) as f64)).clamp(0.0, 1.0),
+            )
+        };
+        let px = self.capture_rect.x as f64 + nx * (self.capture_rect.width.max(1) as f64);
+        let py = self.capture_rect.y as f64 + ny * (self.capture_rect.height.max(1) as f64);
+        (px.round() as i32, py.round() as i32)
+    }
+
+    /// Converts physical virtual-desktop coordinates into normalized 0..1000 coords
+    /// relative to the captured frame (for UIA hints and overlay rendering).
+    pub fn physical_to_norm1000(&self, px: i32, py: i32) -> (i32, i32) {
+        let rel_x = (px - self.capture_rect.x) as f64 / (self.capture_rect.width.max(1) as f64);
+        let rel_y = (py - self.capture_rect.y) as f64 / (self.capture_rect.height.max(1) as f64);
+        (
+            (rel_x.clamp(0.0, 1.0) * 1000.0).round() as i32,
+            (rel_y.clamp(0.0, 1.0) * 1000.0).round() as i32,
+        )
+    }
+}
+
+/// Stateful change-gated capturer that remembers the previous downsampled luma
+/// thumbnail so idle screens can be skipped or flagged without wasting tokens.
+#[derive(Default)]
+pub struct FrameGate {
+    prev_thumb: Option<Vec<u8>>,
+}
+
+impl FrameGate {
+    pub fn new() -> Self {
+        Self { prev_thumb: None }
+    }
+
+    /// Computes normalized mean absolute difference (0.0..=1.0) against the
+    /// previous frame and updates the stored thumbnail.
+    pub fn evaluate_and_update(&mut self, img: &RgbImage) -> f32 {
+        let thumb = image::imageops::resize(img, 64, 36, FilterType::Nearest);
+        let luma: Vec<u8> = thumb
+            .pixels()
+            .map(|p| ((p[0] as u16 * 30 + p[1] as u16 * 59 + p[2] as u16 * 11) / 100) as u8)
+            .collect();
+
+        let score = match &self.prev_thumb {
+            Some(prev) if prev.len() == luma.len() => {
+                let sum: u64 = prev
+                    .iter()
+                    .zip(luma.iter())
+                    .map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs() as u64)
+                    .sum();
+                (sum as f64 / (luma.len() as f64 * 255.0)) as f32
+            }
+            _ => 1.0,
+        };
+        self.prev_thumb = Some(luma);
+        score
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "windows")]
+mod win_impl {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, SetWindowDisplayAffinity, SetWindowLongPtrW, GWL_EXSTYLE,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        WDA_EXCLUDEFROMCAPTURE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    };
+
+    pub fn virtual_desktop_rect() -> ScreenRect {
+        unsafe {
+            ScreenRect {
+                x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+                width: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+                height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+            }
+        }
+    }
+
+    pub fn active_monitor_rect() -> ScreenRect {
+        unsafe {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut info).as_bool() {
+                let r = info.rcMonitor;
+                ScreenRect {
+                    x: r.left,
+                    y: r.top,
+                    width: (r.right - r.left).max(1),
+                    height: (r.bottom - r.top).max(1),
+                }
+            } else {
+                virtual_desktop_rect()
+            }
+        }
+    }
+
+    pub fn window_info_for_hwnd(hwnd: HWND) -> (String, String, Option<ScreenRect>) {
+        unsafe {
+            let title_len = GetWindowTextLengthW(hwnd);
+            let title = if title_len > 0 {
+                let mut buf = vec![0u16; (title_len + 1) as usize];
+                let n = GetWindowTextW(hwnd, &mut buf);
+                String::from_utf16_lossy(&buf[..n as usize])
+            } else {
+                String::new()
+            };
+
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let exe = if pid != 0 {
+                process_exe_name(pid).unwrap_or_default()
+            } else {
+                String::new()
+            };
+
+            let mut r = RECT::default();
+            let rect = if GetWindowRect(hwnd, &mut r).is_ok()
+                && r.right > r.left
+                && r.bottom > r.top
+            {
+                Some(ScreenRect {
+                    x: r.left,
+                    y: r.top,
+                    width: r.right - r.left,
+                    height: r.bottom - r.top,
+                })
+            } else {
+                None
+            };
+
+            (title, exe, rect)
+        }
+    }
+
+    fn process_exe_name(pid: u32) -> Option<String> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = vec![0u16; 1024];
+            let mut size = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &mut size,
+            )
+            .is_ok();
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            if !ok || size == 0 {
+                return None;
+            }
+            let path = OsString::from_wide(&buf[..size as usize]);
+            std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+        }
+    }
+
+    pub fn exclude_window_from_capture(hwnd_raw: isize) -> Result<()> {
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+                .map_err(|e| anyhow!("SetWindowDisplayAffinity failed: {e}"))?;
+            Ok(())
+        }
+    }
+
+    pub fn set_window_click_through(hwnd_raw: isize, click_through: bool) -> Result<()> {
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let mask = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0) as isize;
+            let next = if click_through {
+                ex | mask
+            } else {
+                ex & !(WS_EX_TRANSPARENT.0 as isize)
+            };
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            Ok(())
+        }
+    }
+
+    pub fn list_visible_windows() -> Vec<WindowTargetInfo> {
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let out = &mut *(lparam.0 as *mut Vec<WindowTargetInfo>);
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let (title, app_exe, rect) = window_info_for_hwnd(hwnd);
+            if title.trim().is_empty() || app_exe.is_empty() || app_exe == "openskydive.exe" {
+                return BOOL(1);
+            }
+            if let Some(rect) = rect {
+                if rect.width >= 120 && rect.height >= 80 {
+                    out.push(WindowTargetInfo {
+                        hwnd: hwnd.0 as isize,
+                        title,
+                        app_exe,
+                        rect,
+                    });
+                }
+            }
+            BOOL(1)
+        }
+
+        let mut list: Vec<WindowTargetInfo> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(enum_proc), LPARAM(&mut list as *mut _ as isize));
+        }
+        list
+    }
+
+    pub fn capture_rect_rgb(rect: ScreenRect) -> Result<RgbImage> {
+        let w = rect.width.max(1);
+        let h = rect.height.max(1);
+        unsafe {
+            let hdc_screen = GetDC(HWND(std::ptr::null_mut()));
+            if hdc_screen.is_invalid() {
+                return Err(anyhow!("GetDC(NULL) failed"));
+            }
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            if hdc_mem.is_invalid() {
+                let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+                return Err(anyhow!("CreateCompatibleDC failed"));
+            }
+            let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
+            if hbm.is_invalid() {
+                let _ = DeleteDC(hdc_mem);
+                let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+                return Err(anyhow!("CreateCompatibleBitmap failed"));
+            }
+            let old = SelectObject(hdc_mem, hbm);
+            let blt_ok = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, rect.x, rect.y, SRCCOPY);
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+            let lines = if blt_ok.is_ok() {
+                GetDIBits(
+                    hdc_mem,
+                    hbm,
+                    0,
+                    h as u32,
+                    Some(bgra.as_mut_ptr() as *mut core::ffi::c_void),
+                    &mut bmi,
+                    DIB_RGB_COLORS,
+                )
+            } else {
+                0
+            };
+
+            let _ = SelectObject(hdc_mem, old);
+            let _ = DeleteObject(hbm);
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+
+            if lines == 0 {
+                return Err(anyhow!("Screen BitBlt/GetDIBits captured 0 scanlines"));
+            }
+
+            let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+            for px in bgra.chunks_exact(4) {
+                rgb.push(px[2]); // R
+                rgb.push(px[1]); // G
+                rgb.push(px[0]); // B
+            }
+            RgbImage::from_raw(w as u32, h as u32, rgb)
+                .ok_or_else(|| anyhow!("Failed to construct RgbImage from capture buffer"))
+        }
+    }
+
+    pub fn foreground_hwnd() -> isize {
+        unsafe { GetForegroundWindow().0 as isize }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_impl {
+    use super::*;
+    pub fn virtual_desktop_rect() -> ScreenRect {
+        ScreenRect { x: 0, y: 0, width: 1280, height: 720 }
+    }
+    pub fn active_monitor_rect() -> ScreenRect {
+        virtual_desktop_rect()
+    }
+    pub fn window_info_for_hwnd(_hwnd: isize) -> (String, String, Option<ScreenRect>) {
+        ("Desktop".into(), "unknown".into(), None)
+    }
+    pub fn exclude_window_from_capture(_hwnd_raw: isize) -> Result<()> {
+        Ok(())
+    }
+    pub fn set_window_click_through(_hwnd_raw: isize, _click_through: bool) -> Result<()> {
+        Ok(())
+    }
+    pub fn list_visible_windows() -> Vec<WindowTargetInfo> {
+        Vec::new()
+    }
+    pub fn capture_rect_rgb(rect: ScreenRect) -> Result<RgbImage> {
+        Ok(RgbImage::new(rect.width.max(1) as u32, rect.height.max(1) as u32))
+    }
+    pub fn foreground_hwnd() -> isize {
+        0
+    }
+}
+
+pub use win_impl::{
+    active_monitor_rect, exclude_window_from_capture, foreground_hwnd, list_visible_windows,
+    set_window_click_through, virtual_desktop_rect,
+};
+
+/// Captures either a specific target window (`target_hwnd = Some(...)`) or the
+/// active monitor under the cursor, downscales to `max_edge`, runs change-gating,
+/// and encodes as JPEG base64 ready for multimodal models.
+pub fn capture_frame(
+    gate: &mut FrameGate,
+    target_hwnd: Option<isize>,
+    max_edge: u32,
+    jpeg_quality: u8,
+) -> Result<CapturedFrame> {
+    let t0 = std::time::Instant::now();
+    let virtual_desktop = virtual_desktop_rect();
+
+    #[cfg(target_os = "windows")]
+    let (capture_rect, window_title, app_exe) = {
+        use windows::Win32::Foundation::HWND;
+        let query_hwnd = target_hwnd.unwrap_or_else(foreground_hwnd);
+        let (title, exe, win_rect) =
+            win_impl::window_info_for_hwnd(HWND(query_hwnd as *mut core::ffi::c_void));
+        let rect = if target_hwnd.is_some() {
+            win_rect.unwrap_or_else(active_monitor_rect)
+        } else {
+            active_monitor_rect()
+        };
+        (rect, title, exe)
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let (capture_rect, window_title, app_exe) = (active_monitor_rect(), String::from("Desktop"), String::from("unknown"));
+
+    let raw = win_impl::capture_rect_rgb(capture_rect)?;
+    let max_dim = raw.width().max(raw.height()).max(1);
+    let scaled = if max_dim > max_edge {
+        let ratio = max_edge as f64 / max_dim as f64;
+        let nw = ((raw.width() as f64 * ratio).round() as u32).max(1);
+        let nh = ((raw.height() as f64 * ratio).round() as u32).max(1);
+        image::imageops::resize(&raw, nw, nh, FilterType::Triangle)
+    } else {
+        raw
+    };
+
+    let change_score = gate.evaluate_and_update(&scaled);
+
+    let mut jpeg_buf = Cursor::new(Vec::new());
+    let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, jpeg_quality.clamp(40, 95));
+    enc.encode_image(&scaled)
+        .map_err(|e| anyhow!("JPEG encode failed: {e}"))?;
+
+    let jpeg_base64 = BASE64.encode(jpeg_buf.into_inner());
+    let capture_ms = t0.elapsed().as_millis() as u64;
+
+    Ok(CapturedFrame {
+        width: scaled.width(),
+        height: scaled.height(),
+        capture_rect,
+        virtual_desktop,
+        jpeg_base64,
+        timestamp_ms: now_ms(),
+        change_score,
+        capture_ms,
+        window_title,
+        app_exe,
+        target_hwnd,
+    })
+}
+
+/// Captures a zoomed-in crop around `(x, y, w, h)` in model coordinates (for `inspect X Y W H`).
+pub fn capture_zoom_crop(
+    base_frame: &CapturedFrame,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    norm1000: bool,
+) -> Result<String> {
+    let (px1, py1) = base_frame.model_to_physical(x, y, norm1000);
+    let (px2, py2) = base_frame.model_to_physical(x + w, y + h, norm1000);
+    let rect = ScreenRect {
+        x: px1.min(px2),
+        y: py1.min(py2),
+        width: (px2 - px1).abs().max(64),
+        height: (py2 - py1).abs().max(64),
+    };
+    let raw = win_impl::capture_rect_rgb(rect)?;
+    let mut jpeg_buf = Cursor::new(Vec::new());
+    let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, 85);
+    enc.encode_image(&raw)?;
+    Ok(BASE64.encode(jpeg_buf.into_inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_norm1000_and_pixels_to_multi_monitor_physical_coords() {
+        let frame = CapturedFrame {
+            width: 1280,
+            height: 720,
+            capture_rect: ScreenRect {
+                x: -1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            virtual_desktop: ScreenRect {
+                x: -1920,
+                y: 0,
+                width: 3840,
+                height: 1080,
+            },
+            jpeg_base64: String::new(),
+            timestamp_ms: 0,
+            change_score: 1.0,
+            capture_ms: 5,
+            window_title: "Browser".into(),
+            app_exe: "msedge.exe".into(),
+            target_hwnd: None,
+        };
+
+        assert_eq!(frame.model_to_physical(500.0, 500.0, true), (-960, 540));
+        assert_eq!(frame.model_to_physical(640.0, 360.0, false), (-960, 540));
+        assert_eq!(frame.physical_to_norm1000(-960, 540), (500, 500));
+    }
+
+    #[test]
+    fn frame_gate_detects_identical_vs_changed_frames() {
+        let mut gate = FrameGate::new();
+        let a = RgbImage::from_pixel(128, 72, image::Rgb([20, 20, 20]));
+        let b = RgbImage::from_pixel(128, 72, image::Rgb([240, 240, 240]));
+
+        assert_eq!(gate.evaluate_and_update(&a), 1.0);
+        assert!(gate.evaluate_and_update(&a) < 0.001);
+        assert!(gate.evaluate_and_update(&b) > 0.7);
+    }
+}

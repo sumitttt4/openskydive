@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme {
+  --color-sky-canvas: #f6f8fb;
+  --color-sky-surface: #ffffff;
+  --color-sky-tint: #ebf3ff;
+  --color-ink: #0a1628;
+  --color-slate-ink: #42546d;
+  --color-muted-ink: #64748b;
+  --color-cobalt: #0264e0;
+  --color-cobalt-dark: #004eb3;
+  --color-hairline: #dce4f0;
+  --color-hairline-strong: #c2cfe2;
+  --font-display: var(--font-display), "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--font-sans), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, Consolas, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--color-sky-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.sky-horizon {
+  background: linear-gradient(180deg, #e7f1ff 0%, #f1f6fd 42%, #f6f8fb 100%);
+}

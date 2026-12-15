@@ -1,0 +1,168 @@
+@import "tailwindcss";
+
+/* Fonts are bundled locally so the app looks right offline (all SIL OFL 1.1).
+   Geist for body text, Geist Mono for shortcuts/code, Liberation Serif for headings. */
+@font-face {
+  font-family: "Geist";
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Liberation Serif";
+  src: url("./assets/fonts/LiberationSerif-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Liberation Serif";
+  src: url("./assets/fonts/LiberationSerif-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@theme {
+  --color-canvas: #fafafa;
+  --color-surface: #ffffff;
+  --color-subtle: #f3f4f6;
+  --color-line: #e5e7eb;
+  --color-line-strong: #d1d5db;
+  --color-ink: #111111;
+  --color-ink-hover: #262626;
+  --color-ink-soft: #374151;
+  --color-on-ink: #ffffff;
+  --color-muted: #6b7280;
+  --color-faint: #9ca3af;
+  --color-live: #10b981;
+  --color-danger: #b91c1c;
+  --color-danger-bg: #fef2f2;
+  --color-danger-line: #fecaca;
+  --color-warn: #b45309;
+  --color-success: #047857;
+
+  --font-serif: "Liberation Serif", "Times New Roman", Georgia, serif;
+  --font-sans: "Geist", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* Dark theme: same tokens, dark values. Toggled by .dark on <html> (Settings → Appearance). */
+html.dark {
+  color-scheme: dark;
+  --color-canvas: #0c0c0e;
+  --color-surface: #151518;
+  --color-subtle: #1e1e22;
+  --color-line: #2a2a30;
+  --color-line-strong: #3b3b43;
+  --color-ink: #f4f4f5;
+  --color-ink-hover: #d4d4d8;
+  --color-ink-soft: #d4d4d8;
+  --color-on-ink: #0c0c0e;
+  --color-muted: #a1a1aa;
+  --color-faint: #71717a;
+  --color-danger: #f87171;
+  --color-danger-bg: #2a1215;
+  --color-danger-line: #5b1f24;
+  --color-warn: #fbbf24;
+  --color-success: #34d399;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background-color: var(--color-canvas);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html.capsule-mode,
+  html.capsule-mode body,
+  html.capsule-mode #root {
+    background-color: transparent !important;
+    overflow: hidden;
+  }
+}
+
+.font-display {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-faint);
+}
+
+/* ---------- Notch overlay (Dynamic-Island-style pill hanging from the top screen edge) ---------- */
+.notch-shape {
+  border-bottom-left-radius: 22px;
+  border-bottom-right-radius: 22px;
+}
+
+.notch-ear {
+  position: absolute;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.notch-ear-left {
+  left: -12px;
+  background: radial-gradient(circle at 0 100%, transparent 11.5px, var(--notch-bg, #050505) 12px);
+}
+
+.notch-ear-right {
+  right: -12px;
+  background: radial-gradient(circle at 100% 100%, transparent 11.5px, var(--notch-bg, #050505) 12px);
+}
+
+/* ---- Overlay pet: tiny per-phase personality ---- */
+.pet { display: inline-block; transform-origin: 50% 90%; will-change: transform; }
+.pet-idle { animation: pet-breathe 3.2s ease-in-out infinite; }
+.pet-listen { animation: pet-bounce 0.62s ease-in-out infinite; }
+.pet-think { animation: pet-wiggle 0.9s ease-in-out infinite; }
+.pet-happy { animation: pet-jump 0.7s cubic-bezier(0.3, 1.6, 0.5, 1) 2; }
+.pet-sad { animation: pet-shake 0.45s ease-in-out 2; filter: grayscale(0.4); }
+
+@keyframes pet-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes pet-bounce { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-3px) scale(0.96, 1.05); } 70% { transform: translateY(0) scale(1.05, 0.94); } }
+@keyframes pet-wiggle { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes pet-jump { 0% { transform: translateY(0) scale(1); } 45% { transform: translateY(-6px) scale(1.18); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pet-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px) rotate(-6deg); } 75% { transform: translateX(2px) rotate(6deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pet { animation: none !important; }
+}
