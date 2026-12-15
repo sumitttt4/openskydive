@@ -145,3 +145,34 @@ footer .brand{margin-top:0}
 }
 @media(prefers-reduced-motion:reduce){.expand{transition:none}}
 
+
+/* Keep the horizon just above the first row on short laptop screens. */
+@media (min-width:941px){
+  main{width:min(1140px,88%)}
+  body:has(.hero)::before{height:calc(var(--header) + clamp(86px,13vh,130px))}
+  .hero{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    column-gap:clamp(32px,5vw,78px);
+    padding:clamp(108px,16vh,158px) 0 clamp(62px,9vh,100px);
+  }
+  .hero h1{font-size:clamp(52px,5.15vw,72px);font-weight:490;line-height:1.055;letter-spacing:-.057em;margin:22px 0 24px}
+  .intro p{max-width:445px;text-wrap:pretty;line-height:1.56}
+  .intro .links{margin-top:26px;gap:clamp(14px,1.8vw,24px)}
+  .sky{padding:0}
+  .sky .window{max-width:460px}
+  .sky .voice{margin:21px auto 14px}
+  .sky .status{margin:18px auto 15px}
+  .sky .copy{min-height:66px}
+}
+@media(min-width:941px) and (max-height:740px){
+  .hero{padding-top:100px;padding-bottom:54px}
+  .sky .paper{padding:16px 18px}
+  .sky .copy{min-height:58px}
+  .sky .status{margin:14px auto}
+}
+@media(max-width:940px){
+  .hero{padding-top:116px;row-gap:34px}
+  .hero h1{line-height:1.065;letter-spacing:-.055em;margin:20px 0}
+  .hero .sky{padding-top:0}
+  .intro .links{margin-top:24px}
+}

@@ -38,7 +38,7 @@ describe("Live voice",()=>{
 
 describe("session lifecycle",()=>{
   afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetAllMocks()})
-  async function setup(key=""){
+  async function setup(key="",tools=false){
     vi.useFakeTimers()
     const stop=vi.fn()
     let focus=true
@@ -57,7 +57,7 @@ describe("session lifecycle",()=>{
       if(cmd==="live_transcribe")return speech
       return "ok"
     })
-    const session=new LiveSession(vi.fn(),vi.fn())
+    const session=new LiveSession(vi.fn(),vi.fn(),{tools})
     await session.start(1,key,"gemini-4-live")
     await vi.advanceTimersByTimeAsync(1)
     return {session,stop,blur:()=>{focus=false},say:async(text:Promise<string>)=>{
@@ -91,7 +91,7 @@ describe("session lifecycle",()=>{
     expect(calls).not.toContain("live_frame")
     s.session.stop()
   })
-  it("waits for the Live handshake, sends JPEG and PCM and ignores model commands",async()=>{
+  function mockSocket(){
     const sent:string[]=[]
     let socket!:FakeSocket
     class FakeSocket {
@@ -105,7 +105,40 @@ describe("session lifecycle",()=>{
       close(){}
     }
     vi.stubGlobal("WebSocket",FakeSocket)
+    return {sent,get socket(){return socket}}
+  }
+  it.each([true,false])("reports Gemini submission only after dispatch settles (%s)",async success=>{
+    const wire=mockSocket()
+    const s=await setup("test-key",true)
+    wire.socket.onopen()
+    wire.socket.onmessage({data:'{"setupComplete":{}}'})
+    wire.socket.onmessage({data:'{"toolCall":{"functionCalls":[{"id":"proposal","name":"request_task","args":{"goal":"draft a note"}}]}}'})
+    const responses=()=>wire.sent.map(raw=>JSON.parse(raw).toolResponse).filter(Boolean)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(vi.mocked(invoke).mock.calls.map(x=>x[0])).not.toContain("live_dispatch")
+    let finish!:()=>void
+    vi.mocked(invoke).mockImplementation(async cmd=>{
+      if(cmd==="live_focus")return 1
+      if(cmd==="live_dispatch"){
+        await new Promise<void>(resolve=>{finish=resolve})
+        if(!success)throw Error("Window changed")
+        return "Task started"
+      }
+    })
+    s.session.approve(true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(responses()).toHaveLength(0)
+    finish()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(responses()).toHaveLength(1)
+    expect(responses()[0].functionResponses[0].response.result).toContain(success?"Submitted":"Cancelled")
+    s.session.stop()
+  })
+  it("waits for the Live handshake, sends JPEG and PCM and ignores model commands",async()=>{
+    const wire=mockSocket()
+    const sent=wire.sent
     const s=await setup("session-key")
+    const socket=wire.socket
     socket.onopen()
     expect(JSON.parse(sent[0]).setup.model).toBe("models/gemini-4-live")
     expect(sent).toHaveLength(1)

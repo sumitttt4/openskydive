@@ -32,7 +32,7 @@ export default function Home() {
         <div className="intro">
           <small><i/>Open source for Windows</small>
           <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Tell OpenSkydive what to do on your Windows PC. Preview the clicks and keystrokes, then let it act. Use a local vision model or connect a cloud provider.</p>
+          <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
             <a className="primary" href={installer || "/download"}><Download size={18}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
             <a href="#workflows">Explore tasks ↓</a>

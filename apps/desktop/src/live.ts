@@ -87,11 +87,12 @@ export class LiveSession {
     if(!this.closed&&this.opts.look)void invoke("live_signal",{id:this.id,payload:{mood,label,level}}).catch(()=>{})
   }
 
-  private answer(accepted:boolean){
-    const p=this.proposal
+  private answer(accepted:boolean,p=this.proposal){
     if(!p)return
-    this.proposal=undefined
-    this.opts.proposal?.("")
+    if(this.proposal===p){
+      this.proposal=undefined
+      this.opts.proposal?.("")
+    }
     if(this.socket?.readyState===1)this.socket.send(JSON.stringify({toolResponse:{functionResponses:[
       {id:p.id,name:"request_task",response:{result:accepted?"Submitted to desktop planner. Completion unknown.":"Cancelled"}}
     ]}}))
@@ -203,8 +204,9 @@ export class LiveSession {
       const p=this.proposal
       if(p&&performance.now()>p.expires)this.answer(false)
       else if(p?.approved&&focused&&p.target===this.target){
-        this.answer(true)
-        this.submit("task "+p.goal,performance.now(),true)
+        this.proposal=undefined
+        this.opts.proposal?.("")
+        this.submit("task "+p.goal,performance.now(),p)
       }
       if(focused && this.ready && !this.sharing && performance.now()-this.lastFrame>=(performance.now()-this.lastMeter<700?400:1000)){
         this.lastFrame=performance.now()
@@ -236,14 +238,15 @@ export class LiveSession {
     this.submit(samples,performance.now()-200)
   }
 
-  private submit(source:number[]|string,start:number,approved=false){
+  private submit(source:number[]|string,start:number,approved?:LiveSession["proposal"]){
+    let dispatched=false
     if(this.queued>=3){this.stop("Speech backlog · stopped to prevent delayed input");return}
     if(typeof source==="string"&&!approved&&classify(source)==="stop"){this.stop();return}
     const epoch=this.epoch
     const hwnd=this.target
     this.queued++
     this.queue=this.queue.then(async()=>{
-      if(this.epoch!==epoch)return
+      if(this.epoch!==epoch|| (approved&&performance.now()>approved.expires))return
       this.signal("thinking","Thinking")
       const raw=typeof source==="string"?source:await invoke<string>("live_transcribe",{id:this.id,samples:source,hwnd})
       const input=approved?raw:route(raw,this.opts)
@@ -264,6 +267,7 @@ export class LiveSession {
       const text=kind==="key"?task:"task "+prompt(task.slice(5),this.opts.memory)
       const alternate=kind!=="key"&&shortTask(task.slice(5))?this.opts.shortModel:undefined
       const result=await invoke<string>("live_dispatch",{id:this.id,text,hwnd,...(alternate?{alternate}:{})})
+      dispatched=true
       this.signal(kind==="key"?"done":"working",result)
       if(this.epoch!==epoch)return
       const ms=Math.round(performance.now()-start)
@@ -271,7 +275,10 @@ export class LiveSession {
       const sorted=[...this.times].sort((a,b)=>a-b)
       const p95=sorted[Math.ceil(sorted.length*.95)-1]
       this.report(result+" · "+ms+" ms"+(kind==="key"?" · p95 "+p95+" ms ("+sorted.length+")":""))
-    }).catch(e=>{if(this.epoch===epoch){this.signal("error","Check dashboard");this.report(String(e))}}).finally(()=>{this.queued--})
+    }).catch(e=>{if(this.epoch===epoch){this.signal("error","Check dashboard");this.report(String(e))}}).finally(()=>{
+      this.queued--
+      if(approved&&!this.closed)this.answer(dispatched,approved)
+    })
   }
 
   private send(realtimeInput:object){
