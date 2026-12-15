@@ -296,7 +296,7 @@ mod win_input {
                 continue;
             }
             let mut buf = [0u16; 2];
-            for &unit in ch.encode_utf16(&mut buf) {
+            for &unit in ch.encode_utf16(&mut buf).iter() {
                 let down = INPUT {
                     r#type: INPUT_KEYBOARD,
                     Anonymous: INPUT_0 {
