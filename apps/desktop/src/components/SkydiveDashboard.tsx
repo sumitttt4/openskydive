@@ -54,12 +54,12 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     spec: "demo:scripted",
     baseUrl: "",
     needsKey: false,
-    hint: "Tests real Windows screen capture, UI Automation grounding, and Stage overlay offline.",
+    hint: "Dry-Run only. Preview a scripted action without clicking or sending screenshots to a provider.",
   },
   {
     id: "openrouter",
     label: "OpenRouter",
-    badge: "Any model",
+    badge: "Vision models",
     spec: "openrouter:google/gemini-2.5-flash",
     baseUrl: "https://openrouter.ai/api/v1",
     needsKey: true,
@@ -94,14 +94,36 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "ollama",
-    label: "Ollama / LM Studio (Local)",
-    badge: "100% private",
+    label: "Ollama",
+    badge: "Local default",
     spec: "ollama:qwen2.5vl:7b",
     baseUrl: "http://localhost:11434/v1",
     needsKey: false,
     hint: "Run Qwen2.5-VL, UI-TARS, or Gemma vision models locally on your Windows GPU.",
   },
+  {
+    id: "lmstudio",
+    label: "LM Studio",
+    badge: "Local default",
+    spec: "lmstudio:your-model-id",
+    baseUrl: "http://localhost:1234/v1",
+    needsKey: false,
+    hint: "Start the local server and replace your-model-id with your loaded vision model ID.",
+  },
+  {
+    id: "openai-compatible",
+    label: "Custom endpoint",
+    badge: "Bring your server",
+    spec: "openai-compatible:your-model-id",
+    baseUrl: "",
+    needsKey: false,
+    hint: "Use vLLM or another server supporting streaming Chat Completions with images.",
+  },
 ];
+
+function providerId(spec: string) {
+  return spec.split(":", 1)[0].trim().toLowerCase();
+}
 
 interface Props {
   settings: AppSettings;
@@ -139,9 +161,21 @@ export function SkydiveDashboard({
 
   const saveAgentSettings = useCallback(
     async (patch: Partial<AppSettings["agent"]>) => {
+      const provider = providerId(patch.modelSpec ?? settings.agent.modelSpec);
+      const changed = provider !== providerId(settings.agent.modelSpec);
+      const baseUrl = patch.baseUrl ?? (changed
+        ? PROVIDER_PRESETS.find((item) => item.id === provider)?.baseUrl ?? ""
+        : settings.agent.baseUrl);
+      if (patch.modelSpec !== undefined || patch.baseUrl !== undefined || patch.apiKey !== undefined) {
+        setTestResult(null);
+      }
       const next: AppSettings = {
         ...settings,
-        agent: { ...settings.agent, ...patch },
+        agent: {
+          ...settings.agent, ...patch, baseUrl,
+          apiKey: changed || baseUrl !== settings.agent.baseUrl
+            ? "" : patch.apiKey ?? settings.agent.apiKey,
+        },
       };
       const saved = await api.updateSettings(next);
       onSettingsChanged(saved);
@@ -737,7 +771,8 @@ export function SkydiveDashboard({
                     onClick={() =>
                       saveAgentSettings({
                         modelSpec: p.spec,
-                        baseUrl: p.baseUrl || settings.agent.baseUrl,
+                        baseUrl: p.baseUrl,
+                        ...(p.id === "demo" ? { mode: "dry_run" as const } : {}),
                       })
                     }
                     className={`text-left rounded-xl border p-4 transition-all ${
@@ -762,7 +797,7 @@ export function SkydiveDashboard({
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <label className="block space-y-1.5">
-                  <span className="text-[12px] font-medium">Model Spec (vendor:model)</span>
+                  <span className="text-[12px] font-medium">Vision model (vendor:model)</span>
                   <input
                     type="text"
                     value={settings.agent.modelSpec}
@@ -786,7 +821,7 @@ export function SkydiveDashboard({
 
               <label className="block space-y-1.5">
                 <span className="text-[12px] font-medium">
-                  Custom / Local Base URL (Ollama, LM Studio, vLLM, or OpenAI-compatible proxy)
+                  Server URL for OpenAI or compatible providers. Changing providers or URLs clears the saved key.
                 </span>
                 <input
                   type="text"
