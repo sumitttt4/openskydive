@@ -1,3 +1,4 @@
+import {useBuddy} from "./Buddy"
 import { useEffect, useState, type CSSProperties } from "react";
 import { AlertCircle, Check, ClipboardCheck } from "lucide-react";
 import { api, listenEvent } from "../tauriApi";
@@ -47,6 +48,7 @@ export function lookFromSettings(
  * non-focusable window per style (capsule: 260x56 above the taskbar; notch: 400x84 at the top).
  */
 export function Capsule() {
+  const buddy=useBuddy()
   const [status, setStatus] = useState<DictationStatusPayload>({ phase: "idle", partialText: "", message: null });
   const [bars, setBars] = useState<number[]>(DEFAULT_BARS);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -94,6 +96,8 @@ export function Capsule() {
       unlisteners.forEach((fn) => fn());
     };
   }, []);
+
+  if(buddy)return <div className="h-screen flex items-center">{buddy}</div>
 
   return (
     <div
@@ -318,4 +322,3 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
     </div>
   );
 }
-

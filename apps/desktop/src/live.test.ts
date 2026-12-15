@@ -70,7 +70,7 @@ describe("session lifecycle",()=>{
     const s=await setup()
     await s.say(Promise.resolve("Instead, write hello"))
     expect(vi.mocked(invoke).mock.calls.map(x=>x[0]).slice(-2)).toEqual(["live_interrupt","live_dispatch"])
-    expect(invoke).toHaveBeenCalledWith("live_dispatch",{id:"session",text:"task write hello"})
+    expect(invoke).toHaveBeenCalledWith("live_dispatch",{id:"session",text:"task write hello",hwnd:1})
     await s.say(Promise.resolve("stop"))
     s.session.stop()
     expect(s.stop).toHaveBeenCalledTimes(1)

@@ -1,3 +1,4 @@
+import {Buddy,type Look} from "./Buddy"
 import { useEffect, useState } from "react";
 import { listenEvent } from "../tauriApi";
 import type { StageOverlayEvent } from "../types";
@@ -13,6 +14,11 @@ const INITIAL_STAGE: StageOverlayEvent = {
 };
 
 export function StageOverlay() {
+  const [look,setLook]=useState<Look|null>(null)
+  useEffect(()=>{
+    const listeners=[listenEvent<Look>("live://look",setLook),listenEvent("live://closed",()=>setLook(null))]
+    return ()=>listeners.forEach(p=>void p.then(off=>off()))
+  },[])
   const [stage, setStage] = useState<StageOverlayEvent>(INITIAL_STAGE);
 
   useEffect(() => {
@@ -112,6 +118,7 @@ export function StageOverlay() {
             transform: "translate(-50%, -50%)",
           }}
         >
+          {look&&<div className="absolute" style={{left:ptr[0]>800?-35:45,top:ptr[1]>800?-40:40}}><Buddy look={look} mood="working"/></div>}
           {/* Pulsing outer ring */}
           <div
             className="h-12 w-12 rounded-full animate-ping opacity-35"

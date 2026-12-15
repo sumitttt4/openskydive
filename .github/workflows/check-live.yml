@@ -1,6 +1,10 @@
 name: Check Live on Windows
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [design/windows-task-preview]
+    paths: ["apps/desktop/**", ".github/workflows/check-live.yml"]
 
 permissions:
   contents: read

@@ -1,3 +1,4 @@
+import {UpdateNotice} from "./UpdateNotice"
 import {LivePanel} from "./LivePanel"
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -322,6 +323,7 @@ export function SkydiveDashboard({
             </span>
           </div>
         </div>
+        <UpdateNotice enabled={settings.checkForUpdates}/>
       </aside>
 
       {/* Main Content */}
@@ -440,7 +442,7 @@ export function SkydiveDashboard({
               </div>
             )}
 
-            {settings.agent.mode==="target_app" && <LivePanel hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
+            {settings.agent.mode==="target_app" && <LivePanel windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
             {/* Command Bar */}
             <form
               onSubmit={(e) => {

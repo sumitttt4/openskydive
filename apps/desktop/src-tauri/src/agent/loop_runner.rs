@@ -317,11 +317,16 @@ async fn run_loop(
             break;
         }
         let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
-        if captured.is_err() && target_hwnd.is_none() {
+        if captured.is_err() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             if runtime.cancelled() {
                 final_status = "killed".into();
                 final_summary = "Stopped during capture".into();
+                break;
+            }
+            if target_hwnd.is_some_and(|h|foreground_hwnd()!=h) {
+                final_status="killed".into();
+                final_summary="Target lost focus during capture recovery.".into();
                 break;
             }
             captured = capture_frame(&mut gate, target_hwnd, 1280, 78);

@@ -65,7 +65,7 @@ export default function Home() {
         <small>How it works</small>
         <h2>From a request to a click.</h2>
         <div className="steps">
-          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. Choose a local speech model to transcribe on your PC.</p></article>
+          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. In the development build, choose Target App → Live to talk hands-free with a floating companion.</p></article>
           <article><ScanEye/><h3>Preview the steps</h3><p>The agent reads screenshots and Windows controls. Dry-Run shows proposed actions without moving your mouse or typing.</p></article>
           <article><ShieldCheck/><h3>Take control</h3><p>Drive can click and type. Some sensitive actions prompt for approval. Press <kbd>Esc</kbd> twice quickly to stop a run.</p></article>
         </div>

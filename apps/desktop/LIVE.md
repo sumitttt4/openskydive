@@ -2,7 +2,7 @@
 
 This patch targets the design/windows-task-preview branch of sumitttt4/openskydive.
 Run git apply --check OpenSkydive-Live.patch and git apply OpenSkydive-Live.patch in the repo root.
-The new manual Windows workflow builds and tests without releasing an installer.
+The branch Windows workflow builds and tests without releasing an installer.
 
 ## Setup
 
@@ -19,10 +19,10 @@ Switching away from the console, closing the dashboard or changing the target en
   subsequent task prompt and in saved task history. End Live to reset this context.
 - Say “stop” or use End Live. Double Escape is independent of speech recognition.
   During spoken playback, use double Escape since local recognition is muted to avoid echoes.
-- Optional Gemini Live uses a separate session-only Gemini API key. Audio goes to Gemini
-  and changed screen regions are sampled up to once per second. Images can include
+- Optional Gemini Live or OpenAI Realtime uses a separate session-only Gemini API key. Audio goes to your selected provider
+  and changed screen regions are sampled up to 2.5 times per second during speech. Images can include
   covering windows and notifications. Only use with content you intend to share.
-  Spoken questions use Gemini. Actions still use the speech recognizer and chosen task planner.
+  Spoken questions use the selected Live provider. Actions still use the speech recognizer and chosen task planner.
   With speech BYOK, utterances also go to the configured speech provider.
   Use headphones. The voice input does not authenticate the speaker.
 
@@ -45,5 +45,34 @@ Test with a disposable document and no sensitive information on screen.
    Verify audio stops on focus loss, socket closure, dashboard close and double Escape.
 6. Record the screen with mic audio to measure actual visible response times. Compare
    the same machine, recognizer and provider under cold and warm conditions.
-   The recognizer still processes utterances individually. External CLI startup,
+   The default recognizer processes utterances individually. External CLI startup,
    provider round trips and recognition errors can limit rapid-fire commands.
+
+## Companion and streaming options
+
+Select a vision provider, choose Target App and expand Companion. Choose one of six
+characters, shuffle, or upload a single PNG, JPEG or WebP under 8 MB. The app stores
+a 192-pixel crop locally and moves it with the companion. This does not generate facial
+animation. Exported skin JSON contains only a preset number, color and size. Import
+a shared JSON file to apply it. Remove photo deletes the saved crop.
+
+The default speech path uses the configured recognizer. Streaming is optional.
+For Vosk, run a trusted Vosk WebSocket server bound to 127.0.0.1:2700 with an English
+model loaded. For Deepgram, enter a session key. Both receive 16 kHz mono audio
+when focused. Only final transcripts can trigger input. Partial results are displayed
+in the overlay. A disconnect retries twice without replaying old audio. Keep recognition
+and conversation credentials separate. Cloud audio, images and tokens can incur costs.
+
+“Hey Skydive” is an optional command prefix, not an offline microphone switch.
+Stop commands bypass it. The direct instruction setting routes common verbs to the
+planner. An optional second account handles short single-step instructions. Navigation
+keys bypass both planners. Only enable writing preferences if you want them included
+in prompts and history. The read-back option needs a local English speech synthesis voice.
+
+Up to five explicitly selected windows can share one conversation. Change focus between
+tasks to switch. Planner request history resets on a window switch. The cloud conversation
+can retain prior screen information. Start a fresh session to separate contexts.
+Gemini can suggest a task when enabled. Inspect the proposal, approve it, then return
+to its original window within 30 seconds. A suggestion is never a raw input event.
+OpenAI Realtime uses a separately billed API key, not ChatGPT subscription sign-in.
+The dashboard checks GitHub for new versions when enabled. Installation remains manual.

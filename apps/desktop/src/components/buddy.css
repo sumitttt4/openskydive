@@ -1,0 +1,26 @@
+.buddy{flex:none;animation:drift 3s ease-in-out infinite;filter:drop-shadow(0 2px 2px #0002)}
+.buddy svg,.buddy img{width:100%;height:100%;display:block}
+.buddy img{border-radius:50%;outline:2px solid #ffffffb0}
+.buddy-eyes,.buddy-mouth{transform-box:fill-box;transform-origin:center}
+.buddy-eyes{animation:blink 4s infinite}
+.buddy-mouth{animation:talk .22s alternate infinite}
+.buddy-working,.buddy-listening{animation:lift .65s ease-in-out infinite alternate}
+.buddy-thinking{animation:tilt 1.3s ease-in-out infinite alternate}
+.buddy-speaking{animation:lift .32s ease-in-out infinite alternate}
+.buddy-error{animation:tilt .18s alternate 4}
+.buddy-done{animation:hop .46s ease-out 2}
+.buddy-sleep{opacity:.76;animation-duration:6s}
+.buddy-pill{display:flex;align-items:center;gap:9px;width:252px;height:50px;margin:auto;padding:2px 10px 2px 6px;border-radius:28px;background:linear-gradient(115deg,#142945,#090a0f 74%);color:white;font-size:12px;border:1px solid #ffffff38}
+.buddy-pill span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+.buddy-pill button{background:#ff8048;color:#151515;font-weight:600;padding:4px 10px;border-radius:18px}
+.buddy-grid{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.buddy-grid button{padding:6px;border:1px solid transparent;border-radius:14px;display:grid;place-items:center;gap:4px}
+.buddy-grid button[aria-pressed=true]{border-color:#ff783e;background:#ff783e15}
+.buddy-grid button:hover{background:#8594ae20}
+@keyframes drift{50%{transform:translateY(-2px) rotate(4deg)}}
+@keyframes blink{0%,44%,48%,100%{transform:scaleY(1)}46%{transform:scaleY(.05)}}
+@keyframes talk{to{transform:scaleY(.25)}}
+@keyframes tilt{from{transform:rotate(-10deg)}to{transform:rotate(10deg)}}
+@keyframes lift{to{transform:translateY(-2px) scale(1.04)}}
+@keyframes hop{40%{transform:translateY(-4px) rotate(12deg)}}
+@media(prefers-reduced-motion:reduce){.buddy,.buddy *{animation:none!important;transform:none!important}}
