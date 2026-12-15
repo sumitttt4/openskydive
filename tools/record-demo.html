@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:">
+<title>OpenSkydive · Local recording</title>
+<style>
+body{font:16px/1.6 system-ui;background:#f2f1ed;color:#16202c;margin:8vh auto;padding:0 5%;max-width:760px}
+h1{font-weight:500;letter-spacing:-.04em;font-size:clamp(32px,6vw,54px);line-height:1.12}
+button,a{display:inline-block;padding:.8em 1em;background:#104999;color:white;border:0;border-radius:10px;font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}video{display:block;width:100%;margin:1em 0} [hidden]{display:none}
+</style>
+<main>
+<strong>OpenSkydive / Local recording</strong>
+<h1>Record a real Windows task</h1>
+<p>Close private windows and turn off notifications. Select a clean test screen in the browser picker. Recording is silent and stops after 60 seconds. Nothing is uploaded by this page.</p>
+<p>Try a short task in an empty Notepad window. Show the request, the resulting text and the run history. Verify the result before using the clip.</p>
+<button id="start">Select screen</button>
+<button id="stop" disabled>Stop recording</button>
+<p role="status" id="status">Ready</p>
+<video controls hidden></video>
+<a hidden download="openskydive-demo.webm">Save WebM</a>
+<button id="discard" hidden>Discard</button>
+</main>
+<script>
+const start = document.querySelector('#start'), stopButton = document.querySelector('#stop');
+const statusLine = document.querySelector('#status'), video = document.querySelector('video');
+const save = document.querySelector('a'), discard = document.querySelector('#discard');
+discard.onclick = () => {
+  URL.revokeObjectURL(save.href);
+  video.removeAttribute('src');
+  video.load();
+  save.removeAttribute('href');
+  video.hidden = save.hidden = discard.hidden = true;
+  start.disabled = false;
+  statusLine.textContent = 'Ready';
+};
+start.onclick = async () => {
+  start.disabled = true;
+  let stream;
+  try {
+    if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder || !MediaRecorder.isTypeSupported('video/webm'))
+      throw new Error('Open this file in a current desktop Chrome or Edge browser.');
+    stream = await navigator.mediaDevices.getDisplayMedia({video:true, audio:false});
+    const recorder = new MediaRecorder(stream, {mimeType:'video/webm'});
+    const chunks = [];
+    let timer;
+    function stop() {
+      if (recorder.state !== 'inactive') recorder.stop();
+      stream.getTracks().forEach(t => t.stop());
+    }
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstop = () => {
+      clearTimeout(timer);
+      stream.getTracks().forEach(t => t.stop());
+      stopButton.disabled = true;
+      if (!chunks.length) {
+        start.disabled = false;
+        statusLine.textContent = 'No frames captured. Try again.';
+        return;
+      }
+      video.src = save.href = URL.createObjectURL(new Blob(chunks, {type:'video/webm'}));
+      video.hidden = save.hidden = discard.hidden = false;
+      statusLine.textContent = 'Review the recording for private information before saving.';
+    };
+    stream.getVideoTracks()[0].onended = stop;
+    stopButton.onclick = stop;
+    recorder.start(1000);
+    timer = setTimeout(stop, 60000);
+    stopButton.disabled = false;
+    statusLine.textContent = 'Recording locally…';
+  } catch (error) {
+    stream?.getTracks().forEach(t => t.stop());
+    statusLine.textContent = error.message;
+    start.disabled = false;
+  }
+};
+</script>
+</html>
