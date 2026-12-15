@@ -261,7 +261,7 @@ export function SkydiveDashboard({
     setErrorBanner(null);
     setSteps([]);
     try {
-      const snapshot = attach ? await api.agentCapturePreview(
+      const snapshot = attach && settings.agent.mode !== "target_app" ? await api.agentCapturePreview(
         settings.agent.mode === "target_app" ? targetHwnd : null
       ) : null;
       const id = await api.agentStartRun({
@@ -346,7 +346,7 @@ export function SkydiveDashboard({
     },
     target_app: {
       label: "Target App",
-      desc: "Scoped capture & UIA locked to one window",
+      desc: "After Run, focus the selected window within 5 seconds. Input stops on focus loss.",
       dot: "bg-violet-400",
     },
   };
@@ -614,7 +614,7 @@ export function SkydiveDashboard({
               <div className="flex flex-wrap gap-4 text-xs text-muted">
                 <button type="button" className="text-sky-400 disabled:opacity-50" disabled={!taskInput.trim()}
                   onClick={() => saveTasks([taskInput.trim()])}>{workspace.saved.includes(taskInput.trim()) ? "Saved" : "Save workflow"}</button>
-                <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>
+                {settings.agent.mode !== "target_app" && <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>}
                 {workspace.context.trim() && <label><input type="checkbox" checked={includeContext} onChange={e => setIncludeContext(e.target.checked)} /> Include preferences in this prompt and run history</label>}
               </div>
             </form>
