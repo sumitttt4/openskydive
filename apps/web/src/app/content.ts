@@ -21,8 +21,8 @@ export const posts=[
   ]}
 ];
 export const pages:Record<string,[string,string,string[][]]>={
-  download:["OpenSkydive for Windows","Get the latest available Windows x64 installer or build the desktop app from source.",[
-    ["Check the release","Match the version and filename with the GitHub release. If the publisher or origin is unclear, stop and review the release notes. An installer being listed here does not confirm it is signed."],
+  download:["OpenSkydive for Windows","Download the Windows x64 installer directly from openskydive.live, or build from source.",[
+    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Current community builds are unsigned, so Windows SmartScreen may show a warning before first launch."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
   docs:["Documentation","Start with the offline demo, then connect a model and try your first workflow.",[]],
   "docs/getting-started":["Your first five minutes","You can try the interface without sharing a screenshot with a cloud provider.",[

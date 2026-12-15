@@ -38,30 +38,72 @@ function GitHubLink() {
   </a>;
 }
 
-export function useRelease(){
-  const [installer, setInstaller] = useState("");
-  const [noRelease, setNoRelease] = useState(false);
-  const [releaseName, setReleaseName] = useState("");
+export interface ReleaseAsset {
+  name: string;
+  size: number;
+  url: string;
+}
+
+export interface ReleaseState {
+  loaded: boolean;
+  available: boolean;
+  version: string;
+  exe: ReleaseAsset | null;
+  msi: ReleaseAsset | null;
+  checksumsUrl: string;
+  installer: string;
+  releaseName: string;
+}
+
+function formatSize(bytes: number) {
+  return bytes > 0 ? (bytes / 1048576).toFixed(1) + " MB" : "";
+}
+
+export function useRelease(): ReleaseState {
+  const [state, setState] = useState<ReleaseState>({
+    loaded: false,
+    available: false,
+    version: "",
+    exe: null,
+    msi: null,
+    checksumsUrl: "",
+    installer: "/download/windows",
+    releaseName: "",
+  });
+
   useEffect(() => {
     const controller = new AbortController();
-    fetch(api + "/releases/latest", { signal: controller.signal })
-      .then(response => {
-        if (response.status === 404) setNoRelease(true);
-        return response.ok ? response.json() : null;
+    fetch("/api/release", { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data?.available && (data.exe || data.msi)) {
+          const primary: ReleaseAsset = data.exe ?? data.msi;
+          const ext = primary.name.split(".").pop()?.toUpperCase() || "EXE";
+          const label = [data.version, ext, formatSize(primary.size)].filter(Boolean).join(" · ");
+          setState({
+            loaded: true,
+            available: true,
+            version: data.version || "",
+            exe: data.exe ?? null,
+            msi: data.msi ?? null,
+            checksumsUrl: typeof data.checksumsUrl === "string" ? data.checksumsUrl : "",
+            installer: primary.url || "/download/windows",
+            releaseName: label,
+          });
+        } else {
+          setState((prev) => ({ ...prev, loaded: true, available: false }));
+        }
       })
-      .then(release => {
-        const files = Array.isArray(release?.assets) ? release.assets : [];
-        const asset = files.find((item: { name: string }) => /(?:x64|amd64).*setup\.exe$/i.test(item.name))
-          ?? files.find((item: { name: string }) => /(?:x64|amd64).*\.msi$/i.test(item.name));
-        const url = asset?.browser_download_url;
-        if (!controller.signal.aborted && typeof url === "string" && url.startsWith(repo + "/releases/download/") && /\.(exe|msi)$/i.test(url) && asset.state === "uploaded" && asset.size > 0) {
-          setInstaller(url);
-          setReleaseName([release.tag_name, asset.name.split(".").pop().toUpperCase(), asset.size ? (asset.size / 1048576).toFixed(1) + " MB" : ""].filter(Boolean).join(" · "));
-        } else if(release) setNoRelease(true);
-      }).catch(() => { /* Keep the releases link available offline or when rate limited. */ });
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setState((prev) => ({ ...prev, loaded: true }));
+        }
+      });
     return () => controller.abort();
   }, []);
-  return {installer,noRelease,releaseName};
+
+  return state;
 }
 const links=[["Demo","/#demo"],["Workflows","/workflows"],["Providers","/providers"],["Docs","/docs"],["Blog","/blog"],["Download","/download"]];
 export function Header(){
@@ -86,8 +128,7 @@ export function Footer(){
     <section className="macInvite" id="macos">
       <div><small><i/>Coming soon</small><h2>OpenSkydive for Mac</h2>
       <p>I don’t have a Mac to build and test on. If you have one and want to help bring OpenSkydive to macOS, I’d love to work with you.</p></div>
-      <div className="macContact"><a href="mailto:sumitsharma9128@gmail.com?subject=Helping%20with%20OpenSkydive%20for%20Mac">Email me <ArrowUpRight size={16}/></a>
-        <span>sumitsharma9128@gmail.com</span></div>
+      <div className="macContact"><a href="mailto:sumitsharma9128@gmail.com?subject=Helping%20with%20OpenSkydive%20for%20Mac">Email me <ArrowUpRight size={16}/></a></div>
     </section>
     <div className="footerGrid">
       <div><Brand/><p>An open-source desktop assistant<br/>for Windows.</p><a href="/download" className="footDownload"><Download size={15}/>Get OpenSkydive</a></div>
@@ -98,11 +139,25 @@ export function Footer(){
   </footer>
 }
 export function DownloadPanel(){
-  const {installer,noRelease,releaseName}=useRelease();
+  const {loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
+  const showDirect = !loaded || available;
   return <div className="releaseBox"><small><i/>Windows · x64</small>
-    <div className="links"><a className="primary" href={installer||repo+"/releases"}><Download size={17}/>{installer?"Download for Windows":"Check GitHub releases"}</a>
-    <a href={repo+"#local-development-on-windows"}>Build from source ↗</a></div>
+    <div className="links">
+      {showDirect ? (
+        <a className="primary" href={exe?.url || installer} download><Download size={17}/>Download for Windows (.exe)</a>
+      ) : (
+        <span className="primary disabledBtn"><Download size={17}/>Preparing Windows installer...</span>
+      )}
+      {msi && <a className="secondaryBtn" href={msi.url} download><Download size={16}/>Windows installer (.msi)</a>}
+      {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download>SHA-256 checksums</a>}
+    </div>
     <a className="macLink" href="#macos">On a Mac? Help build the macOS version ↓</a>
-    <p role="status">{releaseName||(noRelease?"No x64 installer found in the latest release. Check earlier releases or build from source.":"Use GitHub Releases to check available installers and versions.")}</p>
+    <p role="status">
+      {releaseName
+        ? `${releaseName} · Direct download from openskydive.live`
+        : !loaded
+          ? "Windows 10/11 (x64) · Direct installer download"
+          : "The Windows x64 installer build is finishing. Refresh in a few minutes for the direct download."}
+    </p>
   </div>
 }

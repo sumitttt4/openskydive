@@ -2,7 +2,7 @@
 
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { useState } from "react";
-import { ArrowUpRight, AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
+import { AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
 import {useRelease} from "./Site";
 import {FAQ, Reading} from "./Resources";
@@ -25,7 +25,8 @@ const examples = [
 export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
-  const {installer,noRelease,releaseName}=useRelease();
+  const {installer,releaseName,loaded,available}=useRelease();
+  const directReady = !loaded || available;
   return (
     <>
       <section className="hero">
@@ -34,10 +35,10 @@ export default function Home() {
           <h1>Your desktop.<br/><em>Your model.</em></h1>
           <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
-            <a className="primary" href={installer || "/download"}><Download size={18}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady || undefined}><Download size={18}/>Download for Windows</a>
             <a href="#workflows">Explore tasks ↓</a>
           </div>
-          <div className="releaseNote">{releaseName || (noRelease ? "No x64 installer in the latest release" : "Windows x64 · Open source · Apache 2.0")}</div>
+          <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
         </div>
         <div className="sky" id="demo">
           <div className="tabs" role="group" aria-label="Simulated tasks">
@@ -73,10 +74,10 @@ export default function Home() {
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>
           <div className="links">
-            <a className="primary" href={installer || "/download"}><Download size={17}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
-            <a href={repo + "#local-development-on-windows"}>Build from source <ArrowUpRight size={15}/></a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady || undefined}><Download size={17}/>Download for Windows</a>
+            <a href="/download">All download options →</a>
           </div>
-          <div className="releaseNote">{releaseName || "Source builds require Node.js, Rust and Visual Studio Build Tools."} <a href={repo + "/releases"}>All releases ↗</a></div>
+          <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 installer (.exe and .msi)"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>

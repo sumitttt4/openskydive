@@ -23,7 +23,11 @@ header nav{gap:clamp(16px,2vw,32px)}
 .more span{color:#1051a8}
 .more a:hover{background:white}
 .releaseBox{margin-top:32px}
-.releaseBox .links{margin:18px 0}
+.releaseBox .links{margin:18px 0;justify-content:flex-start;gap:12px}
+.secondaryBtn{border:1px solid #cdd2d6;background:#fff;color:#11161b;border-radius:11px;padding:13px 18px}
+.secondaryBtn:hover{background:#f7f9fc;color:#104999;border-color:#9db7db}
+.checksumLink{color:#104999;font-size:13px;padding:4px 2px;text-decoration:underline}
+.disabledBtn{opacity:.72;cursor:default;display:inline-flex;align-items:center;gap:9px}
 .inner .reading{border:none;padding:50px 0 0}
 .stories{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
 .stories a{display:block;width:100%}

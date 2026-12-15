@@ -32,7 +32,7 @@ export default async function Page({params}:Props){
     {route==="blog"?<Reading index/>:<>
       <div className="prose">{sections.map(([label,text],i)=><section key={label} id={route==="providers"?["local","cloud","custom","plan"][i]:undefined}><h2>{label}</h2><p>{text}</p></section>)}</div>
       {route==="security"&&<a href="https://github.com/sumitttt4/openskydive/security">Repository security ↗</a>}
-      <div className="more">{related.map(r=><a href={"/"+r} key={r}>{pages[r][0]}<span>↗</span></a>)}</div>
+      <div className="more">{related.map(r=><a href={"/"+r} key={r}>{pages[r][0]}<span>→</span></a>)}</div>
     </>}
   </div>
 }

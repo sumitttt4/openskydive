@@ -1,11 +1,25 @@
 {
   "name": "openskydive",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-10-01",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "previews": {},
   "build": {
     "command": "npm --prefix apps/web ci --no-audit --no-fund && npm --prefix apps/web run build"
   },
   "assets": {
     "directory": "./apps/web/out",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/api/release",
+      "/download/windows",
+      "/download/windows/*"
+    ]
   }
 }
