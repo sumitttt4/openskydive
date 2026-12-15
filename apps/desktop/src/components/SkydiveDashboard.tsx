@@ -261,9 +261,7 @@ export function SkydiveDashboard({
     setErrorBanner(null);
     setSteps([]);
     try {
-      const snapshot = attach && settings.agent.mode !== "target_app" ? await api.agentCapturePreview(
-        settings.agent.mode === "target_app" ? targetHwnd : null
-      ) : null;
+      const snapshot = attach && settings.agent.mode !== "target_app" ? await api.agentCapturePreview(null) : null;
       const id = await api.agentStartRun({
         task: withContext(prompt, workspace.context, includeContext),
         mode: settings.agent.mode,
