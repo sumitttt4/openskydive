@@ -423,7 +423,7 @@ pub fn capture_frame(
         let (title, exe, win_rect) =
             win_impl::window_info_for_hwnd(HWND(query_hwnd as *mut core::ffi::c_void));
         let rect = if target_hwnd.is_some() {
-            win_rect.unwrap_or_else(active_monitor_rect)
+            win_rect.ok_or_else(|| anyhow!("Target window is unavailable. Select it again."))?
         } else {
             active_monitor_rect()
         };
