@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import "./globals.css";
+import "./site.css";
+import {Header, Footer} from "./Site";
 
 export const metadata: Metadata = {
+  icons: { icon: { url: "/mark.svg", type: "image/svg+xml" } },
   metadataBase: new URL("https://openskydive.live"),
   alternates: { canonical: "/" },
   title: "OpenSkydive for Windows - Open-source desktop agent",
@@ -22,7 +25,8 @@ export default function RootLayout({
       className={`${GeistSans.variable} ${GeistMono.variable}`}
       style={{ colorScheme: "light" }}
     >
-      <body className="antialiased">{children}</body>
+      <body className="antialiased"><main id="top"><Header/>{children}<Footer/></main></body>
     </html>
   );
 }
+

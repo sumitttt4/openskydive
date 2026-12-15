@@ -1,0 +1,38 @@
+import {notFound} from "next/navigation";
+import {pages,posts,routes} from "../content";
+import {DownloadPanel} from "../Site";
+import {Reading} from "../Resources";
+import {PromptEditor,WorkflowLibrary} from "../WorkflowLibrary";
+export const dynamicParams=false;
+export function generateStaticParams(){return routes.map(r=>({path:r.split("/")}))}
+type Props={params:Promise<{path:string[]}>};
+function lookup(route:string){
+  const post=posts.find(p=>"blog/"+p.slug===route);
+  if(post)return post;
+  if(!routes.includes(route))notFound();
+  const [title,intro,sections]=pages[route];
+  return {title,intro,sections,category:"OpenSkydive · "+route.split("/")[0]};
+}
+export async function generateMetadata({params}:Props){
+  const route=(await params).path.join("/");
+  const {title,intro}=lookup(route);
+  return {title:title+" | OpenSkydive",description:intro,alternates:{canonical:"/"+route,types:{"application/rss+xml":"/feed.xml"}}};
+}
+export default async function Page({params}:Props){
+  const route=(await params).path.join("/");
+  const {title,intro,sections,category}=lookup(route);
+  const story=route.startsWith("blog/");
+  const workflow=route.startsWith("workflows/");
+  const related=workflow?["workflows","docs/getting-started"]:route==="docs"?["docs/getting-started","download","providers","workflows","privacy","security"]:route==="download"?["docs/getting-started","security"]:story?["workflows","blog"]:["docs/getting-started","providers","download"].filter(r=>r!==route);
+  if(route==="workflows")return <div className="workflowPage"><WorkflowLibrary standalone/></div>;
+  return <div className={"inner "+(story?"story":"")}>
+    <small><i/>{workflow?<a href="/workflows">← Workflow library</a>:story?<a href="/blog">Blog / {category}</a>:category}</small>
+    <h1>{title}</h1>{workflow?<PromptEditor title={title} task={intro}/>:<p className="lead">{intro}</p>}
+    {route==="download"&&<DownloadPanel/>}
+    {route==="blog"?<Reading index/>:<>
+      <div className="prose">{sections.map(([label,text],i)=><section key={label} id={route==="providers"?["local","cloud","custom","plan"][i]:undefined}><h2>{label}</h2><p>{text}</p></section>)}</div>
+      {route==="security"&&<a href="https://github.com/sumitttt4/openskydive/security">Repository security ↗</a>}
+      <div className="more">{related.map(r=><a href={"/"+r} key={r}>{pages[r][0]}<span>↗</span></a>)}</div>
+    </>}
+  </div>
+}

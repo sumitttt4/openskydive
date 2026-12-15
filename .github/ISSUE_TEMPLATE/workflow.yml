@@ -1,0 +1,34 @@
+name: Suggest a workflow
+description: Share a plain-text task for the OpenSkydive library
+title: "[Workflow] "
+body:
+  - type: markdown
+    attributes:
+      value: This submission is public. Remove names, private links, account data, screenshots and credentials. A maintainer reviews each task before publication.
+  - type: input
+    id: setup
+    attributes:
+      label: Windows app and starting state
+      placeholder: A new unsaved Notepad tab
+    validations:
+      required: true
+  - type: textarea
+    id: prompt
+    attributes:
+      label: Plain-text prompt
+      description: Include a stopping point. No scripts, secrets or file attachments.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected result and actions to avoid
+    validations:
+      required: true
+  - type: dropdown
+    id: testing
+    attributes:
+      label: How did you test this?
+      options: ["Idea only", "Dry-Run", "Supervised desktop run"]
+    validations:
+      required: true
