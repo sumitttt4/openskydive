@@ -1,19 +1,21 @@
 # OpenSkydive for Windows
 
+[End-to-end plan and Windows verification checklist](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
+
 Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
 
-Speak or type what you want on Windows. OpenSkydive streams your screen and Windows UI Automation control tree to **any vision model** (OpenRouter, Google Gemini, OpenAI, Anthropic, Ollama, LM Studio, or vLLM), shows a live click-through companion overlay on your desktop, and executes actions safely line by line.
+Speak or type what you want on Windows. OpenSkydive streams your screen and Windows UI Automation control tree to **a compatible vision model** (OpenRouter, Google Gemini, OpenAI, Anthropic, Ollama, LM Studio, or vLLM), shows a live click-through companion overlay on your desktop, and executes actions safely line by line.
 
 ## Key Capabilities
 
 - **Windows-First, Single `.exe` Installer (Zero Python)**: Pure Rust backend inside Tauri v2. Ships as native NSIS `.exe` and `.msi` installers with zero Python runtime or `.venv` setup.
-- **Any Model (`vendor:model`)**:
+- **Choose a vision model with an explicit `vendor:model` ID**:
   - `demo:scripted` (works offline with zero API key right out of the box)
   - `openrouter:google/gemini-2.5-flash` (or any OpenRouter vision model)
   - `gemini:gemini-2.5-flash`
   - `openai:gpt-4o`
   - `anthropic:claude-sonnet-4-20250514`
-  - `ollama:qwen2.5vl:7b` / LM Studio / vLLM (100% local & private)
+  - `ollama:qwen2.5vl:7b` / LM Studio / vLLM (check your actual endpoint before sharing screen content)
 - **Built-in Offline Voice Input**: Reuses WASAPI audio capture (`cpal`) + local offline Parakeet TDT v3 / Whisper Large v3 Turbo speech recognition. Hold `Alt + Space` anywhere on Windows to speak a task directly to OpenSkydive.
 - **Windows-Native Grounding & Capture**:
   - Multi-monitor & Per-Monitor DPI-aware virtual desktop coordinate mapping (`MOUSEEVENTF_VIRTUALDESK`).
@@ -25,6 +27,12 @@ Speak or type what you want on Windows. OpenSkydive streams your screen and Wind
   - **Drive Mode & Target-App Mode**: live Windows `SendInput` execution or window-scoped capture.
   - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
   - **Unbreakable Win32 Killswitch**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to halt immediately; move your mouse or press a key to auto-pause Drive mode.
+
+## Everyday use
+
+In Mission Control, load the offline demo for a first Dry-Run. For live tasks, choose a provider in Models, set its URL before entering a key and test the connection. Changing provider or URL clears the saved key. Use `lmstudio:your-model-id` or `openai-compatible:your-model-id` with your actual model ID. Custom servers need image input and streaming Chat Completions. A connection test alone cannot establish model compatibility.
+
+Save reusable task prompts in Workflows. Import and export a JSON array of up to 50 plain strings of 2,000 characters each. Inspect shared prompts before running them. Personal preferences are local and shared only for a selected typed run. If included, they also appear in history. Optional pre-run screenshots are retained locally without encryption, up to five within a storage cap. Avoid sensitive windows and clear snapshots in History. Cloud providers still receive screen content during Dry-Run.
 
 ## Project Structure
 
