@@ -17,7 +17,15 @@ describe("OpenSkydive Windows Desktop UI", () => {
     fireEvent.click(screen.getByText("Models & Keys"));
     expect(screen.getByText("Models & Providers")).toBeTruthy();
     expect(screen.getByText("OpenRouter")).toBeTruthy();
-    expect(screen.getByText("Ollama / LM Studio (Local)")).toBeTruthy();
+    for (const label of ["Ollama", "LM Studio", "Custom endpoint"]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    fireEvent.click(screen.getByText("LM Studio"));
+    await screen.findByDisplayValue("http://localhost:1234/v1");
+    expect(screen.getByDisplayValue("lmstudio:your-model-id")).toBeTruthy();
+    fireEvent.click(screen.getByText("Ollama"));
+    await screen.findByDisplayValue("http://localhost:11434/v1");
+    expect(screen.getByDisplayValue("ollama:qwen2.5vl:7b")).toBeTruthy();
 
     // Switch to Safety & Hooks tab
     fireEvent.click(screen.getByText("Safety & Hooks"));
