@@ -86,7 +86,8 @@ export function Footer(){
     <section className="macInvite" id="macos">
       <div><small><i/>Coming soon</small><h2>OpenSkydive for Mac</h2>
       <p>I don’t have a Mac to build and test on. If you have one and want to help bring OpenSkydive to macOS, I’d love to work with you.</p></div>
-      <a href="mailto:sumitsharma9128@gmail.com?subject=Helping%20with%20OpenSkydive%20for%20Mac">sumitsharma9128@gmail.com <ArrowUpRight size={16}/></a>
+      <div className="macContact"><a href="mailto:sumitsharma9128@gmail.com?subject=Helping%20with%20OpenSkydive%20for%20Mac">Email me <ArrowUpRight size={16}/></a>
+        <span>sumitsharma9128@gmail.com</span></div>
     </section>
     <div className="footerGrid">
       <div><Brand/><p>An open-source desktop assistant<br/>for Windows.</p><a href="/download" className="footDownload"><Download size={15}/>Get OpenSkydive</a></div>

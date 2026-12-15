@@ -32,7 +32,7 @@ export default function Home() {
         <div className="intro">
           <small><i/>Open source for Windows</small>
           <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Tell OpenSkydive what to do on your Windows PC. Preview the clicks and keystrokes, then let it act. Use a local vision model or connect a cloud provider.</p>
+          <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
             <a className="primary" href={installer || "/download"}><Download size={18}/>{installer ? "Download for Windows" : "Windows downloads"}</a>
             <a href="#workflows">Explore tasks ↓</a>
@@ -65,7 +65,7 @@ export default function Home() {
         <small>How it works</small>
         <h2>From a request to a click.</h2>
         <div className="steps">
-          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. Choose a local speech model to transcribe on your PC.</p></article>
+          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. In the development build, choose Target App → Live to talk hands-free with a floating companion.</p></article>
           <article><ScanEye/><h3>Preview the steps</h3><p>The agent reads screenshots and Windows controls. Dry-Run shows proposed actions without moving your mouse or typing.</p></article>
           <article><ShieldCheck/><h3>Take control</h3><p>Drive can click and type. Some sensitive actions prompt for approval. Press <kbd>Esc</kbd> twice quickly to stop a run.</p></article>
         </div>

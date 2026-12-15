@@ -83,3 +83,7 @@ footer:before{background:radial-gradient(ellipse at 12% -55%,#80bad9,transparent
 @media(max-width:820px){.macInvite{align-items:flex-start;flex-direction:column;gap:20px}.macInvite a{padding:12px;font-size:13px;white-space:normal;overflow-wrap:anywhere}}
 .workflowDemo{margin-top:18px;color:#104999}
 .workflowDemo video{display:block;width:100%;max-width:940px;aspect-ratio:1360/860;border-radius:16px;margin:20px auto;background:#102e62}
+
+.macContact{display:grid;gap:10px;max-width:100%;text-align:center}
+.macContact a{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;font-weight:600}
+.macContact span{color:#e3edff;font-size:14px;line-height:1.4;overflow-wrap:anywhere;user-select:all}
