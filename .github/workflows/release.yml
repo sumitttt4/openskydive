@@ -12,6 +12,15 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -57,18 +66,17 @@ jobs:
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml --lib
 
-      - name: Import PFX code-signing certificate (if configured)
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      - name: Detect code-signing configuration
         shell: pwsh
         working-directory: apps/desktop/src-tauri
         run: |
-          if ($env:AZURE_SIGNING_ENDPOINT) {
-            Write-Host "Azure Trusted Signing is configured; installers will be signed with Microsoft Artifact Signing."
+          $azureReady = [bool]($env:AZURE_SIGNING_ENDPOINT -and $env:AZURE_TENANT_ID -and $env:AZURE_CLIENT_ID -and $env:AZURE_CLIENT_SECRET -and $env:AZURE_SIGNING_ACCOUNT -and $env:AZURE_SIGNING_PROFILE)
+          if ($azureReady) {
+            "USE_AZURE_SIGNING=true" >> $env:GITHUB_ENV
+            Write-Host "Azure Trusted Signing is configured; app binary and installers will be signed with Microsoft Artifact Signing."
             return
           }
+          "USE_AZURE_SIGNING=false" >> $env:GITHUB_ENV
           if (!$env:WINDOWS_CERTIFICATE) {
             Write-Warning "Neither Azure Trusted Signing nor WINDOWS_CERTIFICATE is configured; building unsigned installers."
             return
@@ -89,12 +97,12 @@ jobs:
           Write-Host "Signing with certificate $($cert.Subject)"
 
       - name: Build Tauri app binary (Azure Trusted Signing flow)
-        if: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' }}
+        if: env.USE_AZURE_SIGNING == 'true'
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle
 
-      - name: Sign app binary with Azure Trusted Signing (if configured)
-        if: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' }}
+      - name: Sign app binary with Azure Trusted Signing
+        if: env.USE_AZURE_SIGNING == 'true'
         uses: azure/trusted-signing-action@v0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -111,17 +119,17 @@ jobs:
           timestamp-digest: SHA256
 
       - name: Bundle Tauri Windows installers (Azure Trusted Signing flow)
-        if: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' }}
+        if: env.USE_AZURE_SIGNING == 'true'
         working-directory: apps/desktop
         run: npm run tauri -- bundle
 
       - name: Build Tauri Windows installers (.exe and .msi)
-        if: ${{ secrets.AZURE_SIGNING_ENDPOINT == '' || secrets.AZURE_TENANT_ID == '' || secrets.AZURE_CLIENT_ID == '' || secrets.AZURE_CLIENT_SECRET == '' }}
+        if: env.USE_AZURE_SIGNING != 'true'
         working-directory: apps/desktop
         run: npm run tauri -- build
 
-      - name: Sign installers with Azure Trusted Signing (if configured)
-        if: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' }}
+      - name: Sign installers with Azure Trusted Signing
+        if: env.USE_AZURE_SIGNING == 'true'
         uses: azure/trusted-signing-action@v0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -138,8 +146,6 @@ jobs:
           timestamp-digest: SHA256
 
       - name: Validate installer pair, signatures and hashes
-        env:
-          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
         shell: pwsh
         run: |
           $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
@@ -152,7 +158,7 @@ jobs:
             if ($env:SIGNER) {
               $sig = Get-AuthenticodeSignature $file.FullName
               if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:SIGNER) { throw "Invalid signature: $file" }
-            } elseif ($env:AZURE_SIGNING_ENDPOINT) {
+            } elseif ($env:USE_AZURE_SIGNING -eq 'true') {
               $sig = Get-AuthenticodeSignature $file.FullName
               if ($sig.Status -ne 'Valid') { throw "Invalid Azure Trusted Signing signature: $file ($($sig.Status))" }
             }
