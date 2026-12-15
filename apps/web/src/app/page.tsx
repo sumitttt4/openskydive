@@ -32,8 +32,8 @@ export default function Home() {
       <section className="hero">
         <div className="intro">
           <small><i/>Open source for Windows</small>
-          <h1>Talk to your PC.<br/><em>Watch it work.</em></h1>
-          <p>Say or type a task. OpenSkydive reads your screen and shows you where it would click and what it would type. Switch to Drive to let it act.</p>
+          <h1>Your desktop.<br/><em>Your model.</em></h1>
+          <p>OpenSkydive is an open-source Windows assistant. Speak or type a task, preview each click, then let it work. Bring a vision model from OpenRouter, Gemini or OpenAI, or run one locally.</p>
           <div className="links">
             <a className="primary" href={repo + "/releases"}><Download size={18}/>Windows releases</a>
             <a href="#install">Setup guide ↓</a>
@@ -76,7 +76,7 @@ export default function Home() {
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Check <a href={repo + "/releases"}>GitHub Releases</a> for a Windows installer or build locally. Select <code>demo:scripted</code> and Dry-Run to explore the overlay offline.</p></article>
-          <article><Cpu/><h3>Connect a vision model for real tasks</h3><p>Use a local model with Ollama or connect a provider like Gemini or OpenAI. Cloud models receive screen content even in Dry-Run. Provider fees may apply.</p></article>
+          <article><Cpu/><h3>Connect a vision model for real tasks</h3><p>Choose Ollama, LM Studio, Claude, or a compatible server that accepts images and streams chat responses. Cloud models receive screen content even in Dry-Run. Provider fees may apply.</p></article>
         </div>
       </section>
       <footer><a href="#top">OpenSkydive ↑</a><a href={repo + "/blob/main/LICENSE"}>Apache 2.0</a></footer>
