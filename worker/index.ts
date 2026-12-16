@@ -234,6 +234,31 @@ function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
   });
 }
 
+// Only expose this reviewed prerelease. Stable routes and updater never use it.
+async function publicBeta() {
+  const tag = "beta-0.2.0-preview1";
+  try {
+    const res = await fetch(API_BASE + "/releases/tags/" + tag, {
+      headers: {"User-Agent": USER_AGENT}, signal: AbortSignal.timeout(4000)
+    });
+    if (!res.ok) return null;
+    const release: GitHubRelease = await res.json();
+    if (release.tag_name !== tag || release.draft !== false || release.prerelease !== true) return null;
+    function pinned(name: string, hash: string) {
+      const asset = release.assets?.find(a => a.name === name);
+      const url = ALLOWED_PREFIX + tag + "/" + name;
+      if (!isValidAsset(asset) || asset.browser_download_url !== url || asset.digest !== "sha256:" + hash) return null;
+      return { name, size: asset.size, url };
+    }
+    const exe = pinned("OpenSkydive_0.2.0_x64-setup.exe", "f1c9383e403db7030517c5e72aaefd54b672b8981ed5a040aa267333c966ea00");
+    const msi = pinned("OpenSkydive_0.2.0_x64_en-US.msi", "f6fb15616a56fb07af2e95541ff353807b7884746ce2f64f03634173c20ca980");
+    const sums = pinned("SHA256SUMS.txt", "495a463d8de0775cb71b6d113faf060f69e9ed7cc0d756439085322d0a252259");
+    return exe && msi && sums ? {version:"0.2.0 Beta 1", exe, msi, checksumsUrl:sums.url} : null;
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -243,6 +268,7 @@ export default {
       if (path === "/api/release") {
         const release = await resolveLatestRelease();
         const payload = {
+          beta: release.available ? null : await publicBeta(),
           available: release.available,
           version: release.version,
           publishedAt: release.publishedAt,

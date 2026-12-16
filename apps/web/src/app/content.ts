@@ -61,8 +61,8 @@ export const posts=[
   ]}
 ];
 export const pages:Record<string,[string,string,string[][]]>={
-  download:["OpenSkydive for Windows","Check for a verified Windows x64 installer. The beta source and the latest release may have different features.",[
-    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Check the publisher in Windows before running it. If the download is blocked or the signature is missing, leave it blocked."],
+  download:["OpenSkydive for Windows","Windows 10 and 11 · x64. Choose the setup EXE for a standard install or the MSI for managed devices. You only need one.",[
+    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Check the publisher in Windows before running it. Stable builds require a valid publisher signature. Unsigned previews are for isolated testing only. Never bypass a browser or Windows block."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
   docs:["Documentation","Start with the offline demo, then connect a model and try your first workflow.",[]],
   "docs/getting-started":["Your first five minutes","You can try the interface without sharing a screenshot with a cloud provider.",[

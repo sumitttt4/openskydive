@@ -24,7 +24,7 @@ const examples = [
 export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
-  const {installer,exe,releaseName,loaded,available}=useRelease();
+  const {beta,installer,exe,releaseName,loaded,available}=useRelease();
   const directReady = loaded && available && !!exe;
   return (
     <>
@@ -34,10 +34,10 @@ export default function Home() {
           <h1>Your desktop.<br/><em>Your model.</em></h1>
           <p>Speak or type a task on Windows. See the proposed clicks and keystrokes in Dry-Run, or use Guide in the beta to point out the next step while you stay in control.</p>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? "Download for Windows" : "Check Windows availability"}</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             <a href="/workflows">Explore tasks →</a>
           </div>
-          <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
+          <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
         </div>
         <div className="sky" id="demo">
           <div className="tabs" role="group" aria-label="Simulated tasks">
@@ -73,10 +73,10 @@ export default function Home() {
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>{directReady ? "Download for Windows" : "Check Windows availability"}</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             <a href="/download">All download options →</a>
           </div>
-          <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 · Check release status"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
+          <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 · Check release status"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>

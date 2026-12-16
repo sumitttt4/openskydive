@@ -2,6 +2,20 @@
 
 Test the candidate you intend to ship. You can skip older builds unless you are checking an upgrade.
 
+## Beta 1 test run
+
+Use the **0.2.0 Beta 1** draft for commit `1cdad58` ([Windows CI](https://github.com/sumitttt4/openskydive/actions/runs/49789219296)). On an isolated Windows x64 machine, download the EXE and SHA256SUMS.txt from the same draft. From the download folder run:
+
+```powershell
+Get-FileHash .\OpenSkydive_0.2.0_x64-setup.exe -Algorithm SHA256
+```
+
+Expected SHA-256 is `f1c9383e403db7030517c5e72aaefd54b672b8981ed5a040aa267333c966ea00`. Stop on any mismatch or security block. This hash identifies the tested bytes and does not establish publisher identity.
+
+Record pass, fail or blocked for startup, offline Dry-Run, microphone, workflow handoff, stopping a task, uninstall and a separate MSI installation. Use sample data. Do not publish if input goes to the wrong window or a stop control fails.
+
+After manual acceptance, publish only the reviewed draft as a prerelease with tag `beta-0.2.0-preview1`. Keep Latest unchanged. Check the homepage and /download signed out. Confirm the unsigned label, EXE, MSI and checksum links. Stable download routes must never serve a beta. Withdraw the prerelease to disable the beta after the API cache expires.
+
 ## 1. Identify the build
 
 - [ ] For a public release, use [Download for Windows](https://openskydive.live/download/windows). Confirm the setup EXE version and publisher before installation. If you land on the availability page, there is no verified public installer yet.
@@ -41,7 +55,7 @@ Use only accounts you intend to test. A successful connection check and a useful
 
 - [ ] On the candidate site, test 360, 768, 1366 and 1920 pixel widths, keyboard navigation and reduced motion. Switch between Email, Browser and Notes. Confirm the simulation never acts on the PC.
 - [ ] Open the new Skydive comparison from Blog. Check the provider links and workflow library. With the EXE installed, Try in OpenSkydive should offer a draft for review, with no automatic execution. Edit a prompt and use Copy prompt. Test this fallback with MSI too.
-- [ ] Before making GitHub public, review the repository and its history for material unsuitable for publication, confirm licensing and check public issue and support links.
+- [ ] Review the repository and its history for material unsuitable for publication, confirm licensing and check public issue and support links.
 - [ ] After approval to push, rerun CI on the exact candidate. Configure Windows signing through Azure or a Windows signing certificate in GitHub Actions settings. Keep signing material out of source control. Tauri updater signing is separate.
 - [ ] For a nonpublishing signing rehearsal, use the manual Release Windows Installers workflow on the candidate branch only after approval. Require a signed artifact. A successful unsigned rehearsal does not count.
 - [ ] Verify both signed installers on a clean Windows PC. Run the following read-only checks in the extracted signed artifact folder. Both signature statuses must be Valid, the publisher must be expected and the hashes must match SHA256SUMS.txt.

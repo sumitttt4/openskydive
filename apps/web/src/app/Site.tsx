@@ -45,6 +45,7 @@ export interface ReleaseAsset {
 }
 
 export interface ReleaseState {
+  beta: boolean;
   loaded: boolean;
   available: boolean;
   version: string;
@@ -61,6 +62,7 @@ function formatSize(bytes: number) {
 
 export function useRelease(): ReleaseState {
   const [state, setState] = useState<ReleaseState>({
+    beta: false,
     loaded: false,
     available: false,
     version: "",
@@ -75,15 +77,18 @@ export function useRelease(): ReleaseState {
     const controller = new AbortController();
     fetch("/api/release", { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
+      .then((response) => {
+        const beta = response?.available === false && !!response.beta;
+        const data = beta ? response.beta : response;
         if (controller.signal.aborted) return;
-        if (data?.available && data.exe && data.msi && data.checksumsUrl) {
+        if ((beta || data?.available) && data.exe && data.msi && data.checksumsUrl) {
           const primary: ReleaseAsset = data.exe ?? data.msi;
           const ext = primary.name.split(".").pop()?.toUpperCase() || "EXE";
           const label = [data.version, ext, formatSize(primary.size)].filter(Boolean).join(" · ");
           setState({
             loaded: true,
             available: true,
+            beta,
             version: data.version || "",
             exe: data.exe ?? null,
             msi: data.msi ?? null,
@@ -139,14 +144,15 @@ export function Footer(){
   </footer>
 }
 export function DownloadPanel(){
-  const {loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
+  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
   const showDirect = loaded && available && !!exe;
   return <div className="releaseBox"><small><i/>Windows · x64</small>
+    {beta && <p><strong>Unsigned beta.</strong> For isolated testing only. Windows cannot verify the publisher. Respect any browser or Windows block.</p>}
     <div className="links">
       {showDirect ? (
-        <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>Download for Windows (.exe)</a>
+        <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>{beta ? "Download unsigned beta (.exe)" : "Download for Windows (.exe)"}</a>
       ) : (
-        <span className="primary disabledBtn"><Download size={17}/>{loaded ? "Installer unavailable" : "Checking release…"}</span>
+        <span className="primary disabledBtn"><Download size={17}/>{loaded ? "No public installer yet" : "Checking release…"}</span>
       )}
       {msi && <a className="secondaryBtn" href={msi.url} download={msi.name}><Download size={16}/>Windows Installer (.msi)</a>}
       {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download="SHA256SUMS.txt">SHA-256 checksums</a>}
@@ -154,10 +160,10 @@ export function DownloadPanel(){
     <a className="macLink" href="#macos">On a Mac? Help build the macOS version ↓</a>
     <p role="status">
       {releaseName
-        ? `${releaseName} · Direct download from openskydive.live`
+        ? `${releaseName} · ${beta ? "Unsigned · GitHub Releases" : "Direct download from openskydive.live"}`
         : !loaded
           ? "Windows 10/11 (x64) · Direct installer download"
-          : "No signed Windows release could be confirmed. If Windows or your browser flags a download, leave it blocked."}
+          : "No public build could be confirmed. Try the interactive demo on the homepage or check back for the Windows beta."}
     </p>
   </div>
 }

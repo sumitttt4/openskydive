@@ -31,3 +31,29 @@ for(const [label,options] of Object.entries({
     if(!options.ready)assert.equal((await request("/releases/v1/app-x64-setup.exe")).status,404);
   })
 }
+
+test("only the reviewed public beta appears and stable downloads remain separate",async t=>{
+  const tag="beta-0.2.0-preview1";
+  const prefix="https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/";
+  const assets=[
+    ["OpenSkydive_0.2.0_x64-setup.exe","f1c9383e403db7030517c5e72aaefd54b672b8981ed5a040aa267333c966ea00"],
+    ["OpenSkydive_0.2.0_x64_en-US.msi","f6fb15616a56fb07af2e95541ff353807b7884746ce2f64f03634173c20ca980"],
+    ["SHA256SUMS.txt","495a463d8de0775cb71b6d113faf060f69e9ed7cc0d756439085322d0a252259"]
+  ].map(([name,digest])=>({name,digest:"sha256:"+digest,state:"uploaded",size:42,browser_download_url:prefix+name}));
+  const beta={tag_name:tag,prerelease:true,draft:false,assets};
+  let response=beta;
+  t.mock.method(globalThis,"fetch",async url=>url.endsWith("/tags/"+tag)?Response.json(response):new Response("",{status:404}));
+  const request=path=>worker.fetch(new Request("https://openskydive.live"+path),{});
+  const read=async()=> (await request("/api/release")).json();
+  const result=await read();
+  assert.equal(result.available,false);
+  assert.equal(result.beta.exe.url,assets[0].browser_download_url);
+  assert.equal(result.beta.msi.url,assets[1].browser_download_url);
+  assert.equal((await request("/download/windows")).headers.get("location"),"/download");
+  for(const change of [{draft:true},{prerelease:false},{tag_name:"other"},{assets:assets.slice(1)},
+    {assets:[{...assets[0],digest:"sha256:"+hash},...assets.slice(1)]},
+    {assets:[{...assets[0],browser_download_url:"https://example.org"},...assets.slice(1)]}]){
+    response={...beta,...change};
+    assert.equal((await read()).beta,null);
+  }
+});
