@@ -115,6 +115,7 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" type="password" autoComplete="off" aria-label="Live API key" value={key} onChange={e=>setKey(e.target.value)} placeholder="API key · session only"/>
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" aria-label="Live model" value={model} onChange={e=>setModel(e.target.value)}/>
     </div>}
+    {!practice && <p className="text-muted">In a supported browser, try “next tab”, “previous tab”, “address bar”, “find on page”, “zoom in”, “zoom out” or “reset zoom”.</p>}
     <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} {practice?"No planner or screen sharing in this mode.":"Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrows, Page Up, Page Down, Home and End."}</p>
     <details className="rounded-xl border border-line p-3">
       <summary className="cursor-pointer font-medium">Live timings · {stats.action ? stats.action.last+" ms to first AI action" : stats.navigation ? stats.navigation.last+" ms to navigate" : "waiting for input"}</summary>

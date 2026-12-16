@@ -482,7 +482,7 @@ mod tests {
 
 // Navigation is already validated and has no coordinates. Avoid a screen grab and UIA walk.
 pub(crate) fn navigate(key: &str) -> Result<()> {
-    if !matches!(key, "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") {
+    if !matches!(key, "ctrl+tab" | "ctrl+shift+tab" | "ctrl+l" | "ctrl+f" | "ctrl+=" | "ctrl+-" | "ctrl+0" | "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") {
         anyhow::bail!("Unsupported navigation key");
     }
     #[cfg(target_os = "windows")]
@@ -496,7 +496,7 @@ pub(crate) fn navigate(key: &str) -> Result<()> {
             }
         }
     }
-    win_input::press_combo(&[key.to_string()])
+    win_input::press_combo(&key.split('+').map(str::to_owned).collect::<Vec<_>>())
 }
 
 #[test]

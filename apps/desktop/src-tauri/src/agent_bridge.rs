@@ -148,9 +148,18 @@ impl Server {
     }
 }
 
+// Startup only. No transcript, screenshot, account query or inference.
+pub async fn prepare(id:&str) {
+    let Ok(mut slot)=WARM.try_lock() else {return};
+    if slot.is_some() {return}
+    if let Ok(Ok(server))=timeout(Duration::from_secs(3),Server::start(id)).await {
+        *slot=Some(server);
+    }
+}
+
 pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>,scope:&str)->Result<String>{
     ensure!(AGENTS.iter().any(|a|a.0==id),"Unknown agent");
-    let mut slot=WARM.try_lock().map_err(|_|anyhow!("Agent busy. Try again shortly."))?;
+    let mut slot=timeout(Duration::from_secs(4),WARM.lock()).await.map_err(|_|anyhow!("Agent busy. Try again shortly."))?;
     // Cancellation drops the uncommitted child. Never replay an interrupted request.
     timeout(Duration::from_secs(if prompt.is_some(){60}else{15}),async{
         let mut server=match slot.take(){

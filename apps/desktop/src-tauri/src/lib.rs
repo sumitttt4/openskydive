@@ -1869,7 +1869,7 @@ pub fn run() {
             open_project_url,
             start_mic_test,
             stop_mic_test,
-            live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::live_transcribe, live::live_dispatch,
+            live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::live_transcribe, live::live_dispatch,
             agent_start_run,
             agent_stop_run,
             agent_resume_run,

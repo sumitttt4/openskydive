@@ -45,7 +45,7 @@ export class SpeechGate {
 export function classify(input:string) {
   const phrase = input.trim().toLowerCase().replace(/[.,!?]+$/, "")
   if (/^(stop|cancel|stop listening|end live)$/.test(phrase)) return "stop"
-  if (/^(left|right|up|down|(?:go to |scroll to )(?:the )?(?:top|bottom)|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
+  if (/^(next tab|previous tab|find on page|address bar|zoom in|zoom out|reset zoom|left|right|up|down|(?:go to |scroll to )(?:the )?(?:top|bottom)|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
   if (/^instead[, ]+\S/.test(phrase)) return "correction"
   if (/^task\s+\S/.test(phrase)) return "task"
   return "conversation"
@@ -79,6 +79,7 @@ export class LiveSession {
   private timer?: number
   private handshake?: number
   private sharing = false
+  private lastPrepare = -Infinity
   private lastFrame = -Infinity
   private queue = Promise.resolve()
   private queued = 0
@@ -182,8 +183,14 @@ export class LiveSession {
           (text,time)=>{if(this.focus&&!this.closed&&!this.reading&&!this.speakers.size)this.submit(text,time)},
           text=>{this.report(text);this.signal("listening",text)},()=>this.stop("Speech connection failed. Check server or key."),
           text=>{
-            // Only cancellation is safe on an unfinished transcript.
-            if(this.focus&&!this.closed&&classify(route(text,this.opts))==="stop")this.stop()
+            if(!this.focus||this.closed)return
+            const kind=classify(route(text,this.opts))
+            if(kind==="stop"){this.stop();return}
+            // Never pass partial speech to the model or dispatch a command here.
+            if(!this.opts.arrowsOnly && kind==="task" && performance.now()-this.lastPrepare>5000){
+              this.lastPrepare=performance.now()
+              void invoke("live_prepare",{id:this.id,hwnd:this.target}).catch(()=>{})
+            }
           })
       }
       this.mic = new AudioWorkletNode(this.context,"live-mic")
@@ -236,7 +243,7 @@ export class LiveSession {
         this.opts.proposal?.("")
         this.submit("task "+p.goal,performance.now(),p)
       }
-      if(focused && this.ready && !this.sharing && performance.now()-this.lastFrame>=(performance.now()-this.lastMeter<700?400:1000)){
+      if(focused && this.ready && !this.sharing && performance.now()-this.lastFrame>=(performance.now()-this.lastMeter<700?240:1000)){
         this.lastFrame=performance.now()
         this.sharing=true
         const epoch=this.epoch

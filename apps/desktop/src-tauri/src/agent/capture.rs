@@ -432,6 +432,15 @@ pub fn capture_frame(
     max_edge: u32,
     jpeg_quality: u8,
 ) -> Result<CapturedFrame> {
+    capture_inner(gate,target_hwnd,max_edge,jpeg_quality,false)?.ok_or_else(||anyhow!("Missing frame"))
+}
+
+pub fn changed_window(gate:&mut FrameGate,hwnd:isize)->Result<Option<CapturedFrame>> {
+    capture_inner(gate,Some(hwnd),960,68,true)
+}
+
+fn capture_inner(gate:&mut FrameGate,target_hwnd:Option<isize>,max_edge:u32,jpeg_quality:u8,
+    changed_only:bool)->Result<Option<CapturedFrame>> {
     let t0 = std::time::Instant::now();
     let virtual_desktop = virtual_desktop_rect();
 
@@ -464,6 +473,7 @@ pub fn capture_frame(
     };
 
     let change_score = gate.evaluate_and_update(&scaled);
+    if changed_only && change_score <= 0.0001 {return Ok(None)}
 
     let mut jpeg_buf = Cursor::new(Vec::new());
     let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, jpeg_quality.clamp(40, 95));
@@ -473,7 +483,7 @@ pub fn capture_frame(
     let jpeg_base64 = BASE64.encode(jpeg_buf.into_inner());
     let capture_ms = t0.elapsed().as_millis() as u64;
 
-    Ok(CapturedFrame {
+    Ok(Some(CapturedFrame {
         width: scaled.width(),
         height: scaled.height(),
         capture_rect,
@@ -485,7 +495,7 @@ pub fn capture_frame(
         window_title,
         app_exe,
         target_hwnd,
-    })
+    }))
 }
 
 /// Captures a zoomed-in crop around `(x, y, w, h)` in model coordinates (for `inspect X Y W H`).

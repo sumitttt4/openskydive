@@ -157,13 +157,13 @@ pub async fn live_frame(app:AppHandle,id:String) -> Result<Option<String>,String
             let Some(gate)=s.gate.take() else {return Ok(None)};
             (s.hwnd,gate)
         };
-        let result = capture_frame(&mut gate,Some(hwnd),960,68);
+        let result = agent::capture::changed_window(&mut gate,hwnd);
         let mut slot = live.0.lock().unwrap();
         let Some(s)=slot.as_mut() else {return Ok(None)};
         if s.id!=id || s.hwnd!=hwnd || s.gate.is_some() {return Ok(None);}
         s.gate=Some(gate);
         if !s.share || s.check(&id,&state).is_err() {return Ok(None);}
-        let f=result.map_err(|e|e.to_string())?;
+        let Some(f)=result.map_err(|e|e.to_string())? else {return Ok(None)};
         if f.app_exe != s.exe {return Ok(None);}
         Ok((f.change_score > 0.0001).then_some(f.jpeg_base64))
     }).await.map_err(|e|e.to_string())?
@@ -198,8 +198,32 @@ pub async fn live_transcribe(app:AppHandle,id:String,hwnd:isize,pcm:String) -> R
     Ok(out.text)
 }
 
+#[tauri::command]
+pub async fn live_prepare(app:AppHandle,id:String,hwnd:isize)->Result<(),String>{
+    let state=app.state::<AppState>();
+    {
+        let live=app.state::<Live>();
+        let slot=live.0.lock().unwrap();
+        let s=slot.as_ref().ok_or("Session ended")?;
+        s.check(&id,&state)?;
+        if s.hwnd!=hwnd || s.arrows_only || state.agent_runtime.running.load(SeqCst){return Ok(())}
+    }
+    let a=state.storage.get_settings().map_err(|e|e.to_string())?.agent;
+    if a.mode==AgentMode::TargetApp && a.model_spec=="codex:codex" {
+        crate::agent_bridge::prepare("codex").await;
+    }
+    Ok(())
+}
+
 fn navigation(text:&str) -> Option<&'static str> {
     match text.trim().trim_end_matches(['.', '!', '?', ',']).to_ascii_lowercase().as_str() {
+        "next tab" => Some("ctrl+tab"),
+        "previous tab" => Some("ctrl+shift+tab"),
+        "find on page" => Some("ctrl+f"),
+        "address bar" => Some("ctrl+l"),
+        "zoom in" => Some("ctrl+="),
+        "zoom out" => Some("ctrl+-"),
+        "reset zoom" => Some("ctrl+0"),
         "left" => Some("left"), "right" => Some("right"),
         "up" => Some("up"), "down" => Some("down"),
         "go to top" | "go to the top" | "scroll to top" | "scroll to the top" => Some("home"),
@@ -249,7 +273,11 @@ pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,hwnd:isize
         return Err("Only arrow keys are enabled".into());
     }
     if let Some(key) = navigation(&text) {
-        let cmd = AgentCommand::Press{keys:vec![key.into()]};
+        if key.contains('+') && !matches!(s.exe.to_ascii_lowercase().as_str(),
+            "msedge.exe"|"chrome.exe"|"firefox.exe"|"brave.exe"|"opera.exe"|"vivaldi.exe") {
+            return Err("Focus a supported browser for tab, search and zoom commands.".into());
+        }
+        let cmd = AgentCommand::Press{keys:key.split('+').map(str::to_owned).collect()};
 
         let verdict = evaluate_command(&cmd,None,&safety);
         if verdict.action != SafetyAction::Allow {
@@ -293,7 +321,9 @@ mod tests {
         assert_eq!(navigation("scroll down."),Some("pagedown"));
         assert_eq!(navigation("Go to the bottom."), Some("end"));
         assert_eq!(navigation("scroll to top"), Some("home"));
-        for t in ["scroll to top and send", "send","enter","move left","left and right","delete","task up"] {
+        assert_eq!(navigation("Previous tab!"),Some("ctrl+shift+tab"));
+        assert_eq!(navigation("Zoom in"),Some("ctrl+="));
+        for t in ["next tab and send","scroll to top and send", "send","enter","move left","left and right","delete","task up"] {
             assert_eq!(navigation(t),None);
         }
     }

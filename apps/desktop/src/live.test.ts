@@ -8,6 +8,9 @@ const loud=new Float32Array(320).fill(.15)
 const quiet=new Float32Array(320)
 describe("Live voice",()=>{
   it("allows only complete commands",()=>{
+    for(const phrase of ["Next tab.", "previous tab", "zoom in", "reset zoom", "address bar","find on page"])
+      expect(classify(phrase)).toBe("key")
+    expect(classify("next tab and send")).toBe("conversation")
     expect(classify("Left!")).toBe("key")
     expect(classify("stop.")).toBe("stop")
     expect(classify("Task open notes")).toBe("task")
