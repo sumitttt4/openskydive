@@ -22,7 +22,7 @@ export async function generateMetadata({params}:Props){
     description:intro,
     alternates:{canonical:"/"+route,types:{"application/rss+xml":"/feed.xml"}},
     openGraph:{
-      type:"website",
+      type:route.startsWith("blog/")?"article":"website",
       siteName:"OpenSkydive",
       url:"/"+route,
       title:fullTitle,
@@ -42,14 +42,14 @@ export default async function Page({params}:Props){
   const {title,intro,sections,category}=lookup(route);
   const story=route.startsWith("blog/");
   const workflow=route.startsWith("workflows/");
-  const related=workflow?["workflows","docs/getting-started"]:route==="docs"?["docs/getting-started","download","providers","workflows","privacy","security"]:route==="download"?["docs/getting-started","security"]:story?["workflows","blog"]:["docs/getting-started","providers","download"].filter(r=>r!==route);
+  const related=workflow?["workflows","docs/getting-started"]:route==="docs"?["docs/getting-started","download","providers","workflows","privacy","security"]:route==="download"?["docs/getting-started","security"]:story?["workflows","providers","download","blog"]:["docs/getting-started","providers","download"].filter(r=>r!==route);
   if(route==="workflows")return <div className="workflowPage"><WorkflowLibrary standalone/></div>;
   return <div className={"inner "+(story?"story":"")}>
     <small><i/>{workflow?<a href="/workflows">← Workflow library</a>:story?<a href="/blog">Blog / {category}</a>:category}</small>
     <h1>{title}</h1>{workflow?<PromptEditor title={title} task={intro}/>:<p className="lead">{intro}</p>}
     {route==="download"&&<DownloadPanel/>}
     {route==="blog"?<Reading index/>:<>
-      <div className="prose">{sections.map(([label,text],i)=><section key={label} id={route==="providers"?["local","cloud","custom","plan"][i]:undefined}><h2>{label}</h2><p>{text}</p></section>)}</div>
+      <div className="prose">{sections.map(([label,text],i)=><section key={label} id={route==="providers"?["codex","acp","local","cloud","custom","plan"][i]:undefined}><h2>{label}</h2><p>{text}</p></section>)}</div>
       {route==="security"&&<a href="https://github.com/sumitttt4/openskydive/security">Repository security ↗</a>}
       <div className="more">{related.map(r=><a href={"/"+r} key={r}>{pages[r][0]}<span>→</span></a>)}</div>
     </>}

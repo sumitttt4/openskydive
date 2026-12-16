@@ -1,6 +1,46 @@
 import {catalog,workflowPath} from "./catalog";
 export const origin="https://openskydive.live";
 export const posts=[
+  {
+    "slug": "best-open-source-skydive-alternative-windows",
+    "category": "Windows guide",
+    "title": "What’s the best open-source Skydive alternative for Windows?",
+    "intro": "Try this test before you choose a voice assistant. Ask it to find a setting on your screen, then see whether it can show you where to click and leave the decision to you.",
+    "sections": [
+      [
+        "Start with a task you’d rather do yourself",
+        "Suppose you’re sharing your screen in a meeting and need to turn on live captions. You know what you want, but the button has moved again. You could ask an assistant to take over. You might prefer a pointer and one sentence. That second option is why we built Guide in OpenSkydive."
+      ],
+      [
+        "When OpenSkydive is a good fit",
+        "We build OpenSkydive, so here’s our bias. We want a Windows assistant that lets you choose a model and decide how much control to hand over on each task. If those are your priorities, put it on your shortlist. If you only want to dictate text, try Windows voice typing with Win + H first. It takes a few seconds to find out whether you need anything more."
+      ],
+      [
+        "Try Guide with a document you can throw away",
+        "In the Windows beta, open a sample document in Notepad. Connect a vision model, choose Guide in Mission Control and select the Notepad window. Say or type “Where can I turn on word wrap?” Choose Show me, then return to Notepad. Guide can point to the next control or give a written hint. You make the click. If the menu changes, ask for the next step."
+      ],
+      [
+        "Compare that with a preview",
+        "Now open a blank tab and try “Draft three things to check before a video call. Leave this tab unsaved.” Dry-Run previews the proposed mouse and keyboard actions. Check which window the assistant chose and whether it respected the stopping point. If you decide to run the task in Target App, stay with it. A new run can produce a different plan. Press Esc twice quickly to stop."
+      ],
+      [
+        "Decide what can leave your PC",
+        "A local microphone model handles transcription. The model that plans your task is a separate choice. Pick a hosted vision model and screenshots may leave your PC even in Dry-Run. For a local setup, use local speech recognition and a compatible vision model running on your own PC through Ollama or LM Studio. Test both with a sample document before opening anything confidential."
+      ],
+      [
+        "Check what your subscription covers",
+        "The Windows beta can use a ChatGPT sign-in through an installed Codex CLI. Codex usage limits apply. An OpenAI API key uses separate billing. Claude Code opens in its own terminal, and automated Claude tasks in OpenSkydive use API billing. Check the connection you selected before starting a long task."
+      ],
+      [
+        "How we’d choose",
+        "Repeat the same request three times with each assistant you’re considering. Count wrong-window selections, extra clicks and times you had to take over. Then try stopping it halfway through. For a tool that can type into your apps, a predictable stop matters at least as much as a fast start."
+      ],
+      [
+        "Where to start",
+        "The interactive demo on our homepage runs in your browser and cannot control your PC. The workflow library has eight prompts you can adapt. Guide and the subscription connections described here are Windows beta features. Check the download page for a verified installer and the features available in your build."
+      ]
+    ]
+  },
   {slug:"first-windows-workflow",category:"Tutorial",title:"Turn a blank Notepad window into a launch checklist",intro:"Use a small, reversible task to see how OpenSkydive reads a window, proposes actions and handles a change of focus.",sections:[
     ["Start with an empty document","Open a new Notepad tab and keep it visible. Close anything private on your screen. In Mission Control, choose a connected vision model. The scripted demo is useful for learning the controls, but it won’t read the contents of Notepad."],
     ["Give the task a stopping point","Try this prompt in Dry-Run. “In the blank Notepad tab, write three checklist items for testing a Windows installer. Leave the file unsaved. Stop if the document already contains text.” Specifying the app, the expected result and the stopping point makes the proposal easier to review."],
@@ -21,8 +61,8 @@ export const posts=[
   ]}
 ];
 export const pages:Record<string,[string,string,string[][]]>={
-  download:["OpenSkydive for Windows","Download the Windows x64 installer directly from openskydive.live, or build from source.",[
-    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Until a trusted Windows code-signing certificate is configured, browsers and Windows SmartScreen may show an unknown publisher warning; if your browser flags the .exe, you can also use the standard .msi installer or verify the hash and build from source."],
+  download:["OpenSkydive for Windows","Check for a verified Windows x64 installer. The beta source and the latest release may have different features.",[
+    ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Check the publisher in Windows before running it. If the download is blocked or the signature is missing, leave it blocked."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
   docs:["Documentation","Start with the offline demo, then connect a model and try your first workflow.",[]],
   "docs/getting-started":["Your first five minutes","You can try the interface without sharing a screenshot with a cloud provider.",[

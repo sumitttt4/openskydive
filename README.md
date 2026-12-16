@@ -1,10 +1,10 @@
 # OpenSkydive for Windows
 
-[End-to-end plan and Windows verification checklist](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
+[Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
 
 Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
 
-Speak or type what you want on Windows. OpenSkydive streams your screen and Windows UI Automation control tree to **a compatible vision model** (OpenRouter, Google Gemini, OpenAI, Anthropic, Ollama, LM Studio, or vLLM), shows a live click-through companion overlay on your desktop, and executes actions safely line by line.
+Speak or type what you want on Windows. OpenSkydive streams your screen and Windows UI Automation control tree to **a compatible vision model** (OpenRouter, Google Gemini, OpenAI, Anthropic, Ollama, LM Studio, or vLLM), shows a live click-through companion overlay on your desktop, and can execute proposed actions under your supervision.
 
 ## Key Capabilities
 
@@ -26,25 +26,28 @@ Speak or type what you want on Windows. OpenSkydive streams your screen and Wind
   - **Dry-Run by default**: plans steps and renders the live animated Stage overlay without injecting any mouse or keyboard events.
   - **Drive Mode & Target-App Mode**: live Windows `SendInput` execution or window-scoped capture.
   - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
-  - **Unbreakable Win32 Killswitch**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to halt immediately; move your mouse or press a key to auto-pause Drive mode.
+  - **Emergency stop**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to request a stop. Move your mouse or press a key to auto-pause Drive mode.
 
-## Cloudflare Pages · openskydive.live
+## Windows beta
 
-The website in `apps/web` exports static files. The desktop app builds separately.
+Start with a blank Notepad tab. Guide suggests one step at a time and leaves input to you. Target App can click and type in the selected window. Keep private information off screen. Cloud vision providers may receive screenshots even during Dry-Run.
 
-For automatic builds, import this repository in Cloudflare Pages using Git integration. Choose the branch with these changes (`design/windows-task-preview` until merged, then `main`). Set the root directory to `apps/web`, the build command to `npm run build`, the output directory to `out` and `NODE_VERSION` to `22`. Use the project name `openskydive`. No API keys, Functions or Next.js runtime adapter are needed.
+The beta can check a ChatGPT sign-in through the native Codex CLI. Local ACP agents receive task text and accessibility labels. Provider usage limits apply. See the [Windows walkthrough](WINDOWS-VERIFICATION.md) for connection checks, limits and launch criteria.
 
-For local preview with Node 22:
+## Website and Windows downloads
+
+The root `wrangler.jsonc` configures the Cloudflare Worker in `worker/index.ts` and static assets in `apps/web/out`. A static export alone cannot serve the release API or validate installer metadata. Use the production branch approved for launch. Keep release tags separate from site changes.
+
+Local verification from the repository root with Node 22.18 or newer
 
 ```sh
-cd apps/web
-npm ci
-npm run preview
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+node tools/check-launch.mjs
+node --experimental-strip-types --test worker/release.test.mjs
 ```
 
-To publish manually from this directory, run `npx wrangler login` and `npm run deploy`. For a new Direct Upload project, first run `npx wrangler pages project create openskydive` and select the intended production branch. Use Git integration from the start if you want automatic builds. Wrangler uses the current branch for deployment, so a branch other than the configured production branch creates a preview.
-
-After the first deployment, open the Pages project's Custom domains panel and add `openskydive.live`. The apex domain must use Cloudflare nameservers in the same account. Verify the domain is active and HTTPS works. The production canonical URL is already configured in the web layout.
+These commands build and check files locally. For release rehearsal, follow the [release plan](RELEASE_PLAN.md).
 
 ## Everyday use
 

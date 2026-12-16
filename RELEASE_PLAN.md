@@ -4,14 +4,14 @@ The first release should let a Windows user preview a task offline, choose a com
 
 ## Current evidence
 
-The integration branch contains the changes below. Local checks covered TSX transpilation, model settings, workflow validation, context opt-in, screenshot retention and recorder syntax. The component checks used a small harness. A production build, Windows tests, installed app run, real provider checks and recorded demo are still outstanding. A model's completion message is a claim. Inspect the target app to verify the result.
+The [Windows beta CI run](https://github.com/sumitttt4/openskydive/actions/runs/49773491242) passed on `42beb13` with 68 UI tests, 60 Rust tests, three skipped Rust tests and an installed startup check. It generated unsigned test installers. The proposed 0.2.0 candidate includes later local changes and needs its own Windows run. Record actual results in the [verification guide](WINDOWS-VERIFICATION.md). Leave unchecked items open until tested on the candidate.
 
 ## 1. Build and install · P0
 
 - [ ] Run the repository CI workflow on this revision. Require successful desktop and web builds, Vitest, Rust tests, packaging and the single-instance smoke test. Attach the workflow URL to the release checklist.
 - [ ] On a clean Windows x64 account, install the NSIS build as the current user. Confirm WebView2 installation on a machine without it. Verify launch, upgrade, uninstall and signature status. Confirm the MSI separately.
 - [ ] Start without a key. Open the first-run guide, load the scripted demo, run Dry-Run and verify no real input occurs. Restart and verify the dismissed guide can be reopened.
-- [ ] Test the production site at 360, 768, 1366 and 1920 pixels with reduced motion enabled and disabled. Test all three simulation tabs. With an eligible latest x64 setup asset the primary button should download that file. If the GitHub API fails or returns no matching asset the button should open Releases. Windows installer prompts still apply.
+- [ ] Test the production site at 360, 768, 1366 and 1920 pixels with reduced motion enabled and disabled. Test all three simulation tabs. With a verified release the primary button should download the x64 setup file. If release metadata is missing or invalid, show the download status page without an installer. Windows installer prompts still apply.
 
 Local commands from the repository root on a Windows build host with Node 22, Rust stable and the MSVC C++ tools:
 

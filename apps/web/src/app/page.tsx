@@ -12,9 +12,9 @@ const examples = [
     body: "Hi Maya, the Windows build is ready for testing. Can you try it today?",
     action: "Send", status: "Waiting for your approval" },
   { name: "Browser", task: "Find the latest OpenSkydive release.",
-    app: "Edge", title: "OpenSkydive releases", detail: "github.com/sumitttt4/openskydive",
-    body: "Open the repository and look for the latest Windows installer under Releases.",
-    action: "Releases", status: "Previewing the next click" },
+    app: "Edge", title: "OpenSkydive releases", detail: "openskydive.live/download",
+    body: "Check whether a verified Windows installer is available.",
+    action: "Downloads", status: "Previewing the next click" },
   { name: "Notes", task: "Make a checklist for the Windows launch.",
     app: "Notepad", title: "Launch checklist", detail: "launch.txt",
     body: "1. Test the installer\n2. Record a voice demo\n3. Publish the release notes",
@@ -32,9 +32,9 @@ export default function Home() {
         <div className="intro">
           <small><i/>Open source for Windows</small>
           <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
+          <p>Speak or type a task on Windows. See the proposed clicks and keystrokes in Dry-Run, or use Guide in the beta to point out the next step while you stay in control.</p>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? "Download for Windows" : "Windows downloads"}</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? "Download for Windows" : "Check Windows availability"}</a>
             <a href="/workflows">Explore tasks →</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
@@ -73,10 +73,10 @@ export default function Home() {
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>{directReady ? "Download for Windows" : "Windows downloads"}</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>{directReady ? "Download for Windows" : "Check Windows availability"}</a>
             <a href="/download">All download options →</a>
           </div>
-          <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 installer (.exe and .msi)"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
+          <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 · Check release status"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>
@@ -84,8 +84,8 @@ export default function Home() {
         </div>
       </section>
       <section className="providerStrip"><small><i/>Model providers</small><h2>Choose where your screen goes.</h2>
-        <p>Run a local vision model or connect a cloud provider. Cloud vision models receive screenshots even in Dry-Run. The experimental OpenCode option uses its installed CLI and sends task text and window labels to a remote model. Provider limits and fees may apply.</p>
-        <div className="links"><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
+        <p>Run a vision model on your PC with Ollama or LM Studio. The Windows beta also supports ChatGPT through Codex. Hosted vision models can receive screenshots even in Dry-Run. Plan limits and fees may apply.</p>
+        <div className="links"><a href="/providers#codex">ChatGPT via Codex</a><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
       </section>
       <Reading/>
       <FAQ/>

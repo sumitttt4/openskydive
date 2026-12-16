@@ -126,12 +126,12 @@ const groups=[
 export function Footer(){
   return <footer>
     <section className="macInvite" id="macos">
-      <div><small><i/>Coming soon</small><h2>OpenSkydive for Mac</h2>
+      <div><small><i/>Looking for contributors</small><h2>OpenSkydive for Mac</h2>
       <p>I don’t have a Mac to build and test on. If you have one and want to help bring OpenSkydive to macOS, I’d love to work with you.</p></div>
       <div className="macContact"><a href="mailto:sumitsharma9128@gmail.com?subject=Helping%20with%20OpenSkydive%20for%20Mac">Email me <ArrowUpRight size={16}/></a></div>
     </section>
     <div className="footerGrid">
-      <div><Brand/><p>An open-source desktop assistant<br/>for Windows.</p><a href="/download" className="footDownload"><Download size={15}/>Get OpenSkydive</a></div>
+      <div><Brand/><p>An open-source desktop assistant<br/>for Windows.</p><a href="/download" className="footDownload"><Download size={15}/>Windows releases</a></div>
       {groups.map(([title,...items])=><div key={title}><small>{title}</small>{items.map(([label,url])=><a key={url} href={url}>{label}</a>)}</div>)}
     </div>
     <div className="wordmark" aria-hidden="true">OpenSkydive</div>

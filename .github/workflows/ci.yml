@@ -38,6 +38,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Check desktop version, published routes and workflow handoffs
+        run: node tools/check-launch.mjs
+
   rust-windows:
     runs-on: windows-latest
     steps:
