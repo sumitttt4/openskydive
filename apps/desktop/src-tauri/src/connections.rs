@@ -231,19 +231,53 @@ async fn verify(token: &str, client_id: &str, nonce: &str) -> Result<String> {
         .to_owned())
 }
 
+fn browser_target(url: &str) -> Result<Vec<u16>> {
+    let parsed = Url::parse(url)?;
+    ensure!(
+        parsed.scheme() == "https"
+            && matches!(
+                parsed.host_str(),
+                Some("auth.openai.com" | "openrouter.ai" | "chatgpt.com")
+            )
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.port().is_none(),
+        "Unsupported sign-in address"
+    );
+    Ok(parsed.as_str().encode_utf16().chain([0]).collect())
+}
+
+#[cfg(windows)]
 pub fn launch(url: &str) -> Result<()> {
-    #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg(url)
-        .spawn()?;
-    #[cfg(not(windows))]
-    {
-        let _ = url;
-        bail!("Open the Windows desktop app to sign in.")
-    }
-    #[cfg(windows)]
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+
+    // Ask the registered HTTPS handler to open the entire URL, including the OAuth query.
+    let target = browser_target(url)?;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(target.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(
+        result.0 as isize > 32,
+        "Windows could not open the sign-in page. Check your default browser and try again."
+    );
     Ok(())
 }
+
+#[cfg(not(windows))]
+pub fn launch(_: &str) -> Result<()> {
+    bail!("Open the Windows desktop app to sign in.")
+}
+
 fn callback(request: &str, port: u16, state: &str) -> Option<(String, String)> {
     let mut lines = request.lines();
     let target = lines
@@ -572,6 +606,27 @@ pub async fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_preserves_authorization_query() {
+        let url = "https://auth.openai.com/api/accounts/authorize?state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A4567&scope=openid+email";
+        let target = browser_target(url).unwrap();
+        assert_eq!(target.last(), Some(&0));
+        assert_eq!(String::from_utf16(&target[..target.len() - 1]).unwrap(), url);
+        assert!(browser_target("https://openrouter.ai/auth").is_ok());
+        assert!(browser_target("https://chatgpt.com/settings/usage").is_ok());
+    }
+
+    #[test]
+    fn browser_rejects_files_and_unrelated_hosts() {
+        for url in [
+            "file:///C:/",
+            "http://auth.openai.com/",
+            "https://auth.openai.com.example.org/",
+        ] {
+            assert!(browser_target(url).is_err());
+        }
+    }
+
     #[test]
     fn state_and_host_must_match() {
         let req="GET /auth/callback?state=xyz&code=abc&client_id=test HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n";
