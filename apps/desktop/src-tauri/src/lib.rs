@@ -1,3 +1,5 @@
+mod claude_cli;
+mod opencode;
 mod live;
 mod connections;
 pub mod agent;
@@ -66,7 +68,7 @@ pub struct AppState {
     pub recorder: Mutex<Option<AudioCaptureHandle>>,
     pub meeting_recorder: Mutex<Option<MeetingCaptureHandle>>,
     pub mic_test: Mutex<Option<AudioCaptureHandle>>,
-    pub active_context: Mutex<Option<ForegroundContext>>,
+    pub active_context: Mutex<Option<(ForegroundContext, bool)>>,
     pub shortcuts_paused: AtomicBool,
     pub is_listening: AtomicBool,
     /// Last text we pasted, for the "paste last dictation" shortcut.
@@ -292,20 +294,26 @@ fn emit_status(app: &AppHandle, payload: DictationStatusPayload) {
     let _ = app.emit("dictation://status", payload);
 }
 
+// Runner-only handshake after React mounted the dashboard and loaded native state.
+#[tauri::command]
+fn dashboard_ready(app: AppHandle) {
+    if std::env::var("OPENSKYDIVE_SMOKE").as_deref() == Ok("1") {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_title("OpenSkydive - Mission Control ready");
+        }
+    }
+}
+
 /// Plain-text report for bug reports. Secrets and personal content are left out.
 #[tauri::command]
 fn diagnostics_report(state: State<'_, AppState>) -> String {
-    let mut settings = state.storage.get_settings().unwrap_or_default();
-    if !settings.byok.api_key.is_empty() {
-        settings.byok.api_key = "(set, hidden)".into();
-    }
-    if !settings.pet_image.is_empty() {
-        settings.pet_image = "(custom image)".into();
-    }
-    let mut out = String::new();
-    out.push_str(&format!("BetterWispr {}\n", env!("CARGO_PKG_VERSION")));
-    out.push_str(&format!("OS: {} {}\n", std::env::consts::OS, std::env::consts::ARCH));
-    out.push_str(&format!("Runtimes dir: {:?}\n", state.runtimes_dir.get()));
+    let settings = state.storage.get_settings().unwrap_or_default();
+    let mut out = format!("OpenSkydive {}\nOS: {} {}\nMode: {:?}\nProvider: {}\n", env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,std::env::consts::ARCH,settings.agent.mode,
+        match settings.agent.model_spec.split_once(':').map(|p|p.0) {
+            Some(v @ ("openai"|"gemini"|"chatgpt"|"opencode"|"claude-cli"|"anthropic"|"ollama"|"openrouter"|"lmstudio"|"demo")) => v,
+            _ => "custom"
+        });
     out.push_str("\nModels:\n");
     for m in catalog_with_runtimes(&state) {
         out.push_str(&format!(
@@ -313,16 +321,8 @@ fn diagnostics_report(state: State<'_, AppState>) -> String {
             m.id, m.installed, m.runtime_ready
         ));
     }
-    let history = state.storage.list_transcripts(None, 100_000).map(|h| h.len()).unwrap_or(0);
-    out.push_str(&format!("\nSaved dictations: {history}\n"));
-    out.push_str("\nRecent issues:\n");
-    match state.recent_issues.lock() {
-        Ok(q) if !q.is_empty() => q.iter().for_each(|l| out.push_str(&format!("  {l}\n"))),
-        _ => out.push_str("  (none this session)\n"),
-    }
-    out.push_str("\nSettings:\n");
-    out.push_str(&serde_json::to_string_pretty(&settings).unwrap_or_default());
-    out.push('\n');
+    // Never serialize settings, account credentials, raw provider errors or task text.
+    out.push_str(&format!("Speech API enabled: {}\n", settings.byok.enabled));
     out
 }
 
@@ -378,8 +378,11 @@ fn disarm_cancel_key(app: &AppHandle) {
     });
 }
 
-fn begin_capture(app: &AppHandle, state: &AppState) -> Result<(), String> {
+fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), String> {
     if app.state::<live::Live>().0.lock().unwrap().is_some() { return Ok(()); }
+    if app.state::<live::Live>().0.lock().map_err(|_|"Live session busy")?.is_some() {
+        return Err("End Live before starting another recording.".into());
+    }
     if state.is_listening.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -410,7 +413,7 @@ fn begin_capture(app: &AppHandle, state: &AppState) -> Result<(), String> {
     }
 
     if let Ok(mut guard) = state.active_context.lock() {
-        *guard = Some(fg_ctx.clone());
+        *guard = Some((fg_ctx.clone(), draft));
     }
     let seq = state.capture_seq.fetch_add(1, Ordering::SeqCst) + 1;
 
@@ -536,15 +539,15 @@ fn finish_capture_and_transcribe(app: AppHandle) {
             .ok()
             .and_then(|mut guard| guard.take());
 
-        let fg_ctx = state
+        let (fg_ctx, draft) = state
             .active_context
             .lock()
             .ok()
             .and_then(|mut guard| guard.take())
-            .unwrap_or(ForegroundContext {
+            .unwrap_or((ForegroundContext {
                 exe_name: "unknown.exe".into(),
                 style: AppToneStyle::Work,
-            });
+            }, true));
         let behavior = settings.behavior_for(&fg_ctx.exe_name);
 
         if settings.sound_cues && handle.is_some() {
@@ -607,6 +610,23 @@ fn finish_capture_and_transcribe(app: AppHandle) {
 
         if raw_output.text.trim().is_empty() {
             emit_status(&app, status("idle"));
+            hide_capsule_delayed(app.clone(), 200);
+            return;
+        }
+
+        // Dashboard recordings are drafts. A global shortcut cannot identify the
+        // dashboard's selected window, so Target App also requires review.
+        if draft || (settings.agent.voice_to_agent &&
+            settings.agent.mode == crate::agent::executor::AgentMode::TargetApp) {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+            if app.emit_to("main", "dictation://draft", raw_output.text.trim()).is_err() {
+                emit_status(&app, error_status("Could not deliver voice draft."));
+            } else {
+                emit_status(&app, status("idle"));
+            }
             hide_capsule_delayed(app.clone(), 200);
             return;
         }
@@ -839,7 +859,7 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
         match settings.trigger_mode {
             ShortcutTriggerMode::HoldToTalk => match event.state() {
                 ShortcutState::Pressed => {
-                    let _ = begin_capture(app_handle, &state);
+                    let _ = begin_capture(app_handle, &state, false);
                 }
                 ShortcutState::Released => {
                     finish_capture_and_transcribe(app_handle.clone());
@@ -850,7 +870,7 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
                     if state.is_listening.load(Ordering::SeqCst) {
                         finish_capture_and_transcribe(app_handle.clone());
                     } else {
-                        let _ = begin_capture(app_handle, &state);
+                        let _ = begin_capture(app_handle, &state, false);
                     }
                 }
             }
@@ -1054,7 +1074,7 @@ fn list_input_devices() -> Vec<AudioDeviceInfo> {
 
 #[tauri::command]
 fn start_manual_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    begin_capture(&app, &state)
+    begin_capture(&app, &state, true)
 }
 
 #[tauri::command]
@@ -1390,6 +1410,7 @@ const REPO: &str = "sumitttt4/openskydive";
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct UpdateInfo {
+    installable: bool,
     current: String,
     latest: String,
     url: String,
@@ -1430,7 +1451,11 @@ async fn check_for_update() -> Result<Option<UpdateInfo>, String> {
     let json: serde_json::Value = resp.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     let tag = json["tag_name"].as_str().unwrap_or_default();
     let current = env!("CARGO_PKG_VERSION");
-    if !newer_release(current, tag) {
+    let marked = json["assets"].as_array().is_some_and(|assets|
+        ["WINDOWS-SIGNED.txt", "SHA256SUMS.txt"].iter().all(|name|
+            assets.iter().any(|asset| asset["name"].as_str() == Some(*name)
+                && asset["state"] == "uploaded" && asset["size"].as_u64().unwrap_or(0)>0)));
+    if !marked || !newer_release(current, tag) {
         return Ok(None);
     }
     let url = json["html_url"]
@@ -1439,7 +1464,51 @@ async fn check_for_update() -> Result<Option<UpdateInfo>, String> {
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://github.com/{REPO}/releases/latest"));
     let notes: String = json["body"].as_str().unwrap_or_default().chars().take(600).collect();
-    Ok(Some(UpdateInfo { current: current.into(), latest: tag.trim_start_matches('v').into(), url, notes }))
+    let installable = cfg!(windows) && option_env!("OPENSKYDIVE_UPDATE_KEY").is_some_and(|v|!v.is_empty())
+        && json["assets"].as_array().is_some_and(|assets|assets.iter().any(|a|
+            a["name"]=="latest.json" && a["state"]=="uploaded"));
+    Ok(Some(UpdateInfo { installable, current: current.into(), latest: tag.trim_start_matches('v').into(), url, notes }))
+}
+
+#[cfg(windows)]
+fn ensure_idle(app:&AppHandle) -> Result<(),String> {
+    let state = app.state::<AppState>();
+    if state.agent_runtime.running.load(Ordering::SeqCst)
+        || state.is_listening.load(Ordering::SeqCst)
+        || state.meeting_recorder.lock().map_err(|_|"Meeting busy")?.is_some()
+        || state.mic_test.lock().map_err(|_|"Mic busy")?.is_some()
+        || app.state::<live::Live>().0.lock().map_err(|_|"Session busy")?.is_some() {
+        return Err("Finish your task and stop recording before updating.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn install_update(app:AppHandle, version:String) -> Result<(),String> {
+    #[cfg(not(windows))]
+    { let _=(app,version); Err("Windows required".into()) }
+    #[cfg(windows)]
+    {
+        use tauri_plugin_updater::UpdaterExt;
+        if !option_env!("OPENSKYDIVE_UPDATE_KEY").is_some_and(|v|!v.is_empty()) {
+            return Err("Signed updates are unavailable for this build.".into());
+        }
+        ensure_idle(&app)?;
+        let release=check_for_update().await?.ok_or("No newer release")?;
+        if !release.installable || version!=release.latest {return Err("Release changed. Check again.".into());}
+        let updater=app.updater_builder().timeout(std::time::Duration::from_secs(120))
+            .build().map_err(|_|"Updater configuration failed")?;
+        let update=updater.check().await.map_err(|_|"Update manifest unavailable")?
+            .ok_or("No compatible release")?;
+        if update.version!=version || !update.download_url.as_str().starts_with(
+            &format!("https://github.com/{REPO}/releases/download/v{version}/")) {
+            return Err("Release metadata mismatch.".into());
+        }
+        let bytes=update.download(|_,_|{},||{}).await
+            .map_err(|_|"Download or signature verification failed. Nothing was installed.")?;
+        ensure_idle(&app)?;
+        update.install(bytes).map_err(|e|e.to_string())
+    }
 }
 
 /// Opens one of this project's GitHub pages in the default browser (nothing else is allowed).
@@ -1483,12 +1552,14 @@ fn agent_start_run(
     app: AppHandle,
     state: State<'_, AppState>,
     request: AgentRunRequest,
+    team: Option<bool>,
 ) -> Result<String, String> {
     if app.state::<live::Live>().0.lock().unwrap().is_some() { return Err("End Live before starting a manual task".into()); }
     if request.task.trim().is_empty() {
         return Err("Enter or speak a task first.".into());
     }
-    let id = spawn_agent_run(
+    let id = agent::loop_runner::spawn_with_review(
+        team.unwrap_or(false),
         app.clone(),
         state.agent_runtime.clone(),
         state.storage.clone(),
@@ -1614,6 +1685,10 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(windows)]
+            if option_env!("OPENSKYDIVE_UPDATE_KEY").is_some_and(|key|!key.is_empty()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let handle = app.handle();
             let state = app.state::<AppState>();
             if let Ok(res) = app.path().resource_dir() {
@@ -1712,6 +1787,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            opencode::opencode_models,
+            opencode::team_plan,
+            claude_cli::open_claude_terminal,
             get_settings,
             update_settings,
             list_history,
@@ -1743,7 +1821,9 @@ pub fn run() {
             paste_last,
             play_chime,
             check_for_update,
+            install_update,
             diagnostics_report,
+            dashboard_ready,
             open_project_url,
             start_mic_test,
             stop_mic_test,

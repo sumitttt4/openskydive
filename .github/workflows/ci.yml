@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "ci/windows-beta"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -29,6 +29,8 @@ jobs:
           npm ci
           npm run build
           npm test
+          npx --no-install vite-node scripts/bench-live.ts
+          node --experimental-strip-types --test ../../worker/release.test.mjs
 
       - name: Build OpenSkydive landing page
         working-directory: apps/web
@@ -115,8 +117,16 @@ jobs:
         run: |
           $exe = @("openskydive.exe", "OpenSkydive.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $exe) { Get-ChildItem *.exe; throw "Built app not found" }
+          $env:OPENSKYDIVE_SMOKE = "1"
           $first = Start-Process -FilePath ".\$exe" -PassThru
-          Start-Sleep -Seconds 20
+          $deadline = (Get-Date).AddSeconds(60)
+          do {
+            Start-Sleep -Milliseconds 500
+            $first.Refresh()
+            if ($first.HasExited) { break }
+            $ready = $first.MainWindowTitle -eq "OpenSkydive - Mission Control ready"
+          } until ($ready -or (Get-Date) -gt $deadline)
+          if (!$ready) { throw "Dashboard did not load with settings and a bundled speech engine" }
           if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
           $second = Start-Process -FilePath ".\$exe" -PassThru
           if (-not $second.WaitForExit(20000)) { throw "Second launch kept running: single-instance is broken" }
@@ -127,7 +137,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
-          name: openskydive-windows-installers
+          name: openskydive-windows-unsigned-ci-only
           path: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/bundle/msi/*.msi

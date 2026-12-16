@@ -166,6 +166,16 @@ export const api = {
     return structuredClone(previewSettings);
   },
 
+  async openClaudeTerminal():Promise<void> {
+    if(!isTauriRuntime()) throw new Error("Open the Windows app to launch Claude Code.");
+    return tauriInvoke("open_claude_terminal");
+  },
+
+  async openCodeModels(): Promise<string[]> {
+    if (!isTauriRuntime()) throw new Error("Open the Windows app to connect OpenCode.");
+    return tauriInvoke("opencode_models");
+  },
+
   async listModels(): Promise<ModelDescriptor[]> {
     if (isTauriRuntime()) return tauriInvoke("list_models");
     return structuredClone(previewModels);
@@ -196,6 +206,15 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("stop_manual_recording");
   },
 
+  async dashboardReady():Promise<void> {
+    if(isTauriRuntime())return tauriInvoke("dashboard_ready");
+  },
+
+  async diagnosticsReport():Promise<string> {
+    if(!isTauriRuntime())throw new Error("Windows required");
+    return tauriInvoke("diagnostics_report");
+  },
+
   async startMicTest(device?: string): Promise<void> {
     if (isTauriRuntime()) return tauriInvoke("start_mic_test", { device });
   },
@@ -215,8 +234,14 @@ export const api = {
 
   // ---------- OpenSkydive Windows Agent APIs ----------
 
-  async agentStartRun(request: AgentRunRequest): Promise<string> {
-    if (isTauriRuntime()) return tauriInvoke("agent_start_run", { request });
+  async teamPlan(model:string,goal:string):Promise<string[]> {
+    if (!isTauriRuntime()) throw new Error("Use the Windows app to plan with a CLI provider.");
+    return tauriInvoke("team_plan",{model,goal});
+  },
+
+  async agentStartRun(request: AgentRunRequest, team=false): Promise<string> {
+    if (isTauriRuntime()) return tauriInvoke("agent_start_run", { request, team });
+    if (team) throw new Error("Team tasks require Windows.");
     const id = `run-${Date.now()}`;
     previewRuns = [
       {

@@ -12,6 +12,8 @@ const choices = [
   ["ollama", "Ollama", "Local server", "http://localhost:11434/v1", "qwen2.5vl:7b"],
   ["lmstudio", "LM Studio", "Local server", "http://localhost:1234/v1", ""],
   ["openai-compatible", "Custom endpoint", "OpenAI-compatible server, including vLLM", "", ""],
+  ["claude-cli","Claude CLI","Uses installed Claude Code · API billing","","sonnet"],
+  ["opencode", "OpenCode", "Free text models · no login", "", ""],
 ] as const;
 
 type Account = ProviderConfig & { id: string; name: string };
@@ -49,6 +51,14 @@ export function loadAccounts(current: ProviderConfig) {
 }
 
 export function validateAccount(a:Account) {
+  if (vendor(a.modelSpec)==="claude-cli") {
+    return a.name.trim() && !a.apiKey && !a.baseUrl && ["sonnet","haiku","opus"].includes(model(a.modelSpec))
+      ? "" : "Select a supported Claude CLI model.";
+  }
+  if (vendor(a.modelSpec)==="opencode") {
+    return a.name.trim() && !a.apiKey && !a.baseUrl && /^opencode\/[a-zA-Z0-9._-]+-free$/.test(model(a.modelSpec))
+      ? "" : "Connect OpenCode and choose a free model.";
+  }
   if (vendor(a.modelSpec)==="chatgpt") {
     if (!reference(a.apiKey)) return "Continue with ChatGPT first.";
     if (!a.name.trim() || !model(a.modelSpec)) return "Choose a model and name this account.";
@@ -75,6 +85,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   const [draft,edit]=useState<Account|null>(null);
   const [pending,wait]=useState(false);
   const [message,report]=useState("");
+  const [free,setFree]=useState<string[]>([]);
   const [tested,test]=useState(false);
   const [signing,setSigning]=useState(false);
   const [local,setLocal]=useState<Record<string,Model[]>>({});
@@ -187,13 +198,27 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       test(isTauriRuntime());
     } catch(e){report(String(e));test(false)} finally{wait(false)}
   }
+  async function quickOpenCode(){
+    if(busy||pending||!isTauriRuntime())return;
+    wait(true);report("Looking for free models…");
+    try{
+      const [id]=await api.openCodeModels();
+      if(!id)throw Error("No free model available. Choose another provider.");
+      const account={id:crypto.randomUUID(),name:"OpenCode",modelSpec:"opencode:"+id,apiKey:"",baseUrl:""};
+      if(validateAccount(account))throw Error("Unexpected model ID. Choose a free model manually.");
+      report("Testing "+id+"…");
+      await api.agentTestProvider({modelSpec:account.modelSpec,apiKey:"",baseUrl:""});
+      await commit([...rows,account],account);
+    }catch(e){report(String(e))}
+    finally{wait(false)}
+  }
   const matches=(...s:string[])=>s.join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const filtered=rows.filter(a=>matches(a.name,a.modelSpec,providerName(a.modelSpec)));
   const available=choices.filter(c=>matches(...c));
   return <section className="providerPage">
     <div className="eyeline">OpenSkydive / Settings</div>
     <div className="pLine"><h1>Providers</h1>
-      <button className="osAction" onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
+      <button className="osAction" disabled={busy||pending} onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
     </div>
     <div className="pBox pLine pDefault">
       <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
@@ -202,11 +227,18 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </select>
     </div>
     {vendor(selected.modelSpec)==="chatgpt" && <div className="planNote">Using ChatGPT plan · {model(selected.modelSpec)} <button onClick={usage}>Manage usage ↗</button></div>}
+    {isTauriRuntime() && !draft && !rows.some(a=>vendor(a.modelSpec)==="opencode"||a.name.trim().toLowerCase()==="opencode") &&
+      <div className="authCard">
+        <strong>Try a free text model</strong>
+        <p>Requires the native OpenCode CLI. Tests the first available free model and sets it as your default in Dry-Run. Tasks and visible control labels go to the remote model.</p>
+        <button className="osLink" disabled={busy||pending||signing} onClick={quickOpenCode}>Set up OpenCode Free</button>
+      </div>}
+    {message&&!draft&&<p role="status">{message}</p>}
     {onboarding && <button className="finish" onClick={done}>Continue with {selected.name} <ArrowRight size={15}/></button>}
     <div className="pLine listTitle"><h2>Saved accounts</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
     <div className="pBox">
       {!filtered.length && <p className="pEmpty">{rows.length?"No matching accounts.":"Choose a provider below to add your first account."}</p>}
-      {filtered.map(a=><button key={a.id} className="pRow" onClick={()=>open(a)}>
+      {filtered.map(a=><button key={a.id} className="pRow" disabled={pending} onClick={()=>open(a)}>
         <Cpu/><span><strong>{a.name}</strong><p>{providerName(a.modelSpec)} · {model(a.modelSpec)}</p></span>
         <small>{active===a.id?"Default":validateAccount(a)?"Setup needed":"Saved"}</small><ChevronRight size={16}/>
       </button>)}
@@ -215,18 +247,27 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     <div className="pBox">
       {available.map(([id,name,hint,url,spec])=>{
         const i=choices.findIndex(c=>c[0]===id);
-        const Icon = ({chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
-        return <button key={id} className="pRow" onClick={()=>open({id:crypto.randomUUID(),name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
-          <Icon style={{color:["var(--color-ink)","#5788ed","#20a889","#e27343","#5391ae","#8494aa","#6383c8","#dd7045"][i]}}/>
+        const Icon = ({"claude-cli":Sparkles,opencode:Cpu,chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
+          <Icon style={{color:["var(--color-ink)","#5788ed","#20a889","#e27343","#5391ae","#8494aa","#6383c8","#dd7045","#dd7045","#8494aa"][i]}}/>
           <span><strong>{name}</strong><p>{local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
         </button>
       })}
       {!available.length && <p className="pEmpty">No matches. Use Add provider to configure a custom server.</p>}
     </div>
-    {message&&!draft&&<p role="alert">{message}</p>}
+
     {draft && <dialog className="providerDialog" aria-label="Provider account" ref={el=>{if(el&&!el.open)el.showModal?.()}} onCancel={e=>{e.preventDefault();if(!pending&&!signing)open(null)}}>
       <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
-      <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>
+      {kind==="claude-cli" ? <div className="authCard">
+        <strong>Interactive terminal</strong>
+        <p>Install the native claude.exe on PATH. Sign in inside Claude Code to use it directly. This opens a separate terminal and does not connect your subscription to desktop automation.</p>
+        <button className="osLink" disabled={busy||pending} onClick={async()=>{
+          try {await api.openClaudeTerminal();report("Terminal launched. Sign in there if prompted.")}
+          catch(e){report(String(e))}
+        }}>Open Claude Code ↗</button>
+        <strong>Automated desktop tasks</strong>
+        <p>Set ANTHROPIC_API_KEY in your Windows user environment, then restart OpenSkydive. Testing and tasks incur API usage. The planner receives task text and accessibility labels without screenshots. For vision, choose Claude in Providers.</p>
+      </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>}
       {(isChat||kind==="openrouter")&&<div className="authCard">
         <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Use your ChatGPT plan":"Connect OpenRouter"}</strong>
         <p>{signing?"Finish sign-in in your browser. This window will update automatically.":isChat?"Eligible Plus and Pro users can approve plan usage. Usage limits apply. No automatic API billing.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
@@ -239,8 +280,26 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </div>}
       <fieldset disabled={pending||busy||signing}>
         <label>Account name<input maxLength={60} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
-        {!isChat&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
-        {isChat ? ref && <>
+        {!isChat&&kind!=="opencode"&&kind!=="claude-cli"&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
+        {kind==="claude-cli" ? <label>Claude model
+          <select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"claude-cli:"+e.target.value})}>
+            <option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option>
+          </select>
+        </label> : kind==="opencode" ? <>
+          <button className="osLink" onClick={async()=>{
+            wait(true); test(false); report("Looking for free models…");
+            try {
+              const ids=await api.openCodeModels();
+              setFree(ids);
+              change({modelSpec:"opencode:"+(ids.includes(model(draft.modelSpec))?model(draft.modelSpec):ids[0] || "")});
+            } catch(e){setFree([]); report(String(e));} finally {wait(false)}
+          }}>{free.length?"Refresh free models":"Connect OpenCode"}</button>
+          <label>Free model<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"opencode:"+e.target.value})}>
+            {!free.includes(model(draft.modelSpec))&&<option value={model(draft.modelSpec)}>{model(draft.modelSpec)||"Connect to discover models"}</option>}
+            {free.map(id=><option key={id} value={id}>{id}</option>)}
+          </select></label>
+          <p>Test the connection before saving.</p>
+        </> : isChat ? ref && <>
           <div className="pLine modelLine"><strong>Models</strong><button className="osLink" disabled={finding} onClick={()=>reload(n=>n+1)}>Refresh</button></div>
           {finding&&<p>Loading models…</p>}
           {catalogError&&<p role="alert">{catalogError}</p>}
@@ -262,8 +321,8 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         {ref&&<p>Credentials are encrypted on this PC. Removing the account deletes local credentials. Revoke remote access in your provider settings.</p>}
         {message&&<p role="status" className={tested?"ok":""}>{message}</p>}
         <div className="pLine">
-          <button className="osLink" onClick={check}>{tested?<Check size={14}/>:null}Test connection</button>
-          <button className="osAction" disabled={isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
+          <button className="osLink" onClick={check}>{tested?<Check size={14}/>:null}{kind==="claude-cli"?"Test connection · API billing":"Test connection"}</button>
+          <button className="osAction" disabled={((kind==="opencode"||kind==="claude-cli")&&!tested)||isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
             const error=validateAccount(draft);
             if(error){report(error);return;}
             if(rows.some(a=>a.id!==draft.id && a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){report("Choose a unique account name.");return;}

@@ -38,12 +38,18 @@ impl KillswitchState {
     }
 
     pub fn arm_for_run(&self, watch_user_input: bool) {
+        self.arm_with_target(watch_user_input, false);
+    }
+
+    pub fn arm_with_target(&self, watch_user_input: bool, waiting_for_focus: bool) {
         self.killed.store(false, Ordering::SeqCst);
         self.user_interrupted.store(false, Ordering::SeqCst);
         self.last_mouse_x.store(i32::MIN, Ordering::SeqCst);
         self.last_mouse_y.store(i32::MIN, Ordering::SeqCst);
         self.armed.store(watch_user_input, Ordering::SeqCst);
-        win_hooks::enable_hooks(watch_user_input);
+        // Install the mouse hook before target selection, but let the user
+        // move to that window until the runner arms interruption detection.
+        win_hooks::enable_hooks(watch_user_input || waiting_for_focus);
     }
 
     pub fn arm_for_live(&self) {

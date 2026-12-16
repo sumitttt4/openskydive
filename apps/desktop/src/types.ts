@@ -341,6 +341,7 @@ export interface MeetingNoteRecord {
 }
 
 export interface UpdateInfo {
+  installable?: boolean;
   current: string;
   latest: string;
   url: string;

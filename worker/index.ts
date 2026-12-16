@@ -15,6 +15,7 @@ interface GitHubAsset {
 
 interface GitHubRelease {
   tag_name?: string;
+  prerelease?: boolean;
   draft?: boolean;
   published_at?: string;
   assets?: GitHubAsset[];
@@ -79,17 +80,16 @@ function buildAssetInfo(version: string, asset: Required<Pick<GitHubAsset, "name
 }
 
 function pickReleaseAssets(release: GitHubRelease | null): ResolvedRelease | null {
-  if (!release || release.draft) return null;
+  if (!release || release.draft || release.prerelease || !release.tag_name) return null;
   const files = Array.isArray(release.assets) ? release.assets.filter(isValidAsset) : [];
-  const exeAsset =
-    files.find((item) => /(?:x64|amd64).*setup\.exe$/i.test(item.name)) ??
-    files.find((item) => /\.exe$/i.test(item.name));
-  const msiAsset =
-    files.find((item) => /(?:x64|amd64).*\.msi$/i.test(item.name)) ??
-    files.find((item) => /\.msi$/i.test(item.name));
-  const checksumAsset = files.find((item) => /^sha256sums\.txt$/i.test(item.name));
-
-  if (!exeAsset && !msiAsset) return null;
+  // CI publishes this marker after checking Authenticode. The Worker trusts the release publisher.
+  const exe = files.filter(item => /(?:x64|amd64).*setup\.exe$/i.test(item.name));
+  const msi = files.filter(item => /(?:x64|amd64).*\.msi$/i.test(item.name));
+  const checksumAsset = files.find(item => item.name === "SHA256SUMS.txt");
+  if (!files.some(item => item.name === "WINDOWS-SIGNED.txt") ||
+      !checksumAsset || exe.length !== 1 || msi.length !== 1) return null;
+  const [exeAsset] = exe;
+  const [msiAsset] = msi;
 
   const version = typeof release.tag_name === "string" ? release.tag_name : "";
   return {
@@ -129,13 +129,6 @@ async function resolveLatestRelease(): Promise<ResolvedRelease> {
     const resolvedLatest = pickReleaseAssets(latest);
     if (resolvedLatest) return resolvedLatest;
 
-    const list = await fetchJson<GitHubRelease[]>(`${API_BASE}/releases?per_page=10`);
-    if (Array.isArray(list)) {
-      for (const release of list) {
-        const resolved = pickReleaseAssets(release);
-        if (resolved) return resolved;
-      }
-    }
   } catch (err) {
     console.error(JSON.stringify({ event: "release_lookup_failed", error: String(err) }));
   }

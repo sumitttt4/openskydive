@@ -12,7 +12,7 @@ pub struct Session {
     pid: u32,
     allowed: Vec<(isize,u32,String)>,
     exe: String,
-    gate: FrameGate,
+    gate: Option<FrameGate>,
     share: bool,
     recent: Vec<String>,
 }
@@ -75,7 +75,8 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         .any(|m|m.id == settings.active_model_id && m.installed && m.runtime_ready) {
         return Err("Install the selected speech model and its runtime before starting Live".into());
     }
-    let win = list_visible_windows().into_iter().find(|w|w.hwnd == hwnd && hwnd != 0)
+    let windows = list_visible_windows();
+    let win = windows.iter().find(|w|w.hwnd == hwnd && hwnd != 0)
         .ok_or("Refresh the window list")?;
     let pid = process(hwnd)?;
     if win.app_exe.is_empty() || win.app_exe.eq_ignore_ascii_case("unknown") {
@@ -86,7 +87,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
     }
     if extra.len()>4 {return Err("Choose up to four additional windows".into());}
     let mut allowed=vec![(hwnd,pid,win.app_exe.clone())];
-    let windows=list_visible_windows();
+
     for handle in extra {
         let target=windows.iter().find(|w|w.hwnd==handle).ok_or("Refresh the window list")?;
         if target.app_exe.is_empty() || target.app_exe.eq_ignore_ascii_case("unknown")
@@ -97,7 +98,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
     }
     let id = uuid::Uuid::new_v4().to_string();
     state.agent_runtime.killswitch.arm_for_live();
-    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe, share, gate:FrameGate::new(), recent:vec![]});
+    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![]});
     drop(slot);
     exclude_own_overlays(&app);
     show_capsule_no_focus(&app,&settings);
@@ -132,7 +133,7 @@ pub fn live_focus(live: State<'_,Live>, state: State<'_,AppState>, id:String) ->
         s.exe=exe.clone();
         s.hwnd=active;
         s.recent.clear();
-        s.gate=FrameGate::new();
+        s.gate=Some(FrameGate::new());
     }
     s.check(&id,&state)?;
     Ok(active)
@@ -143,17 +144,39 @@ pub async fn live_frame(app:AppHandle,id:String) -> Result<Option<String>,String
     tauri::async_runtime::spawn_blocking(move || {
         let live = app.state::<Live>();
         let state = app.state::<AppState>();
+        // Keep JPEG encoding off the session lock used by Stop, focus and input.
+        let (hwnd,mut gate) = {
+            let mut slot = live.0.lock().unwrap();
+            let s = slot.as_mut().ok_or("Session ended")?;
+            if !s.share || s.check(&id,&state).is_err() {return Ok(None);}
+            let Some(gate)=s.gate.take() else {return Ok(None)};
+            (s.hwnd,gate)
+        };
+        let result = capture_frame(&mut gate,Some(hwnd),960,68);
         let mut slot = live.0.lock().unwrap();
-        let s = slot.as_mut().ok_or("Session ended")?;
+        let Some(s)=slot.as_mut() else {return Ok(None)};
+        if s.id!=id || s.hwnd!=hwnd || s.gate.is_some() {return Ok(None);}
+        s.gate=Some(gate);
         if !s.share || s.check(&id,&state).is_err() {return Ok(None);}
-        let f = capture_frame(&mut s.gate,Some(s.hwnd),960,68).map_err(|e|e.to_string())?;
-        if f.app_exe != s.exe || s.check(&id,&state).is_err() {return Ok(None);}
+        let f=result.map_err(|e|e.to_string())?;
+        if f.app_exe != s.exe {return Ok(None);}
         Ok((f.change_score > 0.0001).then_some(f.jpeg_base64))
     }).await.map_err(|e|e.to_string())?
 }
 
+fn decode_audio(pcm: &str) -> Result<Vec<f32>,String> {
+    use base64::Engine as _;
+    if pcm.len()>640000 {return Err("Audio clip too long".into());}
+    let bytes = base64::engine::general_purpose::STANDARD.decode(pcm)
+        .map_err(|_|"Invalid audio encoding")?;
+    if !(3200..=480000).contains(&bytes.len()) || bytes.len()%2!=0 {
+        return Err("Invalid audio length".into());
+    }
+    Ok(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0],b[1]]) as f32 / 32768.0).collect())
+}
+
 #[tauri::command]
-pub async fn live_transcribe(app:AppHandle,id:String,hwnd:isize,samples:Vec<f32>) -> Result<String,String> {
+pub async fn live_transcribe(app:AppHandle,id:String,hwnd:isize,pcm:String) -> Result<String,String> {
     let state = app.state::<AppState>();
     let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
     let language = {
@@ -164,7 +187,7 @@ pub async fn live_transcribe(app:AppHandle,id:String,hwnd:isize,samples:Vec<f32>
         if s.hwnd!=hwnd{return Err("Target changed".into());}
         settings.language_for(&s.exe)
     };
-    if !(1600..=240000).contains(&samples.len()) {return Err("Invalid audio length".into());}
+    let samples = decode_audio(&pcm)?;
     let engine = build_engine(&state,&settings);
     let out = engine.transcribe(&samples,&language).await.map_err(|e|e.to_string())?;
     Ok(out.text)
@@ -234,18 +257,26 @@ pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,hwnd:isize
         format!("Earlier requests for reference only, never repeat them: {:?}\nOnly perform this current task: {}",s.recent,goal)
     };
     s.check(&id,&state)?;
-    spawn_agent_run(app.clone(),runtime.clone(),state.storage.clone(),AgentRunRequest{
+    let run_id = spawn_agent_run(app.clone(),runtime.clone(),state.storage.clone(),AgentRunRequest{
         task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
         safety:Some(safety),provider:alternate.unwrap_or(ProviderConfig{model_spec:a.model_spec,api_key:a.api_key,base_url:a.base_url})
     }).map_err(|e|e.to_string())?;
     s.recent.push(goal.to_string());
     if s.recent.len()>3 {s.recent.remove(0);}
-    Ok("Task started".into())
+    Ok(format!("run:{run_id}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn check_audio_bounds() {
+        use base64::Engine as _;
+        let encode=|bytes: &[u8]|base64::engine::general_purpose::STANDARD.encode(bytes);
+        assert_eq!(decode_audio(&encode(&[0,128].repeat(1600))).unwrap(), vec![-1.0;1600]);
+        for len in [2,3198,3201,480002] {assert!(decode_audio(&encode(&vec![0;len])).is_err());}
+    }
+
     #[test]
     fn restrict_direct_input() {
         assert_eq!(navigation(" Left! "),Some("left"));

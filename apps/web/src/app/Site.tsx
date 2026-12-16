@@ -77,7 +77,7 @@ export function useRelease(): ReleaseState {
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (controller.signal.aborted) return;
-        if (data?.available && (data.exe || data.msi)) {
+        if (data?.available && data.exe && data.msi && data.checksumsUrl) {
           const primary: ReleaseAsset = data.exe ?? data.msi;
           const ext = primary.name.split(".").pop()?.toUpperCase() || "EXE";
           const label = [data.version, ext, formatSize(primary.size)].filter(Boolean).join(" · ");
@@ -140,13 +140,13 @@ export function Footer(){
 }
 export function DownloadPanel(){
   const {loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
-  const showDirect = !loaded || available;
+  const showDirect = loaded && available && !!exe;
   return <div className="releaseBox"><small><i/>Windows · x64</small>
     <div className="links">
       {showDirect ? (
         <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>Download for Windows (.exe)</a>
       ) : (
-        <span className="primary disabledBtn"><Download size={17}/>Preparing Windows installer...</span>
+        <span className="primary disabledBtn"><Download size={17}/>{loaded ? "Installer unavailable" : "Checking release…"}</span>
       )}
       {msi && <a className="secondaryBtn" href={msi.url} download={msi.name}><Download size={16}/>Windows Installer (.msi)</a>}
       {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download="SHA256SUMS.txt">SHA-256 checksums</a>}
@@ -157,7 +157,7 @@ export function DownloadPanel(){
         ? `${releaseName} · Direct download from openskydive.live`
         : !loaded
           ? "Windows 10/11 (x64) · Direct installer download"
-          : "The Windows x64 installer build is finishing. Refresh in a few minutes for the direct download."}
+          : "No signed Windows release could be confirmed. If Windows or your browser flags a download, leave it blocked."}
     </p>
   </div>
 }

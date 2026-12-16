@@ -173,6 +173,19 @@ pub fn spawn_agent_run(
     storage: Arc<Storage>,
     req: AgentRunRequest,
 ) -> Result<String> {
+    spawn_with_review(false, app, runtime, storage, req)
+}
+
+pub fn spawn_with_review(
+    team: bool,
+    app: AppHandle,
+    runtime: Arc<AgentRuntime>,
+    storage: Arc<Storage>,
+    req: AgentRunRequest,
+) -> Result<String> {
+    if team && (req.mode != AgentMode::TargetApp || !(req.provider.model_spec.starts_with("opencode:") || req.provider.model_spec.starts_with("claude-cli:"))) {
+        anyhow::bail!("Team tasks require OpenCode or Claude CLI and one selected window.");
+    }
     if req.mode == AgentMode::TargetApp && req.target_hwnd.unwrap_or(0) == 0 {
         anyhow::bail!("Select a target window in Mission Control before running this task.");
     }
@@ -190,7 +203,7 @@ pub fn spawn_agent_run(
 
     // Arm before handing off so a prompt Stop cannot be lost during startup.
     runtime.superseded.store(false, Ordering::SeqCst);
-    runtime.killswitch.arm_for_run(req.mode == AgentMode::Drive);
+    runtime.killswitch.arm_with_target(req.mode == AgentMode::Drive, req.mode == AgentMode::TargetApp);
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
         *id = Some(run_id.clone());
@@ -198,7 +211,7 @@ pub fn spawn_agent_run(
 
     let run_id_clone = run_id.clone();
     tauri::async_runtime::spawn(async move {
-        run_loop(app, runtime, storage, run_id_clone, req).await;
+        run_loop(app, runtime, storage, run_id_clone, req, team).await;
     });
 
     Ok(run_id)
@@ -210,6 +223,7 @@ async fn run_loop(
     storage: Arc<Storage>,
     run_id: String,
     req: AgentRunRequest,
+    team: bool,
 ) {
     let started = std::time::Instant::now();
     let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
@@ -227,9 +241,11 @@ async fn run_loop(
     let mut final_status = "error".to_string();
     let mut retries = 0u32;
     let mut last_dispatch: Option<(AgentCommand, String)> = None;
+    let mut first_action = true;
     let mut last_turn = 0;
     let mut final_summary = String::new();
     let mut last_app_exe = String::new();
+    let mut review_labels: Option<Vec<String>> = None;
     let mut pending_crop: Option<String> = None;
 
     'turns: for turn in 1..=max_turns {
@@ -342,6 +358,11 @@ async fn run_loop(
 
         sync_stage_window(&app, frame.capture_rect, true);
         let inspection = inspect_window(target_hwnd, &frame);
+        if team && (Some(inspection.hwnd) != target_hwnd || foreground_hwnd() != inspection.hwnd
+            || inspection.elements.iter().all(|e| e.is_password || !e.enabled)) {
+            final_summary = "No readable controls in the selected window or focus changed. Check the target before retrying.".into();
+            break;
+        }
         last_app_exe = inspection.app_exe.clone();
 
         if inspection.is_elevated && !dry_run {
@@ -374,7 +395,7 @@ async fn run_loop(
                 model_spec: req.provider.model_spec.clone(),
                 turn,
                 max_turns,
-                message: format!("Streaming plan from {}...", req.provider.model_spec),
+                message: if team { "Operator · inspecting selected window".into() } else { format!("Streaming plan from {}...", req.provider.model_spec) },
                 app_exe: inspection.app_exe.clone(),
                 is_elevated: inspection.is_elevated,
                 elapsed_ms: started.elapsed().as_millis() as u64,
@@ -402,6 +423,8 @@ async fn run_loop(
         let task_for_stream = req.task.clone();
         let crop_for_stream = pending_crop.take();
 
+        let inference_start = std::time::Instant::now();
+        let mut first_response = None;
         let stream_handle = tokio::spawn(async move {
             let result = stream_plan_turn(
                 &provider_cfg,
@@ -433,6 +456,9 @@ async fn run_loop(
                     break 'turns;
                 }
             };
+            if first_response.is_none() && chunk.as_ref().is_some_and(|c| !c.trim().is_empty()) {
+                first_response = Some(inference_start.elapsed().as_millis() as u64);
+            }
             let parsed_lines = match chunk {
                 Some(ref c) => parser.push_chunk(c),
                 None => Vec::new(),
@@ -456,7 +482,12 @@ async fn run_loop(
                         step_index += 1;
                         commands_this_turn += 1;
 
-                        let verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
+                        let mut verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
+                        if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"))
+                            && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) && verdict.action == SafetyAction::Allow {
+                            verdict.action = SafetyAction::Confirm;
+                            verdict.reason = "Text-only plan. Verify the target and action.".into();
+                        }
 
                         if verdict.action == SafetyAction::Deny {
                             feedback.push(format!("Denied '{}': {}", raw, verdict.reason));
@@ -484,6 +515,11 @@ async fn run_loop(
 
                         // Interactive confirmation in live Drive / TargetApp mode.
                         if verdict.action == SafetyAction::Confirm && !dry_run {
+                            let (c_tx, c_rx) = oneshot::channel::<bool>();
+                            if let Ok(mut slot) = runtime.pending_confirm.lock() {
+                                *slot = Some(c_tx);
+                            }
+
                             let prompt = ConfirmPromptPayload {
                                 run_id: run_id.clone(),
                                 step_index,
@@ -509,11 +545,6 @@ async fn run_loop(
                                     confirm: Some(prompt),
                                 },
                             );
-
-                            let (c_tx, c_rx) = oneshot::channel::<bool>();
-                            if let Ok(mut slot) = runtime.pending_confirm.lock() {
-                                *slot = Some(c_tx);
-                            }
 
                             let approved = tokio::time::timeout(
                                 std::time::Duration::from_secs(30),
@@ -549,6 +580,32 @@ async fn run_loop(
                                 stream_handle.abort();
                                 final_status = "killed".into();
                                 final_summary = "Approval declined, expired or cancelled.".into();
+                                break 'turns;
+                            }
+                            // Approval takes focus. Require the original foreground window
+                            // and a fresh, matching capture before using the old plan.
+                            let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                            let mut unchanged = false;
+                            while !runtime.cancelled() && std::time::Instant::now() < until {
+                                if inspection.hwnd != 0 && foreground_hwnd() == inspection.hwnd {
+                                    runtime.killswitch.clear_pause();
+                                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                    if runtime.cancelled() || runtime.killswitch.is_user_interrupted()
+                                        || foreground_hwnd() != inspection.hwnd { break; }
+                                    unchanged = capture_frame(&mut FrameGate::new(), target_hwnd, 1280, 78)
+                                        .is_ok_and(|fresh| fresh.jpeg_base64 == frame.jpeg_base64
+                                            && fresh.capture_rect.x == frame.capture_rect.x
+                                            && fresh.capture_rect.y == frame.capture_rect.y
+                                            && fresh.capture_rect.width == frame.capture_rect.width
+                                            && fresh.capture_rect.height == frame.capture_rect.height);
+                                    break;
+                                }
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            }
+                            if !unchanged || foreground_hwnd() != inspection.hwnd {
+                                stream_handle.abort();
+                                final_status = "killed".into();
+                                final_summary = "Target changed or lost focus. No approved action sent. Retry from the current screen.".into();
                                 break 'turns;
                             }
                         }
@@ -616,7 +673,8 @@ async fn run_loop(
                             _ => {}
                         }
 
-                        if runtime.cancelled() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd) {
+                        if runtime.cancelled() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd)
+                            || (!dry_run && (runtime.killswitch.is_user_interrupted() || foreground_hwnd() != inspection.hwnd)) {
                             stream_handle.abort();
                             final_status = "killed".into();
                             final_summary = "Run stopped or target lost focus before dispatch.".into();
@@ -636,6 +694,14 @@ async fn run_loop(
                         let exec = execute_command(&cmd, &frame, req.mode, true);
                         match exec {
                             Ok(outcome) => {
+                                if first_action && cmd.is_mutating() && !dry_run && !outcome.dry_run {
+                                    first_action = false;
+                                    let _ = app.emit_to("main", "agent://first-action", serde_json::json!({
+                                        "runId": &run_id, "capture": frame.capture_ms,
+                                        "response": first_response, "input": outcome.dispatch_ms,
+                                        "elapsed": started.elapsed().as_millis() as u64
+                                    }));
+                                }
                                 confirmed.push(raw.clone());
                                 let _ = app.emit(
                                     "agent://step",
@@ -685,6 +751,17 @@ async fn run_loop(
                             }
                         }
 
+                        // Never use two live team actions from the same observation.
+                        if team && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) {
+                            stream_handle.abort();
+                            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                            continue 'turns;
+                        }
+                        if team && turn_done {
+                            review_labels = Some(inspection.elements.iter()
+                                .filter(|e| !e.is_password && !e.name.trim().is_empty() && e.name.len()<=256)
+                                .take(60).map(|e|e.name.clone()).collect());
+                        }
                         if turn_done || commands_this_turn >= 6 {
                             break;
                         }
@@ -727,6 +804,36 @@ async fn run_loop(
 
         // Small settle time for Windows UI animations before next screenshot.
         tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+    }
+
+    if let Some(labels) = review_labels {
+        // End input before review. Never auto-retry an uncertain action.
+        let _ = app.emit("agent://status", AgentStatusEvent {
+            run_id: run_id.clone(), phase:"planning".into(), task:req.task.clone(),
+            mode:req.mode, model_spec:req.provider.model_spec.clone(), turn:last_turn,
+            max_turns, message:"Reviewer · checking final window labels".into(),
+            app_exe:last_app_exe.clone(), is_elevated:false,
+            elapsed_ms:started.elapsed().as_millis() as u64, confirm:None,
+        });
+        let model = req.provider.model_spec.trim_start_matches("opencode:");
+        let review = crate::opencode::review(model, &req.task, &labels);
+        tokio::pin!(review);
+        loop {
+            if runtime.cancelled() {
+                final_status = "killed".into();
+                final_summary = "Review stopped. Check the window for changes.".into();
+                break;
+            }
+            match tokio::time::timeout(std::time::Duration::from_millis(150),review.as_mut()).await {
+                Err(_) => continue,
+                Ok(Ok(evidence)) => { final_summary = format!("{final_summary} · {evidence}"); }
+                Ok(Err(e)) => {
+                    final_status = "error".into();
+                    final_summary = format!("Unverified result. Actions may already have occurred. {e}");
+                }
+            }
+            break;
+        }
     }
 
     if final_summary.is_empty() {

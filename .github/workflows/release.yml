@@ -12,15 +12,6 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    env:
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-      AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-      AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -67,6 +58,15 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --lib
 
       - name: Detect code-signing configuration
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         shell: pwsh
         working-directory: apps/desktop/src-tauri
         run: |
@@ -78,6 +78,8 @@ jobs:
           }
           "USE_AZURE_SIGNING=false" >> $env:GITHUB_ENV
           if (!$env:WINDOWS_CERTIFICATE) {
+            if ($env:GITHUB_REF_TYPE -eq 'tag') { throw "Configure Windows signing before publishing a release." }
+            "UNSIGNED=true" >> $env:GITHUB_ENV
             Write-Warning "Neither Azure Trusted Signing nor WINDOWS_CERTIFICATE is configured; building unsigned installers."
             return
           }
@@ -95,6 +97,25 @@ jobs:
           $win | Add-Member -NotePropertyName tsp -NotePropertyValue $true -Force
           $conf | ConvertTo-Json -Depth 32 | Set-Content tauri.conf.json -Encoding utf8
           Write-Host "Signing with certificate $($cert.Subject)"
+
+      - name: Configure signed in-app updates when a public key is available
+        shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        env:
+          PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          if (!$env:PUBLIC_KEY -or $env:UNSIGNED -eq 'true') { return }
+          $key = $env:PUBLIC_KEY.Trim()
+          if ($key -notmatch '^[A-Za-z0-9+/]+=*$') { throw "Invalid updater public key format" }
+          $config = Get-Content tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable
+          if (!$config.plugins) { $config.plugins = @{} }
+          $config.plugins.updater = @{
+            pubkey = $key
+            requireSignedVersion = $true
+            endpoints = @("https://github.com/sumitttt4/openskydive/releases/latest/download/latest.json")
+          }
+          $config | ConvertTo-Json -Depth 32 | Set-Content tauri.conf.json -Encoding utf8
+          "OPENSKYDIVE_UPDATE_KEY=$key" >> $env:GITHUB_ENV
 
       - name: Build Tauri app binary (Azure Trusted Signing flow)
         if: env.USE_AZURE_SIGNING == 'true'
@@ -151,6 +172,12 @@ jobs:
           $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Release tag and desktop version differ' }
           New-Item -ItemType Directory -Force -Path verified | Out-Null
+          $signed = $env:SIGNER -or $env:USE_AZURE_SIGNING -eq 'true'
+          if ($signed) {
+            $appSig = Get-AuthenticodeSignature "apps/desktop/src-tauri/target/release/openskydive.exe"
+            if ($appSig.Status -ne 'Valid') { throw "Invalid desktop application signature" }
+            if ($env:SIGNER -and $appSig.SignerCertificate.Thumbprint -ne $env:SIGNER) { throw "Unexpected application signer" }
+          }
           foreach ($pattern in @('nsis/*x64*setup.exe', 'msi/*x64*.msi')) {
             $files = @(Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/$pattern" -File)
             if ($files.Count -ne 1 -or !$files[0].Length) { throw "Missing or ambiguous installer: $pattern" }
@@ -162,13 +189,39 @@ jobs:
               $sig = Get-AuthenticodeSignature $file.FullName
               if ($sig.Status -ne 'Valid') { throw "Invalid Azure Trusted Signing signature: $file ($($sig.Status))" }
             }
+            if ($signed -and $sig.SignerCertificate.Subject -ne $appSig.SignerCertificate.Subject) { throw "Publisher mismatch" }
             Copy-Item $file.FullName verified/
             "$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower())  $($file.Name)" >> verified/SHA256SUMS.txt
           }
 
+          if ($signed) {
+            "Windows Authenticode signatures validated for $version" | Set-Content verified/WINDOWS-SIGNED.txt
+          }
+
+      - name: Sign the final Windows installer for Tauri updates
+        if: env.OPENSKYDIVE_UPDATE_KEY != ''
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw "Missing updater signing key" }
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $file = Get-ChildItem verified/*setup.exe
+          & ./apps/desktop/node_modules/.bin/tauri.cmd signer sign --app-version $version $file.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Update signing failed" }
+          $signature = (Get-Content "$($file.FullName).sig" -Raw).Trim()
+          if (!$signature) { throw "Missing update signature" }
+          $entry = @{
+            signature = $signature
+            url = "https://github.com/sumitttt4/openskydive/releases/download/v$version/$($file.Name)"
+          }
+          @{ version = $version; platforms = @{ "windows-x86_64" = $entry } } |
+            ConvertTo-Json -Depth 6 | Set-Content verified/latest.json -Encoding utf8
+
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installers
+          name: windows-installers-${{ env.UNSIGNED == 'true' && 'unsigned-test-only' || 'signed' }}
           path: verified/
 
       - name: Publish release on tag push
@@ -177,8 +230,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" verified/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" verified/* --verify-tag --title "OpenSkydive for Windows $GITHUB_REF_NAME" --generate-notes
-          fi
+          test -s verified/WINDOWS-SIGNED.txt || exit 1
+          gh release create "$GITHUB_REF_NAME" verified/* --verify-tag --title "OpenSkydive for Windows $GITHUB_REF_NAME" --generate-notes

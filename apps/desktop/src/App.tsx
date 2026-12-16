@@ -15,13 +15,21 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [models, setModels] = useState<ModelDescriptor[]>([]);
 
+  const [attempt,retry]=useState(0);
+  const [failure,fail]=useState("");
   useEffect(() => {
     if (isCapsule || isStage) return;
-    Promise.all([api.getSettings(), api.listModels()]).then(([s, m]) => {
-      setSettings(s);
-      setModels(m);
-    });
-  }, [isCapsule, isStage]);
+    let active=true;
+    fail("");
+    const timer=setTimeout(()=>{
+      if(active) fail("Startup timed out. Check the desktop connection.");
+    },15000);
+    Promise.allSettled([
+      api.getSettings().then(s=>{if(active)setSettings(s)}).catch(e=>{if(active)fail("Could not load settings. "+String(e))}),
+      api.listModels().then(m=>{if(active)setModels(m)}).catch(e=>{if(active)fail("Could not list local models. "+String(e))})
+    ]).then(()=>clearTimeout(timer));
+    return ()=>{active=false;clearTimeout(timer)};
+  }, [isCapsule, isStage, attempt]);
 
   useEffect(() => {
     if (isCapsule || isStage || !settings) return;
@@ -30,12 +38,18 @@ export function App() {
 
   useEffect(() => {
     if (isCapsule || isStage) return;
+    let disposed=false;
     let unlisten: (() => void) | undefined;
     listenEvent<AppSettings>("settings://updated", (s) => setSettings(s)).then(
-      (fn) => (unlisten = fn),
-    );
-    return () => unlisten?.();
-  }, [isCapsule, isStage]);
+      (fn) => { if(disposed) fn(); else unlisten=fn; },
+    ).catch(()=>{if(!disposed)fail("Settings updates disconnected.")});
+    return () => {disposed=true;unlisten?.()};
+  }, [isCapsule, isStage, attempt]);
+
+  useEffect(()=>{
+    if(settings && !failure && models.some(m=>m.runtimeReady) && !isCapsule && !isStage)
+      void api.dashboardReady().catch(()=>{});
+  },[settings,models,failure,isCapsule,isStage]);
 
   if (isStage) {
     return <StageOverlay />;
@@ -45,21 +59,24 @@ export function App() {
     return <Capsule />;
   }
 
+  const warning=failure && <div role="alert" className="fixed top-3 left-3 right-3 z-50 bg-surface text-ink p-3">
+    {failure} <button className="underline" onClick={()=>retry(n=>n+1)}>Retry</button>
+  </div>;
   if (!settings) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-canvas text-muted text-[13px]">
-        Loading OpenSkydive...
+        {warning || "Loading OpenSkydive..."}
       </div>
     );
   }
 
   return (
-    <SkydiveDashboard
+    <>{warning}<SkydiveDashboard
       settings={settings}
       models={models}
       onSettingsChanged={(updated) => setSettings(updated)}
       onModelsChanged={(updated) => setModels(updated)}
-    />
+    /></>
   );
 }
 

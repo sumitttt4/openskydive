@@ -45,6 +45,7 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri-plugin-updater = "2"
 keyring = { version = "3.6", features = ["windows-native"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",

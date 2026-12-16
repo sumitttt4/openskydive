@@ -1,3 +1,4 @@
+import {goals,type Stage,type Stats} from "../latency"
 import {useEffect,useRef,useState} from "react"
 import {Radio,Square} from "lucide-react"
 import {LiveSession} from "../live"
@@ -9,7 +10,8 @@ import {LiveOptions,restore} from "./LiveOptions"
 import type {Engine} from "../streamSpeech"
 import {Buddy} from "./Buddy"
 
-export function LivePanel({hwnd,busy,byok,windows,current}:{current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+  const [stats,setStats]=useState<Stats>({})
   const [shortId,setShortId]=useState("")
   const accounts=loadAccounts(current)
   const choices=accounts.rows.filter(a=>a.id!==accounts.active&&!validateAccount(a))
@@ -40,11 +42,12 @@ export function LivePanel({hwnd,busy,byok,windows,current}:{current:ProviderConf
   function start(){
     if(!hwnd||session.current)return
     if(!isTauriRuntime()){setMessage("Open the Windows app to use Live.");return}
+    setStats({});saveStats?.({})
     const live=new LiveSession(setMessage,m=>{
       session.current=null
       setActive(false)
       setMessage(m)
-    },{openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal})
+    },{openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
     session.current=live
     setActive(true)
     setMessage("Connecting microphone…")
@@ -108,6 +111,19 @@ export function LivePanel({hwnd,busy,byok,windows,current}:{current:ProviderConf
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" aria-label="Live model" value={model} onChange={e=>setModel(e.target.value)}/>
     </div>}
     <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrow and page keys.</p>
+    <details className="rounded-xl border border-line p-3">
+      <summary className="cursor-pointer font-medium">Live timings · {stats.action ? stats.action.last+" ms to first AI action" : stats.navigation ? stats.navigation.last+" ms to navigate" : "waiting for input"}</summary>
+      <table className="w-full my-3 text-right tabular-nums">
+        <thead><tr><th className="text-left">Stage · ms</th><th>Last</th><th>P95</th><th>Goal</th><th>Runs</th></tr></thead>
+        <tbody>{(Object.keys(goals) as Stage[]).map(k=>{
+          const row=stats[k], [name,target]=goals[k]
+          return <tr key={k}><td className="text-left py-1">{name}</td><td>{row?.last??"—"}</td>
+            <td className={row&&row.p95>target?"text-orange-500":""}>{row?.p95??"—"}</td>
+            <td>{target}</td><td>{row?.n??0}</td></tr>
+        })}</tbody>
+      </table>
+      <p className="text-muted">Last 50 samples per stage in this Live session. Mic timing estimates frame buffering and delivery. AI timing includes approvals and counts successful input only. Task submission, previews and read-only replies do not count as actions.</p>
+    </details>
     <div role="status" className="break-words">{message||(!hwnd?"Select a window above.":"Ready · microphone off")}</div>
   </section>
 }

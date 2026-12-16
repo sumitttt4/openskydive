@@ -26,7 +26,7 @@ export default function Home() {
   const [index, select] = useState(0);
   const example = examples[index];
   const {installer,exe,releaseName,loaded,available}=useRelease();
-  const directReady = !loaded || available;
+  const directReady = loaded && available && !!exe;
   return (
     <>
       <section className="hero">
@@ -35,7 +35,7 @@ export default function Home() {
           <h1>Your desktop.<br/><em>Your model.</em></h1>
           <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>Download for Windows</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? "Download for Windows" : "Windows downloads"}</a>
             <a href="#workflows">Explore tasks ↓</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
@@ -74,18 +74,18 @@ export default function Home() {
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>
           <div className="links">
-            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>Download for Windows</a>
+            <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={17}/>{directReady ? "Download for Windows" : "Windows downloads"}</a>
             <a href="/download">All download options →</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 installer (.exe and .msi)"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>
-          <article><Cpu/><h3>Connect a vision model for real tasks</h3><p>Choose Ollama, LM Studio, Claude, or a compatible server that accepts images and streams chat responses. Cloud models receive screen content even in Dry-Run. Provider fees may apply.</p></article>
+          <article><Cpu/><h3>Check your microphone and model</h3><p>In the Windows beta, open Diagnostics to test your mic and install speech recognition. Connect a provider, choose Speak, then stop and review your words before you run the task.</p></article>
         </div>
       </section>
       <section className="providerStrip"><small><i/>Model providers</small><h2>Choose where your screen goes.</h2>
-        <p>Run a vision model on your PC or connect a hosted service. Check where screenshots go before your first task.</p>
+        <p>Run a local vision model or connect a cloud provider. Cloud vision models receive screenshots even in Dry-Run. The experimental OpenCode option uses its installed CLI and sends task text and window labels to a remote model. Provider limits and fees may apply.</p>
         <div className="links"><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
       </section>
       <WorkflowLibrary />

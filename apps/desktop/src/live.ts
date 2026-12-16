@@ -1,3 +1,4 @@
+import {Latency,type FirstAction,type Stats} from "./latency"
 import {RealtimeCall} from "./realtime"
 import {StreamSpeech} from "./streamSpeech"
 import {route,prompt,shortTask,type Options} from "./companion"
@@ -27,7 +28,8 @@ export class SpeechGate {
     if (this.frames.length > 750) this.overflow = true
     if (this.quiet < 10) return
     const samples = this.voiced >= 4 && !this.overflow
-      ? this.frames.flatMap(f=>Array.from(f)) : undefined
+      ? new Float32Array(this.frames.length*frame.length) : undefined
+    if(samples)for(let i=0;i<this.frames.length;i++)samples.set(this.frames[i],i*frame.length)
     this.reset()
     return samples
   }
@@ -48,8 +50,12 @@ export function classify(input:string) {
 }
 
 export function pcm64(frame:Float32Array) {
-  const pcm = Int16Array.from(frame,x=>Math.round(Math.min(1,Math.max(-1,x))*32767))
-  return btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)))
+  const pcm=new Int16Array(frame.length)
+  for(let i=0;i<frame.length;i++)pcm[i]=Math.round(Math.min(1,Math.max(-1,frame[i]))*32767)
+  const bytes=new Uint8Array(pcm.buffer)
+  let binary=""
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+  return btoa(binary)
 }
 
 export class LiveSession {
@@ -74,14 +80,16 @@ export class LiveSession {
   private lastFrame = -Infinity
   private queue = Promise.resolve()
   private queued = 0
-  private times:number[] = []
+  private latency:Latency
+  private actionOff?:()=>void
+  private lastLoud=-Infinity
   private recognizer?:StreamSpeech
   private lastMeter=-Infinity
   private target=0
   private extraOff?:()=>void
   private proposal?:{goal:string,id:string,target:number,expires:number,approved:boolean}
   private reading=false
-  constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={}) {}
+  constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={},publish:(stats:Stats)=>void=()=>{}) {this.latency=new Latency(publish)}
 
   private signal(mood:Signal["mood"],label:string,level=0){
     if(!this.closed&&this.opts.look)void invoke("live_signal",{id:this.id,payload:{mood,label,level}}).catch(()=>{})
@@ -126,6 +134,7 @@ export class LiveSession {
     clearTimeout(this.handshake)
     this.unlisten?.()
     this.extraOff?.()
+    this.actionOff?.()
     this.recognizer?.close()
     this.opts.proposal?.("")
     this.mic?.disconnect()
@@ -154,6 +163,10 @@ export class LiveSession {
       this.target=hwnd
       this.id = await invoke<string>("live_begin",{hwnd,share:!!key,extra:this.opts.extra??[],streaming:!!this.opts.engine&&this.opts.engine!=="default",look:this.opts.look??null})
       if(this.closed){await invoke("live_end",{id:this.id});return}
+      this.actionOff=await listen<FirstAction>("agent://first-action",e=>{
+        if(!this.closed)this.latency.action(e.payload,performance.now())
+      })
+      if(this.closed){this.actionOff();return}
       if(this.opts.readBack){
         window.speechSynthesis?.getVoices()
         this.extraOff=await listen<AgentStatusEvent>("agent://status",e=>{
@@ -168,7 +181,11 @@ export class LiveSession {
       }
       this.mic = new AudioWorkletNode(this.context,"live-mic")
       this.context.createMediaStreamSource(stream).connect(this.mic).connect(this.context.destination)
-      this.mic.port.onmessage=({data})=>this.audio(data)
+      this.mic.port.onmessage=({data})=>{
+        if(data instanceof Float32Array){this.audio(data);return}
+        const lag=Math.max(0,((this.context?.currentTime??data.end)-data.end)*1000)
+        this.audio(data.frame,lag)
+      }
       if(key&&this.opts.openai){
         this.call=new RealtimeCall(this.context,m=>this.stop(m))
         void this.call.start(key,model,this.opts.personality??"Friendly",()=>{
@@ -220,13 +237,20 @@ export class LiveSession {
     } catch(e){this.stop(String(e))}
   }
 
-  private audio(data:Float32Array) {
-    if(this.closed || !this.focus || performance.now()-this.lastFocusCheck>300){this.gate.reset();return}
+  private audio(data:Float32Array,lag=0) {
+    if(this.closed || !this.focus || lag>300 || performance.now()-this.lastFocusCheck>300){this.gate.reset();return}
     if(this.ready&&!this.reading)this.call?this.call.audio(data):this.send({audio:{mimeType:"audio/pcm;rate=16000",data:pcm64(data)}})
     // Keep synthesized answers out of the action recognizer even on speaker loopback.
     // Gemini still receives mic input so its own interruption detection can cut playback.
     if(this.call?.speaking||this.speakers.size||this.reading){this.gate.reset();return}
-    const level=Math.sqrt(data.reduce((n,x)=>n+x*x,0)/data.length)
+    let energy=0
+    for(let i=0;i<data.length;i++)energy+=data[i]*data[i]
+    const level=Math.sqrt(energy/data.length)
+    if(level*level>0.00016){
+      const now=performance.now()
+      if(now-this.lastLoud>200)this.latency.record("onset",20+lag)
+      this.lastLoud=now-lag
+    }
     if(level>.013&&performance.now()-this.lastMeter>100){
       this.lastMeter=performance.now()
       this.signal("listening","Listening",Math.min(1,level*10))
@@ -235,10 +259,10 @@ export class LiveSession {
     const samples=this.gate.push(data)
 
     if(!samples)return
-    this.submit(samples,performance.now()-200)
+    this.submit(samples,this.lastLoud)
   }
 
-  private submit(source:number[]|string,start:number,approved?:LiveSession["proposal"]){
+  private submit(source:Float32Array|string,start:number,approved?:LiveSession["proposal"]){
     let dispatched=false
     if(this.queued>=3){this.stop("Speech backlog · stopped to prevent delayed input");return}
     if(typeof source==="string"&&!approved&&classify(source)==="stop"){this.stop();return}
@@ -248,9 +272,10 @@ export class LiveSession {
     this.queue=this.queue.then(async()=>{
       if(this.epoch!==epoch|| (approved&&performance.now()>approved.expires))return
       this.signal("thinking","Thinking")
-      const raw=typeof source==="string"?source:await invoke<string>("live_transcribe",{id:this.id,samples:source,hwnd})
+      const raw=typeof source==="string"?source:await invoke<string>("live_transcribe",{id:this.id,pcm:pcm64(source),hwnd})
       const input=approved?raw:route(raw,this.opts)
       if(this.epoch!==epoch)return
+      if(!approved && raw.trim())this.latency.record("speech",performance.now()-start)
       const kind=classify(input)
       if(kind==="stop"){this.stop();return}
       if(kind==="conversation"){
@@ -268,13 +293,15 @@ export class LiveSession {
       const alternate=kind!=="key"&&shortTask(task.slice(5))?this.opts.shortModel:undefined
       const result=await invoke<string>("live_dispatch",{id:this.id,text,hwnd,...(alternate?{alternate}:{})})
       dispatched=true
-      this.signal(kind==="key"?"done":"working",result)
+      if(this.closed)return
+      const elapsed=Math.round(performance.now()-start)
+      const run=result.startsWith("run:")
+      if(!approved && run)this.latency.submitted(result.slice(4),start)
       if(this.epoch!==epoch)return
-      const ms=Math.round(performance.now()-start)
-      if(kind==="key")this.times=[...this.times.slice(-19),ms]
-      const sorted=[...this.times].sort((a,b)=>a-b)
-      const p95=sorted[Math.ceil(sorted.length*.95)-1]
-      this.report(result+" · "+ms+" ms"+(kind==="key"?" · p95 "+p95+" ms ("+sorted.length+")":""))
+      if(kind==="key")this.latency.record("navigation",elapsed)
+      const label=run?"Task started":result
+      this.signal(kind==="key"?"done":"working",label)
+      this.report(kind==="key"?label+" · "+elapsed+" ms":label)
     }).catch(e=>{if(this.epoch===epoch){this.signal("error","Check dashboard");this.report(String(e))}}).finally(()=>{
       this.queued--
       if(approved&&!this.closed)this.answer(dispatched,approved)

@@ -317,6 +317,7 @@ pub fn format_uia_hints(inspection: &WindowInspection, max_items: usize) -> Stri
         let items: Vec<String> = inspection
             .elements
             .iter()
+            .filter(|element| !element.is_password)
             .take(max_items)
             .map(|e| {
                 let label = if !e.name.is_empty() {

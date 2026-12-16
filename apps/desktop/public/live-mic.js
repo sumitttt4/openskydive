@@ -10,7 +10,7 @@ class LiveMic extends AudioWorkletProcessor {
     if (mono) for (const sample of mono) {
       this.frame[this.at++] = sample
       if (this.at === this.frame.length) {
-        this.port.postMessage(this.frame, [this.frame.buffer])
+        this.port.postMessage({frame:this.frame, end:currentTime + mono.length/sampleRate}, [this.frame.buffer])
         this.frame = new Float32Array(320)
         this.at = 0
       }
