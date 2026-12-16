@@ -1031,8 +1031,26 @@ fn get_insights(state: State<'_, AppState>) -> Result<InsightsSummary, String> {
 }
 
 #[tauri::command]
-fn list_models(state: State<'_, AppState>) -> Vec<ModelDescriptor> {
-    catalog_with_runtimes(&state)
+fn list_models(app: AppHandle, state: State<'_, AppState>) -> Vec<ModelDescriptor> {
+    // The dashboard may request its initial catalog while Tauri is still
+    // creating the other webviews, before the setup callback has run.
+    if state.runtimes_dir.get().is_none() {
+        if let Ok(res) = app.path().resource_dir() {
+            let _ = state.runtimes_dir.set(res.join("runtimes"));
+        }
+    }
+    let models = catalog_with_runtimes(&state);
+    if let Ok(value) = std::env::var("OPENSKYDIVE_SMOKE") {
+        if let Ok(nonce) = uuid::Uuid::parse_str(&value) {
+            let path = std::env::temp_dir().join(format!("openskydive-{nonce}.catalog"));
+            let count = models.iter().filter(|model| model.runtime_ready).count();
+            if let Ok(mut file) = std::fs::OpenOptions::new().create_new(true).write(true).open(path) {
+                use std::io::Write;
+                let _ = write!(file, "{count}");
+            }
+        }
+    }
+    models
 }
 
 #[tauri::command]

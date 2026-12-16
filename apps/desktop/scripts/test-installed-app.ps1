@@ -36,7 +36,11 @@ try {
     if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
     $ready = (Test-Path $marker) -and ((Get-Content $marker -Raw) -eq "$($first.Id)")
   } until ($ready -or (Get-Date) -gt $deadline)
-  if (!$ready) { throw "No dashboard readiness signal. Title $($first.MainWindowTitle), responding $($first.Responding)" }
+  if (!$ready) {
+    $catalog = [IO.Path]::ChangeExtension($marker, "catalog")
+    if (Test-Path $catalog) { Write-Host "Models with a runtime: $(Get-Content $catalog)" }
+    else { Write-Host "No model catalog signal" }
+    throw "No dashboard readiness signal. Title $($first.MainWindowTitle), responding $($first.Responding)" }
   Write-Host "Mission Control loaded settings and found a bundled runtime."
   $second = Start-Process -FilePath $exe -ArgumentList 'openskydive://workflows/launch-checklist' -WorkingDirectory $dir -PassThru
   if (!$second.WaitForExit(20000)) { throw "Second launch kept running" }
