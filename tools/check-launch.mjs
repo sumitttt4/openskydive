@@ -47,3 +47,10 @@ for (const file of pages.filter(p=>p.startsWith("blog/")||p.startsWith("blog\\")
   }
 }
 console.log("Desktop", version, "·", pages.length, "HTML files ·", links, "internal links ·",Object.keys(templates).length,"workflow handoffs");
+
+const privacy = site("privacy.html");
+for (const topic of ["Dry-Run", "Windows Credential Manager", "Clear History", "Microphone and system sound"]) {
+  assert(privacy.includes(topic), "Missing privacy disclosure: " + topic);
+}
+assert(site("download.html").includes('href="/privacy"'));
+assert(site("_headers").includes("microphone=()"));

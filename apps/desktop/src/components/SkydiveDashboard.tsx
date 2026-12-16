@@ -511,6 +511,7 @@ export function SkydiveDashboard({
                 <div className="eyeline">Getting started · Windows</div>
                 <h2>Use the AI you <em>already have.</em></h2>
                 <p>Use your ChatGPT sign-in through Codex, choose a local model or try the offline demo. Guide points to the next step while you control the mouse.</p>
+                <p>Hosted AI can receive screenshots and task text even in Dry-Run. <button type="button" className="osLink" onClick={()=>setTab("safety")}>What OpenSkydive can access</button></p>
                 <ol className="list-decimal pl-5 space-y-2">
                   <li>{settings.agent.modelSpec.startsWith("demo:")?"Choose a provider for your own tasks.":"Provider selected · "+settings.agent.modelSpec}</li>
                   <li>{ready?"Speech is set up. Test your microphone in Diagnostics.":"Open Set up voice, download a speech model and select Use."}</li>
@@ -1128,9 +1129,18 @@ export function SkydiveDashboard({
             <div>
               <h1 className="font-display text-[26px]">Windows Safety Gate & Killswitch</h1>
               <p className="text-[13px] text-muted mt-0.5">
-                Every streamed command passes deterministic Windows guardrails before touching `SendInput`.
+                Stay present during automation. Press Esc twice quickly to stop a task. End Live separately to stop listening.
               </p>
             </div>
+
+            <section className="rounded-xl border border-line bg-surface p-4 space-y-3 text-[13px]">
+              <h2 className="font-display text-xl">What OpenSkydive can access</h2>
+              <p><strong>Screen and AI · </strong>{scoped ? "Task screenshots use the selected window." : "Desktop tasks can capture the screen."} The window picker reads window titles. Hosted AI can receive images, control text and your request even in Dry-Run. Installed agents may use cloud services.</p>
+              <p><strong>Audio · </strong>{settings.byok.enabled ? "Your speech API can receive audio clips." : "Speech recognition runs locally."} Your AI may still receive the transcript. Live listens between tasks. Meeting capture can include PC audio.</p>
+              <p><strong>Input and files · </strong>Shortcuts and pause controls monitor input. Drive can click, type and access files through apps. Pasting may leave text in clipboard history.</p>
+              <p><strong>Storage · </strong>Settings containing manual keys are encrypted. Saved screenshots are unencrypted on this PC. Clearing runs and screenshots leaves separate transcripts, exports and provider records intact.</p>
+              <button type="button" className="osLink" onClick={()=>setTab("history")}>Review Run History</button>
+            </section>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="rounded-xl border border-line bg-surface p-4">

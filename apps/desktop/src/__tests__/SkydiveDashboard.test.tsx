@@ -34,6 +34,8 @@ describe("OpenSkydive Windows Desktop UI", () => {
     // Switch to Safety & Hooks tab
     fireEvent.click(screen.getByText("Safety & Hooks"));
     expect(screen.getByText("Windows Safety Gate & Killswitch")).toBeTruthy();
+    expect(screen.getByText(/Saved screenshots are unencrypted/)).toBeTruthy();
+    expect(screen.getByText("Review Run History")).toBeTruthy();
     expect(screen.getByText("Double-Esc Killswitch")).toBeTruthy();
   });
 
