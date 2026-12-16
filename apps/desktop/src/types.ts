@@ -12,7 +12,7 @@ export type AppTheme = "system" | "light" | "dark";
 
 export type OverlayMonitor = "cursor" | "primary";
 
-export type AgentMode = "dry_run" | "drive" | "target_app";
+export type AgentMode = "dry_run" | "guide" | "drive" | "target_app";
 
 export type SafetyAction = "allow" | "confirm" | "deny";
 

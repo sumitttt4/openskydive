@@ -44,3 +44,11 @@ Optional paid probe from apps/desktop with the key set and the native CLI instal
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --lib claude_cli_probe -- --ignored --nocapture
 ```
+
+## Guide and private window capture
+
+Select a connected provider and choose Guide in Mission Control. Pick a window, ask "Where is the search box?", choose Show me and focus that window within five seconds. Follow the instruction yourself. Ask again after the screen changes. Guide never dispatches mouse or keyboard actions. The offline demo supports Dry-Run only.
+
+Guide and Target App use Windows PrintWindow for the selected window. A cloud provider may receive its contents and accessibility labels. Avoid sensitive documents. Some apps return incomplete or blank images. Check the preview before using Target App. A failed window capture must never retry as a desktop screenshot. Drive and Dry-Run still use monitor capture.
+
+For a manual Windows check, overlap a disposable document with another window showing a distinctive test phrase. Preview the document and confirm the overlapping phrase is absent. Minimize the document and check that preview fails. Restore it and test Guide with the pointer parked away from search. Confirm the hint appears without pointer movement, clicks or typing. Repeat at 150% display scaling.

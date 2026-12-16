@@ -186,7 +186,7 @@ pub fn spawn_with_review(
     if team && (req.mode != AgentMode::TargetApp || !(req.provider.model_spec.starts_with("opencode:") || req.provider.model_spec.starts_with("claude-cli:"))) {
         anyhow::bail!("Team tasks require OpenCode or Claude CLI and one selected window.");
     }
-    if req.mode == AgentMode::TargetApp && req.target_hwnd.unwrap_or(0) == 0 {
+    if req.mode.needs_window() && req.target_hwnd.unwrap_or(0) == 0 {
         anyhow::bail!("Select a target window in Mission Control before running this task.");
     }
     let (vendor, _) = parse_model_spec(&req.provider.model_spec)?;
@@ -203,7 +203,7 @@ pub fn spawn_with_review(
 
     // Arm before handing off so a prompt Stop cannot be lost during startup.
     runtime.superseded.store(false, Ordering::SeqCst);
-    runtime.killswitch.arm_with_target(req.mode == AgentMode::Drive, req.mode == AgentMode::TargetApp);
+    runtime.killswitch.arm_with_target(req.mode == AgentMode::Drive, req.mode.needs_window());
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
         *id = Some(run_id.clone());
@@ -228,7 +228,13 @@ async fn run_loop(
     let started = std::time::Instant::now();
     let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
     let safety_cfg = req.safety.clone().unwrap_or_default();
-    let dry_run = req.mode == AgentMode::DryRun;
+    let dry_run = req.mode.read_only();
+    let guide = req.mode == AgentMode::Guide;
+    let goal = if guide {
+        format!("Guide the user through this request: {}. Give ONE next step. First say a short instruction with the visible control name, then move to that control or use done for a text-only answer. The user performs every action. Never claim an action was performed.", req.task)
+    } else {
+        req.task.clone()
+    };
 
     exclude_own_overlays(&app);
 
@@ -302,7 +308,7 @@ async fn run_loop(
             },
         );
 
-        let target_hwnd = if req.mode == AgentMode::TargetApp {
+        let target_hwnd = if req.mode.needs_window() {
             req.target_hwnd
         } else {
             None
@@ -404,7 +410,7 @@ async fn run_loop(
         );
 
         let context = build_turn_context(
-            &req.task,
+            &goal,
             &frame,
             &inspection,
             turn,
@@ -412,7 +418,7 @@ async fn run_loop(
             &confirmed,
             &feedback,
             &notes,
-            dry_run,
+            dry_run && !guide,
         );
 
         // 2. Stream planner lines and execute each line as it arrives!
@@ -420,7 +426,7 @@ async fn run_loop(
         let provider_cfg = req.provider.clone();
         let frame_for_stream = frame.clone();
         let insp_for_stream = inspection.clone();
-        let task_for_stream = req.task.clone();
+        let task_for_stream = goal.clone();
         let crop_for_stream = pending_crop.take();
 
         let inference_start = std::time::Instant::now();
@@ -461,6 +467,7 @@ async fn run_loop(
             }
             let parsed_lines = match chunk {
                 Some(ref c) => parser.push_chunk(c),
+                None if guide => parser.finish(),
                 None => Vec::new(),
             };
 
@@ -481,6 +488,31 @@ async fn run_loop(
                     ParsedLine::Command { cmd, raw } => {
                         step_index += 1;
                         commands_this_turn += 1;
+
+                        // Guide consumes the first suggestion here, before approval or dispatch.
+                        if guide {
+                            if let AgentCommand::Say { text } = &cmd {
+                                notes.push(text.clone());
+                                continue;
+                            }
+                            if matches!(&cmd, AgentCommand::Note { .. } | AgentCommand::Wait { .. }) {
+                                continue;
+                            }
+                            let point = cmd.target_point();
+                            let hint = notes.last().cloned().unwrap_or_else(|| match &cmd {
+                                AgentCommand::Done { summary } => summary.clone(),
+                                _ => cmd.short_label(),
+                            });
+                            let _ = app.emit("agent://stage", StageOverlayEvent {
+                                visible: true, mode: req.mode, phase: "dry_run".into(),
+                                pointer_norm: point, highlight_label: point.map(|_| "Here".into()),
+                                status_text: hint.clone(), recent_trail: Vec::new(),
+                            });
+                            final_status = "completed".into();
+                            final_summary = hint;
+                            stream_handle.abort();
+                            break 'turns;
+                        }
 
                         let mut verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
                         if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"))
@@ -774,6 +806,12 @@ async fn run_loop(
             }
         }
 
+        if guide && !turn_done && !notes.is_empty() {
+            final_summary = notes.join(" ");
+            final_status = "completed".into();
+            stream_handle.abort();
+            break 'turns;
+        }
         if turn_done || commands_this_turn >= 6 {
             stream_handle.abort();
             if turn_done { break; }
@@ -881,7 +919,7 @@ async fn run_loop(
     );
 
     // Keep the final Dry-Run preview visible briefly, then hide the stage overlay.
-    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(if guide { 6500 } else { 1200 })).await;
     if runtime.running.load(Ordering::SeqCst) { return; }
     let _ = app.emit(
         "agent://stage",

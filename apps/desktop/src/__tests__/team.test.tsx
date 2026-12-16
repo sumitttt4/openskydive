@@ -64,3 +64,24 @@ it("preserves the Claude CLI route through planning and operator handoff",async(
   expect(request.provider.modelSpec).toBe("claude-cli:sonnet");
   expect(request.provider.apiKey).toBe("");
 });
+
+it("keeps Guide scoped to one chosen window without team execution or desktop attachments", async () => {
+  const settings = await api.getSettings();
+  vi.spyOn(api, "getSettings").mockResolvedValue({
+    ...settings, agent: {...settings.agent, mode: "guide", modelSpec: "opencode:opencode/model-free"}
+  });
+  const run = vi.spyOn(api, "agentStartRun").mockResolvedValue("guide-run");
+  render(<App/>);
+  const show = await screen.findByText("Show me");
+  expect(screen.queryByText("Team mode off")).toBeNull();
+  expect(screen.queryByText(/Save a local screenshot/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Task"), {target: {value: "Where is search?"}});
+  fireEvent.click(show);
+  expect(run).not.toHaveBeenCalled();
+  await screen.findByText(/msedge.exe/i, {selector: "option"});
+  fireEvent.change(screen.getByLabelText("Target window"), {target: {value: "1001"}});
+  fireEvent.click(show);
+  await waitFor(() => expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({mode: "guide", targetHwnd: 1001}), false
+  ));
+});

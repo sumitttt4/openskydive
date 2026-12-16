@@ -9,10 +9,22 @@ use std::time::Duration;
 pub enum AgentMode {
     /// Plans and draws annotations/companion pointer on screen, executes nothing.
     DryRun,
+    /// One read-only instruction for a selected window.
+    Guide,
     /// Full live desktop control on Windows with safety gate + killswitch.
     Drive,
     /// Scoped to a specific Windows HWND (capture & UIA locked to target app).
     TargetApp,
+}
+
+impl AgentMode {
+    pub fn needs_window(self) -> bool {
+        matches!(self, Self::Guide | Self::TargetApp)
+    }
+
+    pub fn read_only(self) -> bool {
+        matches!(self, Self::Guide | Self::DryRun)
+    }
 }
 
 impl Default for AgentMode {
@@ -40,7 +52,7 @@ pub fn execute_command(
     norm1000: bool,
 ) -> Result<ExecutionOutcome> {
     let t0 = std::time::Instant::now();
-    let dry_run = mode == AgentMode::DryRun;
+    let dry_run = mode.read_only();
 
     let (physical_point, norm_point) = if let Some((x, y)) = cmd.target_point() {
         let (px, py) = frame.model_to_physical(x, y, norm1000);
@@ -485,4 +497,12 @@ pub(crate) fn navigate(key: &str) -> Result<()> {
         }
     }
     win_input::press_combo(&[key.to_string()])
+}
+
+#[test]
+fn guide_requires_a_window_and_never_dispatches_input() {
+    let mode: AgentMode = serde_json::from_str("\"guide\"").unwrap();
+    assert!(mode.needs_window() && mode.read_only());
+    assert!(!AgentMode::Drive.read_only());
+    assert!(!AgentMode::TargetApp.read_only());
 }

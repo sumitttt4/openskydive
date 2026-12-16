@@ -619,7 +619,7 @@ fn finish_capture_and_transcribe(app: AppHandle) {
         // Dashboard recordings are drafts. A global shortcut cannot identify the
         // dashboard's selected window, so Target App also requires review.
         if draft || (settings.agent.voice_to_agent &&
-            settings.agent.mode == crate::agent::executor::AgentMode::TargetApp) {
+            settings.agent.mode.needs_window()) {
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.show();
                 let _ = main.set_focus();

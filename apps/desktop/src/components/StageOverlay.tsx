@@ -40,14 +40,14 @@ export function StageOverlay() {
   }
 
   const modeColor =
-    stage.mode === "dry_run"
+    stage.mode === "guide" ? "#2DD4BF" : stage.mode === "dry_run"
       ? "#F59E0B"
       : stage.mode === "target_app"
         ? "#A78BFA"
         : "#38BDF8";
 
   const modeLabel =
-    stage.mode === "dry_run"
+    stage.mode === "guide" ? "GUIDE · YOUR TURN" : stage.mode === "dry_run"
       ? "DRY-RUN PREVIEW"
       : stage.mode === "target_app"
         ? "TARGET APP"
@@ -75,7 +75,7 @@ export function StageOverlay() {
           {modeLabel}
         </span>
         {stage.statusText && (
-          <span className="max-w-[260px] truncate text-[12px] text-white/85">
+          <span className={stage.mode === "guide" ? "max-w-[48vw] break-words text-sm text-white" : "max-w-[260px] truncate text-[12px] text-white/85"}>
             {stage.statusText}
           </span>
         )}

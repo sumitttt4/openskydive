@@ -295,7 +295,7 @@ mod win_impl {
         list
     }
 
-    pub fn capture_rect_rgb(rect: ScreenRect) -> Result<RgbImage> {
+    pub fn capture_rect_rgb(rect: ScreenRect, target: Option<isize>) -> Result<RgbImage> {
         let w = rect.width.max(1);
         let h = rect.height.max(1);
         unsafe {
@@ -315,7 +315,20 @@ mod win_impl {
                 return Err(anyhow!("CreateCompatibleBitmap failed"));
             }
             let old = SelectObject(hdc_mem, hbm);
-            let blt_ok = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, rect.x, rect.y, SRCCOPY);
+            // A desktop crop can expose an unrelated window covering the target.
+            // Start with black pixels and never fall back to desktop capture.
+            let copied = if let Some(handle) = target {
+                use windows::Win32::Graphics::Gdi::{PatBlt, BLACKNESS};
+                use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+                use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+                let hwnd = HWND(handle as *mut core::ffi::c_void);
+                handle != 0 && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+                    && PatBlt(hdc_mem, 0, 0, w, h, BLACKNESS).as_bool()
+                    && PrintWindow(hwnd, hdc_mem, PRINT_WINDOW_FLAGS(2)).as_bool()
+            } else {
+                BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, rect.x, rect.y, SRCCOPY).is_ok()
+            };
+            let _ = SelectObject(hdc_mem, old);
 
             let mut bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -331,7 +344,7 @@ mod win_impl {
             };
 
             let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-            let lines = if blt_ok.is_ok() {
+            let lines = if copied {
                 GetDIBits(
                     hdc_mem,
                     hbm,
@@ -345,11 +358,13 @@ mod win_impl {
                 0
             };
 
-            let _ = SelectObject(hdc_mem, old);
             let _ = DeleteObject(hbm);
             let _ = DeleteDC(hdc_mem);
             let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
 
+            if target.is_some() && (lines != h || bgra.chunks_exact(4).all(|p| p[..3] == [0,0,0])) {
+                return Err(anyhow!("Cannot capture this window privately. Restore it or select another window."));
+            }
             if lines == 0 {
                 return Err(anyhow!("Screen BitBlt/GetDIBits captured 0 scanlines"));
             }
@@ -391,7 +406,7 @@ mod win_impl {
     pub fn list_visible_windows() -> Vec<WindowTargetInfo> {
         Vec::new()
     }
-    pub fn capture_rect_rgb(rect: ScreenRect) -> Result<RgbImage> {
+    pub fn capture_rect_rgb(rect: ScreenRect, target: Option<isize>) -> Result<RgbImage> {
         Ok(RgbImage::new(rect.width.max(1) as u32, rect.height.max(1) as u32))
     }
     pub fn foreground_hwnd() -> isize {
@@ -433,7 +448,7 @@ pub fn capture_frame(
     #[cfg(not(target_os = "windows"))]
     let (capture_rect, window_title, app_exe) = (active_monitor_rect(), String::from("Desktop"), String::from("unknown"));
 
-    let raw = win_impl::capture_rect_rgb(capture_rect)?;
+    let raw = win_impl::capture_rect_rgb(capture_rect, target_hwnd)?;
     let max_dim = raw.width().max(raw.height()).max(1);
     let scaled = if max_dim > max_edge {
         let ratio = max_edge as f64 / max_dim as f64;
@@ -486,7 +501,24 @@ pub fn capture_zoom_crop(
         width: (px2 - px1).abs().max(64),
         height: (py2 - py1).abs().max(64),
     };
-    let raw = win_impl::capture_rect_rgb(rect)?;
+    let raw = if base_frame.target_hwnd.is_some() {
+        // Zoom only into the already approved window image.
+        let bytes = BASE64.decode(&base_frame.jpeg_base64)?;
+        let image = image::load_from_memory(&bytes)?.to_rgb8();
+        let bounds = base_frame.capture_rect;
+        let sx = image.width() as f64 / bounds.width.max(1) as f64;
+        let sy = image.height() as f64 / bounds.height.max(1) as f64;
+        let left = ((rect.x - bounds.x) as f64 * sx) as u32;
+        let top = ((rect.y - bounds.y) as f64 * sy) as u32;
+        if left >= image.width() || top >= image.height() {
+            return Err(anyhow!("Zoom is outside the selected window"));
+        }
+        let width = ((rect.width as f64 * sx).ceil() as u32).clamp(1, image.width() - left);
+        let height = ((rect.height as f64 * sy).ceil() as u32).clamp(1, image.height() - top);
+        image::imageops::crop_imm(&image, left, top, width, height).to_image()
+    } else {
+        win_impl::capture_rect_rgb(rect, None)?
+    };
     let mut jpeg_buf = Cursor::new(Vec::new());
     let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, 85);
     enc.encode_image(&raw)?;
@@ -497,8 +529,7 @@ pub fn capture_zoom_crop(
 mod tests {
     use super::*;
 
-    #[test]
-    fn maps_norm1000_and_pixels_to_multi_monitor_physical_coords() {
+    fn fixture() -> CapturedFrame {
         let frame = CapturedFrame {
             width: 1280,
             height: 720,
@@ -523,6 +554,26 @@ mod tests {
             target_hwnd: None,
         };
 
+        frame
+    }
+
+    #[test]
+    fn private_zoom_uses_only_the_supplied_frame() {
+        let mut frame = fixture();
+        frame.target_hwnd = Some(42);
+        assert!(capture_zoom_crop(&frame, 0., 0., 500., 500., true).is_err());
+        let image = RgbImage::from_pixel(128, 72, image::Rgb([0, 200, 0]));
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes).encode_image(&image).unwrap();
+        frame.jpeg_base64 = BASE64.encode(bytes);
+        let crop = capture_zoom_crop(&frame, 0., 0., 500., 500., true).unwrap();
+        let decoded = image::load_from_memory(&BASE64.decode(crop).unwrap()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (64, 36));
+    }
+
+    #[test]
+    fn maps_norm1000_and_pixels_to_multi_monitor_physical_coords() {
+        let frame = fixture();
         assert_eq!(frame.model_to_physical(500.0, 500.0, true), (-960, 540));
         assert_eq!(frame.model_to_physical(640.0, 360.0, false), (-960, 540));
         assert_eq!(frame.physical_to_norm1000(-960, 540), (500, 500));
