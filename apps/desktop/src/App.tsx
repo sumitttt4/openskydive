@@ -16,18 +16,22 @@ export function App() {
   const [models, setModels] = useState<ModelDescriptor[]>([]);
 
   const [attempt,retry]=useState(0);
+  const timeoutMessage = "Startup timed out. Check the desktop connection.";
   const [failure,fail]=useState("");
   useEffect(() => {
     if (isCapsule || isStage) return;
     let active=true;
     fail("");
     const timer=setTimeout(()=>{
-      if(active) fail("Startup timed out. Check the desktop connection.");
+      if(active) fail(current => current || timeoutMessage);
     },15000);
     Promise.allSettled([
       api.getSettings().then(s=>{if(active)setSettings(s)}).catch(e=>{if(active)fail("Could not load settings. "+String(e))}),
       api.listModels().then(m=>{if(active)setModels(m)}).catch(e=>{if(active)fail("Could not list local models. "+String(e))})
-    ]).then(()=>clearTimeout(timer));
+    ]).then(() => {
+      clearTimeout(timer);
+      if (active) fail(current => current === timeoutMessage ? "" : current);
+    });
     return ()=>{active=false;clearTimeout(timer)};
   }, [isCapsule, isStage, attempt]);
 
