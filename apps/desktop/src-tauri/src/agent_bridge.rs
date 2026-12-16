@@ -1,4 +1,4 @@
-// Warm local transports, fresh task context per observation. No token files are read.
+// Warm local transports, one bounded conversation per task and selected window. No token files are read.
 use anyhow::{anyhow,bail,ensure,Context,Result};
 use serde_json::{json,Value};
 use std::{env,path::PathBuf,process::Stdio,time::Duration};
@@ -15,7 +15,20 @@ pub fn installed_agents()->Vec<String>{
     AGENTS.iter().filter(|a|executable(a.0).is_some()).map(|a|a.0.to_owned()).collect()
 }
 
+#[derive(Default)]
+struct Conversation {
+    scope: String,
+    id: String,
+    turns: usize,
+}
+impl Conversation {
+    fn reusable(&self, scope: &str) -> bool {
+        !scope.is_empty() && self.scope == scope && !self.id.is_empty() && self.turns < 8
+    }
+}
+
 struct Server {
+    conversation: Conversation,
     id:String, child:Child, input:ChildStdin, output:BufReader<ChildStdout>,
     workspace:tempfile::TempDir, sequence:u64
 }
@@ -40,7 +53,7 @@ impl Server {
         let mut child=cmd.spawn()?;
         let input=child.stdin.take().context("No agent input")?;
         let output=BufReader::new(child.stdout.take().context("No agent output")?);
-        let mut s=Self{id:id.into(),child,input,output,workspace,sequence:0};
+        let mut s=Self{id:id.into(),child,input,output,workspace,sequence:0,conversation:Conversation::default()};
         let info=json!({"name":"openskydive","version":env!("CARGO_PKG_VERSION")});
         if id=="codex"{
             s.rpc("initialize",json!({"clientInfo":info,"capabilities":{"experimentalApi":false}})).await?;
@@ -97,7 +110,7 @@ impl Server {
             }
         }
     }
-    async fn request(&mut self,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
+    async fn request(&mut self,prompt:Option<&str>,jpeg:Option<&str>,scope:&str)->Result<String>{
         if self.id!="codex" {
             let s=self.rpc("session/new",json!({"cwd":self.workspace.path(),"mcpServers":[]})).await?;
             let sid=s["sessionId"].as_str().context("Sign into the agent and enable ACP")?;
@@ -108,8 +121,13 @@ impl Server {
         let account=self.rpc("account/read",json!({"refreshToken":false})).await?;
         ensure!(account["account"]["type"]=="chatgpt","Sign in with ChatGPT using codex login, then test again. API key sessions are excluded.");
         let Some(text)=prompt else{return Ok("ChatGPT sign-in confirmed by Codex. Uses your Codex allowance.".into())};
+        if !self.conversation.reusable(scope) {
         let t=self.rpc("thread/start",json!({"ephemeral":true,"sandbox":"read-only","approvalPolicy":"never","cwd":self.workspace.path(),"baseInstructions":"Return desktop planner text only. Never use tools, files or shell commands."})).await?;
         let thread=t["thread"]["id"].as_str().context("No Codex thread")?;
+        self.conversation=Conversation{scope:scope.into(),id:thread.into(),turns:0};
+        }
+        let thread=self.conversation.id.clone();
+        self.conversation.turns+=1;
         let mut input=vec![json!({"type":"text","text":text,"text_elements":[]})];
         if let Some(img)=jpeg {input.push(json!({"type":"image","url":format!("data:image/jpeg;base64,{img}")}));}
         let r=self.rpc("turn/start",json!({"threadId":thread,"input":input})).await?;
@@ -130,7 +148,7 @@ impl Server {
     }
 }
 
-pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
+pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>,scope:&str)->Result<String>{
     ensure!(AGENTS.iter().any(|a|a.0==id),"Unknown agent");
     let mut slot=WARM.try_lock().map_err(|_|anyhow!("Agent busy. Try again shortly."))?;
     // Cancellation drops the uncommitted child. Never replay an interrupted request.
@@ -141,7 +159,7 @@ pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
             },
             _=>Server::start(id).await?
         };
-        let response=server.request(prompt,jpeg).await?;
+        let response=server.request(prompt,jpeg,scope).await?;
         if server.sequence<60 {*slot=Some(server);}
         Ok(response)
     }).await.map_err(|_|anyhow!("Local agent timed out. No fallback was run."))?
@@ -149,6 +167,13 @@ pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn context_is_scoped_and_bounded(){
+        let mut c=Conversation{scope:"run:42".into(),id:"thread".into(),turns:1};
+        assert!(c.reusable("run:42"));
+        for other in ["","run:43","next:42"] { assert!(!c.reusable(other)); }
+        c.turns=8;
+        assert!(!c.reusable("run:42"));
+    }
     #[test] fn fixed_commands_only(){
         for bad in ["","cmd","..","powershell","C:\\unknown.exe","codex --help"]{assert!(executable(bad).is_none());}
     }

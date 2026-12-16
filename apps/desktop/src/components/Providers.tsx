@@ -213,6 +213,20 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       test(isTauriRuntime());
     } catch(e){report(String(e));test(false)} finally{wait(false)}
   }
+  useEffect(()=>{
+    if(kind!=="codex" || !isTauriRuntime() || !installed.includes("codex")) return;
+    let active=true;
+    const refresh=async()=>{
+      try {
+        const result=await api.agentTestProvider({modelSpec:"codex:codex",baseUrl:"",apiKey:""});
+        if(active){report(result);test(true)}
+      } catch(e){if(active){test(false);report(String(e))}}
+    };
+    void refresh();
+    window.addEventListener("focus",refresh);
+    return ()=>{active=false;window.removeEventListener("focus",refresh)};
+  },[kind,installed]);
+
   async function quickOpenCode(){
     if(busy||pending||!isTauriRuntime())return;
     wait(true);report("Looking for free models…");
@@ -276,7 +290,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       {bridge?<div className="authCard">
         {kind==="codex"?<>
           <strong>Use your ChatGPT account</strong>
-          <p>Install codex.exe on PATH. Already signed in? Test the connection. Otherwise sign in through Codex, then return here. Screenshots go to Codex when you run a task. Codex plan limits apply.</p>
+          <p>Install codex.exe on PATH. We check your ChatGPT sign-in when you return from the browser. Use Test connection to retry. Screenshots go to Codex when you run a task. Codex plan limits apply.</p>
           <button className="osLink" disabled={pending||busy} onClick={async()=>{
             test(false);
             try{await api.codexLogin();report("Finish ChatGPT sign-in in the browser and test again.")}

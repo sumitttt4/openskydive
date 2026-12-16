@@ -473,6 +473,7 @@ async fn run_loop(
         let frame_for_stream = frame.clone();
         let insp_for_stream = inspection.clone();
         let task_for_stream = goal.clone();
+        let scope = format!("{run_id}:{}", inspection.hwnd);
         let crop_for_stream = pending_crop.take();
 
         let inference_start = std::time::Instant::now();
@@ -485,6 +486,7 @@ async fn run_loop(
                 crop_for_stream.as_deref(),
                 &insp_for_stream,
                 &task_for_stream,
+                &scope,
                 tx.clone(),
             )
             .await;
