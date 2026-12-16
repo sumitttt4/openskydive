@@ -249,6 +249,23 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     <div className="pLine"><h1>Providers</h1>
       <button className="osAction" disabled={busy||pending} onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
     </div>
+    {onboarding && <div className="authCard">
+      <strong>Use a subscription on this PC</strong>
+      <p>Choose a signed-in tool to check its connection. Tasks use your provider’s plan limits. You can also choose a local model below.</p>
+      <div className="pLine flex-wrap">
+        <button className="osAction" disabled={busy||pending}
+          onClick={()=>open({id:crypto.randomUUID(),name:"ChatGPT via Codex",modelSpec:"codex:codex",apiKey:"",baseUrl:""})}>
+          {installed.includes("codex")?"Check ChatGPT sign-in":"Set up Codex"}
+        </button>
+        {installed.filter(id=>Object.hasOwn(agents,id)).map(id=>{
+          const name=agents[id as keyof typeof agents]
+          return <button key={id} className="osLink" disabled={busy||pending}
+            onClick={()=>open({id:crypto.randomUUID(),name:name+" ACP",modelSpec:"acp:"+id,apiKey:"",baseUrl:""})}>
+            Connect {name}
+          </button>
+        })}
+      </div>
+    </div>}
     <div className="pBox pLine pDefault">
       <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
       <select aria-label="Default provider" disabled={busy||pending} value={active} onChange={e=>choose(rows.find(a=>a.id===e.target.value)??demo)}>

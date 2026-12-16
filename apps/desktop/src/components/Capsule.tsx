@@ -97,7 +97,10 @@ export function Capsule() {
     };
   }, []);
 
-  if(buddy)return <div className="h-screen flex items-center">{buddy}</div>
+  if(buddy)return <div className="h-screen flex items-center">
+    <span data-tauri-drag-region title="Drag voice island" className="cursor-grab rounded-l-full bg-zinc-900 px-2 py-2 text-white">⠿</span>
+    {buddy}
+  </div>
 
   return (
     <div
@@ -109,6 +112,7 @@ export function Capsule() {
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
         <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg"
           style={{ width: 248, height: 44, background: look.theme === "dark" ? "#141519" : "#fff", color: look.theme === "dark" ? "white" : "#141519" }}>
+          <span data-tauri-drag-region title="Drag voice island" className="cursor-grab px-1">⠿</span>
           <span className="rounded-full w-2 h-2" style={{ background: agent.phase === "error" ? "#ef5757" : look.accent }} />
           <span>{{
             capturing: "Reading screen", planning: "Planning", acting: agent.mode === "dry_run" ? "Previewing" : "Working",

@@ -44,6 +44,7 @@ export class SpeechGate {
 
 export function classify(input:string) {
   const phrase = input.trim().toLowerCase().replace(/[.,!?]+$/, "")
+  if (/^(pause task|cancel task|stop task)$/.test(phrase)) return "interrupt"
   if (/^(stop|cancel|stop listening|end live)$/.test(phrase)) return "stop"
   if (/^(next tab|previous tab|find on page|address bar|zoom in|zoom out|reset zoom|left|right|up|down|(?:go to |scroll to )(?:the )?(?:top|bottom)|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
   if (/^instead[, ]+\S/.test(phrase)) return "correction"
@@ -296,6 +297,16 @@ export class LiveSession {
       if(!approved && raw.trim())this.latency.record("speech",performance.now()-start)
       const kind=classify(input)
       if(kind==="stop"){this.stop();return}
+      if(kind==="interrupt"){
+        if(this.opts.arrowsOnly)return
+        await invoke("live_interrupt",{id:this.id})
+        if(!this.closed && epoch===this.epoch){
+          this.answer(false)
+          this.signal("listening","Listening")
+          this.report("Task stopped. Live is still listening.")
+        }
+        return
+      }
       if(this.opts.arrowsOnly && !/^(left|right|up|down)[.,!?]*$/i.test(input.trim())){
         this.latency.count("skipped")
         this.signal("idle","Arrows only")

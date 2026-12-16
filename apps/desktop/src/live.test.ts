@@ -12,6 +12,8 @@ describe("Live voice",()=>{
       expect(classify(phrase)).toBe("key")
     expect(classify("next tab and send")).toBe("conversation")
     expect(classify("Left!")).toBe("key")
+    expect(classify("Stop task!")).toBe("interrupt")
+    expect(classify("do not stop task")).toBe("conversation")
     expect(classify("stop.")).toBe("stop")
     expect(classify("Task open notes")).toBe("task")
     expect(classify("Instead, draft a reply")).toBe("correction")

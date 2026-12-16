@@ -1,0 +1,6 @@
+{
+  "identifier": "capsule-drag",
+  "description": "Move only the floating voice island using its drag handle.",
+  "windows": ["capsule"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

@@ -509,11 +509,12 @@ export function SkydiveDashboard({
             {!workspace.onboarded ? (
               <section className="welcomePanel">
                 <div className="eyeline">Getting started · Windows</div>
-                <h2>Speak your first <em>task.</em></h2>
-                <p>Try the offline demo without a key. For a real task, connect a provider and start with Guide. It points out the next step while you control the mouse.</p>
+                <h2>Use the AI you <em>already have.</em></h2>
+                <p>Use your ChatGPT sign-in through Codex, choose a local model or try the offline demo. Guide points to the next step while you control the mouse.</p>
                 <ol className="list-decimal pl-5 space-y-2">
+                  <li>{settings.agent.modelSpec.startsWith("demo:")?"Choose a provider for your own tasks.":"Provider selected · "+settings.agent.modelSpec}</li>
                   <li>{ready?"Speech is set up. Test your microphone in Diagnostics.":"Open Set up voice, download a speech model and select Use."}</li>
-                  <li>Choose a provider, then select Guide and a window. Cloud models can see the selected window.</li>
+                  <li>Select Guide and a window. Cloud models can see the selected window.</li>
                   <li>Click Speak and ask “Where is the search box?” Click Stop recording, review the text and choose Show me.</li>
                 </ol>
                 <p>For continuous voice control, select Target App, choose a window and click Start Live. Focus that window and say “scroll down”. Say “stop” to finish.</p>
@@ -966,7 +967,7 @@ export function SkydiveDashboard({
         {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
           apply={config => saveAgentSettings({...config, mode:"dry_run"})}
           onboarding={!workspace.onboarded}
-          done={() => { persist({ onboarded:true }); setTab("console"); }}
+          done={() => { if(ready) persist({ onboarded:true }); setTab(ready?"console":"voice"); }}
         />}
 
         {/* TAB 3: VOICE & AUDIO */}
