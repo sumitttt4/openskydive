@@ -17,7 +17,7 @@ export const posts=[
     ["Name the starting state","“Find the installation steps” leaves the assistant guessing which app and document to use. Start with “In the current browser tab, use Find to locate the word installation.” This removes the need for a new search or a page change."],
     ["Describe the finish line","Add “Stop after highlighting the first match. If there’s no match, report that and stop. Don’t follow any links.” The expected result is now something you can check at a glance."],
     ["Test the exception","Preview the prompt on a page containing the word, then on a page without it. If the model suggests a web search on the second page, revise the prompt. Never rely on wording alone to restrict a sensitive action."],
-    ["Keep a portable copy","Open Find a section in the workflow library. Edit the prompt, download its JSON and import it under Workflows in Mission Control. Remove private URLs, account names and document contents before sharing a copy."]
+    ["Keep a portable copy","Open Find a section in the workflow library. Edit the prompt and choose Copy prompt to paste it into Mission Control. For a backup, open Advanced export and download the JSON. Remove private URLs, account names and document contents before sharing a copy."]
   ]}
 ];
 export const pages:Record<string,[string,string,string[][]]>={
@@ -30,7 +30,9 @@ export const pages:Record<string,[string,string,string[][]]>={
     ["02  Connect a vision model","Choose a provider in model settings. For a local server, start the server and load a model that accepts images. For a hosted provider, check its billing and data settings first."],
     ["03  Preview a real request","Open a blank Notepad tab. Ask for a short meeting outline and specify that the document must stay unsaved. Check the proposed target in Dry-Run."],
     ["04  Stay in control","Only switch to Drive if you want the app to click and type. Watch the run and press Esc twice quickly to stop it. Inspect the result before saving."]]],
-  providers:["Bring your own model.","Choose a vision model that accepts screenshots. Available connections depend on your desktop build.",[
+  providers:["Use the AI you already have.","Choose a local model, connect an API or use a supported subscription. The options below depend on your installed Windows build.",[
+    ["Windows beta · ChatGPT via Codex","Install the native Codex CLI and open Providers → ChatGPT via Codex. Sign in through Codex, return to the app and test the connection. Screenshots go to Codex during tasks. Your plan limits apply. Choose ChatGPT separately for direct browser sign-in."],
+    ["Windows beta · ACP agents","Sign in to your installed OpenCode, Cursor, Antigravity or Devin CLI. Choose Local ACP agent and test the connection. These agents receive task text and visible control labels. Their model access, permissions and charges apply."],
     ["Local · Ollama and LM Studio","Start the local server, load an image-capable model and use its exact model ID. Default endpoints are http://localhost:11434/v1 for Ollama and http://localhost:1234/v1 for LM Studio. Check the server address if discovery fails."],
     ["Cloud · OpenAI, Gemini and Claude","Choose the provider and enter its API key and supported vision model ID. Cloud requests can include screen content and incur charges. OpenAI API billing is separate from ChatGPT plan access."],
     ["OpenRouter and custom servers","Use a model that supports images and streaming chat completions. Confirm the destination before entering a key. For OpenRouter, check the model’s upstream provider as well."],

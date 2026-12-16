@@ -31,3 +31,16 @@ it("supports legacy workspaces without workflow notes",()=>{
   expect(readWorkspace()).toMatchObject({saved:["draft"],notes:[],context:"short"});
   localStorage.removeItem(workspaceKey);
 });
+
+import templates from "./templates.json";
+import {catalog, workflowPath} from "../../web/src/app/catalog";
+it("maps each website link to the identical built-in Windows draft",()=>{
+  const slugs=catalog.map(([,title])=>workflowPath(title).split("/")[1]);
+  expect(new Set(slugs).size).toBe(catalog.length);
+  expect(slugs.sort()).toEqual(Object.keys(templates).sort());
+  for(const [,title,prompt] of catalog) {
+    const slug=workflowPath(title).split("/")[1];
+    expect(slug).toMatch(/^[a-z0-9-]+$/);
+    expect(templates[slug as keyof typeof templates]).toEqual([title,prompt]);
+  }
+});
