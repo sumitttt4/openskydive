@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import {catalog,workflowPath} from "./catalog";
 
-export function PromptEditor({title,task}:{title:string;task:string}){
+export function PromptEditor({title,task,guide=false}:{title:string;task:string;guide?:boolean}){
   const [value,edit]=useState(task);
   const [notice,report]=useState("");
   async function copy(){
@@ -16,11 +16,15 @@ export function PromptEditor({title,task}:{title:string;task:string}){
     <textarea aria-label={title} rows={4} maxLength={2000} value={value}
       onChange={e=>{edit(e.target.value);report("")}}/>
     <div className="links">
-      {value.trim()&&<a className="primary" download={workflowPath(title).split("/")[1]+".json"}
-        href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify([value.trim()]))}>Download JSON ↓</a>}
-      <button disabled={!value.trim()} onClick={copy}>Copy prompt</button>
-      <button onClick={()=>{edit(task);report("")}}>Reset prompt</button>
+      {value===task&&<a className="primary" href={"openskydive://"+workflowPath(title)} onClick={()=>report("If the Windows app didn’t open, copy the prompt and paste it into Mission Control.")}>Try in OpenSkydive ↗</a>}
+      <button className={value!==task?"primary":""} disabled={!value.trim()} onClick={copy}>Copy prompt</button>
+      {value!==task&&<button onClick={()=>{edit(task);report("")}}>Reset prompt</button>}
+      {guide&&<a href={"/"+workflowPath(title)}>View guide →</a>}
     </div>
+    <details><summary>Advanced export</summary>
+      {value.trim()&&<a download={workflowPath(title).split("/")[1]+".json"}
+        href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify([value.trim()]))}>Download JSON ↓</a>}
+    </details>
     <span role="status">{notice}</span>
   </div>
 }
@@ -28,7 +32,7 @@ export function PromptEditor({title,task}:{title:string;task:string}){
 export function WorkflowLibrary({standalone=false}={}) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
-  const [edits, setEdits] = useState<Record<string, string>>({});
+
   const results = catalog.filter(([group, title, task]) =>
     (category === "All" || group === category) &&
     [title, task, group].join(" ").toLowerCase().includes(search.trim().toLowerCase())
@@ -37,9 +41,9 @@ export function WorkflowLibrary({standalone=false}={}) {
     <section className="library" id="workflows" aria-labelledby="workflow-title">
       <small>Community library</small>
       {standalone?<h1 id="workflow-title">Workflow library</h1>:<h2 id="workflow-title">Start with a task.</h2>}
-      <p>Edit a prompt, download the JSON, then import it in Mission Control under Workflows. Try Dry-Run first.</p>
+      <p>Open a task in the Windows app and preview it in Dry-Run. For edited prompts or older builds, copy and paste into Mission Control.</p>
       <details className="workflowDemo">
-        <summary>Watch a workflow import <Plus className="expand" size={19}/></summary>
+        <summary>Watch the JSON import demo <Plus className="expand" size={19}/></summary>
         <p>Recorded in the desktop UI preview. Edit the checklist, download its JSON, then import it in Mission Control and add a private note. No desktop actions are executed.</p>
         <video controls playsInline muted preload="none" aria-label="Edit and import a launch checklist, then save a local note" src="/workflow-demo.mp4"/>
       </details>
@@ -52,18 +56,11 @@ export function WorkflowLibrary({standalone=false}={}) {
         <span role="status">{results.length} {results.length === 1 ? "task" : "tasks"}</span>
       </div>
       {results.map(([group, title, task]) => {
-        const value = edits[title] ?? task;
+
         return (
           <details key={title}>
             <summary><span className="taskIcon">{group === "Notes" ? <FileText size={18}/> : group === "Browser" ? <Globe size={18}/> : <ScanEye size={18}/>}</span>{title}<span className="tag">{group}</span><Plus className="expand" size={19}/></summary>
-            <textarea aria-label={title} rows={3} maxLength={2000} value={value}
-              onChange={e => setEdits({ ...edits, [title]: e.target.value })} />
-            <div className="links">
-              {value.trim() && <a className="primary" download={title.toLowerCase().replaceAll(" ", "-") + ".json"}
-                href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify([value.trim()]))}>Download JSON ↓</a>}
-              <a href={"/"+workflowPath(title)}>View guide →</a>
-              <button type="button" onClick={() => setEdits({ ...edits, [title]: task })}>Reset prompt</button>
-            </div>
+            <PromptEditor title={title} task={task} guide/>
           </details>
         );
       })}
@@ -72,4 +69,3 @@ export function WorkflowLibrary({standalone=false}={}) {
     </section>
   );
 }
-

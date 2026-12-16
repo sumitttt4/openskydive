@@ -1,0 +1,47 @@
+param([switch]$Signed)
+$ErrorActionPreference = "Stop"
+if ($env:RUNNER_OS -ne "Windows" -or $env:GITHUB_ACTIONS -ne "true") {
+  throw "Run on a disposable Windows Actions runner only"
+}
+$installer = Get-Item "bundle/nsis/*x64*setup.exe"
+if (@($installer).Count -ne 1) { throw "Expected one x64 installer" }
+$dir = Join-Path $env:RUNNER_TEMP ("OpenSkydive-" + [guid]::NewGuid())
+$setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+$exe = Join-Path $dir 'openskydive.exe'
+foreach ($relative in @("openskydive.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline.exe", "runtimes/whisper/whisper-cli.exe")) {
+  if (!(Test-Path (Join-Path $dir $relative))) { Get-ChildItem $dir -Recurse; throw "Missing installed $relative" }
+}
+if ($Signed) {
+  $publisher = Get-AuthenticodeSignature $installer.FullName
+  $installed = Get-AuthenticodeSignature $exe
+  if ($publisher.Status -ne 'Valid' -or $installed.Status -ne 'Valid' -or
+      $installed.SignerCertificate.Subject -ne $publisher.SignerCertificate.Subject) {
+    throw "Installed application publisher did not match the signed installer"
+  }
+  if ((Get-FileHash $exe).Hash -ne (Get-FileHash ./openskydive.exe).Hash) {
+    throw "Installed executable differs from the verified build"
+  }
+}
+$handler = (Get-Item 'HKCU:\Software\Classes\openskydive\shell\open\command').GetValue('')
+if ($handler -ne ('"' + $exe + '" "%1"')) { throw 'Incorrect workflow protocol handler' }
+$env:OPENSKYDIVE_SMOKE = [guid]::NewGuid().ToString()
+$marker = Join-Path ([IO.Path]::GetTempPath()) "openskydive-$env:OPENSKYDIVE_SMOKE.ready"
+$first = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
+try {
+  $deadline = (Get-Date).AddSeconds(60)
+  do {
+    Start-Sleep -Milliseconds 500
+    $first.Refresh()
+    if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
+    $ready = (Test-Path $marker) -and ((Get-Content $marker -Raw) -eq "$($first.Id)")
+  } until ($ready -or (Get-Date) -gt $deadline)
+  if (!$ready) { throw "No dashboard readiness signal. Title $($first.MainWindowTitle), responding $($first.Responding)" }
+  Write-Host "Mission Control loaded settings and found a bundled runtime."
+  $second = Start-Process -FilePath $exe -ArgumentList 'openskydive://workflows/launch-checklist' -WorkingDirectory $dir -PassThru
+  if (!$second.WaitForExit(20000)) { throw "Second launch kept running" }
+  if ($first.HasExited -or $second.ExitCode -ne 0) { throw "Single-instance test failed" }
+  Write-Host "OK: second launch handed off to the original process."
+} finally {
+  if (!$first.HasExited) { Stop-Process -Id $first.Id -Force }
+}

@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>OpenSkydive • Voice benchmark</title>
+<style>
+body{margin:0;background:linear-gradient(#194da1,#227cae 13%,#f6f5ef 30%) fixed;color:#18212a;font:18px/1.5 system-ui}
+main{max-width:850px;margin:6vh auto;padding:20px}h1{color:white;margin:0 0 13vh;font-size:26px}h2{font-size:clamp(32px,5vw,65px);letter-spacing:-.06em;line-height:1.05}
+div{display:flex;gap:8px}b{flex:1;background:white;border:1px solid #ddd;border-radius:14px;text-align:center;padding:18px 0;font-size:32px}
+.ok{background:#174e9e;color:white}.miss{background:#ffd0b0}button{background:#17222e;color:white;padding:13px 22px;font:inherit;border:0;border-radius:10px}
+</style>
+<main><h1>OpenSkydive · Windows voice test</h1><h2>Seven moves in five seconds.</h2>
+<p>Choose this browser window in Target App. Enable Rapid arrows, start Live and return here. Say each word separately, then say “stop”.</p>
+<div></div><p>Left · Down · Left · Up · Left · Down · Right</p>
+<p role="status"></p><button>Reset trial</button>
+<p>This page counts arrow keys received while focused, including manual presses. Timing starts at the first key. Check speech-to-input latency separately in Live timings. No microphone access or network calls here.</p></main>
+<script>
+const sequence=["Left","Down","Left","Up","Left","Down","Right"],icons={Left:"←",Right:"→",Down:"↓",Up:"↑"}
+let keys=[],start=0
+function draw(){
+ const correct=sequence.filter((key,i)=>key===keys[i]).length
+ document.querySelector("div").replaceChildren(...sequence.map((key,i)=>{
+  const tile=document.createElement("b");tile.textContent=icons[key];tile.className=!keys[i]?"":keys[i]===key?"ok":"miss";return tile
+ }))
+ document.querySelector("p[role]").textContent=keys.length?correct+"/7 in position · "+keys.length+" keys · "+((performance.now()-start)/1000).toFixed(2)+" s · "+keys.join(" "):"Waiting for the first arrow"
+}
+window.addEventListener("keydown",e=>{
+ if(!/^Arrow(Left|Down|Up|Right)$/.test(e.key))return
+ e.preventDefault()
+ if(!keys.length)start=performance.now()
+ keys.push(e.key.slice(5));draw()
+})
+document.querySelector("button").onclick=()=>{keys=[];draw()}
+draw()
+</script></html>

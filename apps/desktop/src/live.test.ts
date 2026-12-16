@@ -38,7 +38,7 @@ describe("Live voice",()=>{
 
 describe("session lifecycle",()=>{
   afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetAllMocks()})
-  async function setup(key="",tools=false){
+  async function setup(key="",tools=false,arrowsOnly=false){
     vi.useFakeTimers()
     const stop=vi.fn()
     let focus=true
@@ -55,9 +55,10 @@ describe("session lifecycle",()=>{
       if(cmd==="live_begin")return "session"
       if(cmd==="live_focus")return focus
       if(cmd==="live_transcribe")return speech
+      if(cmd==="live_dispatch")return "Pressed key"
       return "ok"
     })
-    const session=new LiveSession(vi.fn(),vi.fn(),{tools})
+    const session=new LiveSession(vi.fn(),vi.fn(),{tools,arrowsOnly})
     await session.start(1,key,"gemini-4-live")
     await vi.advanceTimersByTimeAsync(1)
     return {session,stop,blur:()=>{focus=false},say:async(text:Promise<string>)=>{
@@ -66,6 +67,13 @@ describe("session lifecycle",()=>{
       await vi.advanceTimersByTimeAsync(1)
     }}
   }
+  it("routes the seven reference directions in order and refuses tasks in practice",async()=>{
+    const s=await setup("",false,true)
+    const words=["left","down","left","up","left","down","right"]
+    for(const word of [...words,"task open mail","left and right","instead, write hello","stop"])await s.say(Promise.resolve(word))
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==="live_dispatch").map(([,args])=>(args as {text:string}).text)).toEqual(words)
+    expect(s.stop).toHaveBeenCalledOnce()
+  })
   it("interrupts before dispatch and stops the mic exactly once",async()=>{
     const s=await setup()
     await s.say(Promise.resolve("Instead, write hello"))
@@ -151,4 +159,11 @@ describe("session lifecycle",()=>{
     expect(vi.mocked(invoke).mock.calls.map(x=>x[0])).not.toContain("live_dispatch")
     s.session.stop()
   })
+})
+it("only the rapid gate ends at six silent frames",()=>{
+  const normal=new SpeechGate(),fast=new SpeechGate(6)
+  for(let i=0;i<8;i++){normal.push(loud);fast.push(loud)}
+  for(let i=0;i<5;i++){expect(normal.push(quiet)).toBeUndefined();expect(fast.push(quiet)).toBeUndefined()}
+  expect(fast.push(quiet)).toHaveLength(14*320)
+  expect(normal.push(quiet)).toBeUndefined()
 })

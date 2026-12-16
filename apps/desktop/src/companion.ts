@@ -2,6 +2,8 @@ import type {ProviderConfig} from "./types"
 import type {Look} from "./components/Buddy"
 import type {Engine} from "./streamSpeech"
 export interface Options{
+  continuity?:boolean
+  arrowsOnly?:boolean
   openai?:boolean
   shortModel?:ProviderConfig
   look?:Look
@@ -22,6 +24,12 @@ export function route(text:string,options:Options){
  const woken=/^(hey )?skydive[,.! ]+/i.test(phrase)
  if(options.wake&&!woken)return ""
  const clean=phrase.replace(/^(hey )?skydive[,.! ]+/i,"").trim()
+ if(options.natural||woken){
+   const correction=clean.match(/^(?:no[, ]+instead|actually|correction)[, ]+((?:write|draft|replace|change|make|remove|add|update|underline|use|select|find|type) .+)$/i)
+   if(correction)return "instead "+correction[1]
+ }
+ // Keep exact navigation local even when natural instructions are enabled.
+ if(/^go to (the )?(top|bottom)[.,!?]*$/i.test(clean))return clean
  if((woken||options.natural)&&/^(please )?(open|write|draft|find|click|select|summarize|type|search|go to|show|create|copy|paste|move|play|pause|close|read)\s+\S/i.test(clean))return "task "+clean
  return clean
 }

@@ -198,6 +198,12 @@ jobs:
             "Windows Authenticode signatures validated for $version" | Set-Content verified/WINDOWS-SIGNED.txt
           }
 
+      - name: Verify signed installation, publisher and startup
+        if: env.UNSIGNED != 'true'
+        working-directory: apps/desktop/src-tauri/target/release
+        shell: pwsh
+        run: '& "$env:GITHUB_WORKSPACE/apps/desktop/scripts/test-installed-app.ps1" -Signed'
+
       - name: Sign the final Windows installer for Tauri updates
         if: env.OPENSKYDIVE_UPDATE_KEY != ''
         shell: pwsh

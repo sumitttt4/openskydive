@@ -37,3 +37,18 @@ it("discovers both local servers",async()=>{
   await waitFor(()=>expect(runtime.api.providerCatalog).toHaveBeenCalledWith("lmstudio"));
   expect(runtime.api.providerCatalog).toHaveBeenCalledWith("ollama");
 });
+it("can bypass the Windows handler and discard a private link on cancellation",async()=>{
+  setup();
+  const link="https://auth.openai.com/api/accounts/authorize?state=private";
+  vi.spyOn(runtime.api,"signIn").mockImplementation(async(_,__,manual,show)=>{
+    if(manual)show(link);
+    return new Promise<string>(()=>{});
+  });
+  vi.spyOn(runtime.api,"cancelSignIn").mockResolvedValue(undefined);
+  click("ChatGPT"); click("Manual browser sign-in");
+  expect(await screen.findByDisplayValue(link)).toBeTruthy();
+  expect(JSON.stringify(localStorage)).not.toContain(link);
+  click("Cancel sign-in");
+  await screen.findByText("Sign-in cancelled.");
+  expect(screen.queryByDisplayValue(link)).toBeNull();
+});

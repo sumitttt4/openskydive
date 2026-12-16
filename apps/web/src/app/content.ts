@@ -49,7 +49,7 @@ export const pages:Record<string,[string,string,string[][]]>={
 for(const [,title,task,start,result] of catalog){
   pages[workflowPath(title)]=[title,task,[
     ["Before you start",start],
-    ["Try it in Mission Control","Copy the prompt, or download the JSON and import it under Workflows. Choose a vision model and preview in Dry-Run. Hosted models can receive screenshots. Only use Drive if you want desktop actions."],
+    ["Try it in Mission Control","Choose Try in OpenSkydive or paste your edited prompt into Mission Control. Choose a vision model and preview in Dry-Run. Hosted models can receive screenshots. Only use Drive if you want desktop actions."],
     ["Expected result",result]
   ]];
 }

@@ -86,6 +86,9 @@ fn path(id: &str) -> Result<PathBuf> {
 }
 #[cfg(windows)]
 fn vault(create: bool) -> Result<Aes256Gcm> {
+    // OAuth and settings can initialize concurrently on first use.
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = INIT.lock().map_err(|_| anyhow!("Credential lock unavailable"))?;
     let entry = keyring::Entry::new("OpenSkydive.OAuth", "local-encryption-key")?;
     let key = match entry.get_password() {
         Ok(s) => s,
@@ -102,6 +105,45 @@ fn vault(create: bool) -> Result<Aes256Gcm> {
 fn vault(_: bool) -> Result<Aes256Gcm> {
     bail!("Browser sign-in requires the Windows desktop app.")
 }
+const SETTINGS_AAD: &[u8] = b"OpenSkydive/settings/v1";
+pub(crate) fn seal_settings(json: &str) -> Result<String> {
+    seal(&vault(true)?, json)
+}
+fn seal(key: &Aes256Gcm, json: &str) -> Result<String> {
+    let mut nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    let ciphertext = key.encrypt(Nonce::from_slice(&nonce), aes_gcm::aead::Payload {
+        msg: json.as_bytes(), aad: SETTINGS_AAD,
+    }).map_err(|_| anyhow!("Cannot protect settings"))?;
+    let mut data = nonce.to_vec();
+    data.extend(ciphertext);
+    Ok(B64.encode(data))
+}
+pub(crate) fn unlock_settings(encoded: &str) -> Result<String> {
+    unseal(&vault(false)?, encoded)
+}
+fn unseal(key: &Aes256Gcm, encoded: &str) -> Result<String> {
+    let data = B64.decode(encoded)?;
+    ensure!(data.len() >= 28, "Incomplete protected settings");
+    let bytes = key.decrypt(Nonce::from_slice(&data[..12]), aes_gcm::aead::Payload {
+        msg: &data[12..], aad: SETTINGS_AAD,
+    }).map_err(|_| anyhow!("Cannot unlock settings with this Windows account"))?;
+    Ok(String::from_utf8(bytes)?)
+}
+
+#[test]
+fn protected_settings_require_original_key_and_intact_data() {
+    let key = Aes256Gcm::new_from_slice(&[1; 32]).unwrap();
+    let data = seal(&key, "test-secret").unwrap();
+    assert_ne!(data, seal(&key, "test-secret").unwrap());
+    assert_eq!(unseal(&key, &data).unwrap(), "test-secret");
+    assert!(unseal(&key, "AA").is_err());
+    assert!(unseal(&Aes256Gcm::new_from_slice(&[2; 32]).unwrap(), &data).is_err());
+    let mut altered = B64.decode(data).unwrap();
+    altered[13] ^= 1;
+    assert!(unseal(&key, &B64.encode(altered)).is_err());
+}
+
 fn store(id: &str, s: &Secret) -> Result<()> {
     let dest = path(id)?;
     let mut nonce = [0u8; 12];
@@ -249,13 +291,28 @@ fn browser_target(url: &str) -> Result<Vec<u16>> {
 
 #[cfg(windows)]
 pub fn launch(url: &str) -> Result<()> {
+    open_https(browser_target(url)?)
+}
+
+#[cfg(windows)]
+pub fn launch_project(url: &str) -> Result<()> {
+    let parsed=Url::parse(url)?;
+    let root=format!("/{}",super::REPO);
+    ensure!(parsed.scheme()=="https" && parsed.host_str()==Some("github.com")
+        && parsed.port().is_none() && parsed.username().is_empty() && parsed.password().is_none()
+        && (parsed.path()==root.as_str() || parsed.path().starts_with(&format!("{root}/"))),
+        "Invalid project link");
+    open_https(parsed.as_str().encode_utf16().chain([0]).collect())
+}
+
+#[cfg(windows)]
+fn open_https(target: Vec<u16>) -> Result<()> {
     use windows::{
         core::{w, PCWSTR},
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     };
 
     // Ask the registered HTTPS handler to open the entire URL, including the OAuth query.
-    let target = browser_target(url)?;
     let result = unsafe {
         ShellExecuteW(
             None,
@@ -268,7 +325,7 @@ pub fn launch(url: &str) -> Result<()> {
     };
     ensure!(
         result.0 as isize > 32,
-        "Windows could not open the sign-in page. Check your default browser and try again."
+        "Windows could not open the page. Check your default browser and try again."
     );
     Ok(())
 }
@@ -347,7 +404,7 @@ pub fn cancel() {
         }
     }
 }
-pub async fn sign_in(provider: String, previous: Option<String>) -> Result<String> {
+pub async fn sign_in(provider: String, previous: Option<String>, manual: bool, link: tauri::ipc::Channel<String>) -> Result<String> {
     ensure!(
         matches!(provider.as_str(), "chatgpt" | "openrouter"),
         "Unsupported browser provider"
@@ -401,7 +458,11 @@ pub async fn sign_in(provider: String, previous: Option<String>) -> Result<Strin
         .lock()
         .map_err(|_| anyhow!("Sign-in busy"))?
         .replace(tx);
-    launch(url.as_str())?;
+    // Keep the same listener, state and PKCE verifier for manual browser handoff.
+    browser_target(url.as_str())?;
+    if manual || launch(url.as_str()).is_err() {
+        link.send(url.to_string()).map_err(|_| anyhow!("Reopen Providers to retry sign-in."))?;
+    }
     let pending =
         async {
             let (code, issued) = receive(listener, port, &state).await?;
@@ -614,6 +675,23 @@ mod tests {
         assert_eq!(String::from_utf16(&target[..target.len() - 1]).unwrap(), url);
         assert!(browser_target("https://openrouter.ai/auth").is_ok());
         assert!(browser_target("https://chatgpt.com/settings/usage").is_ok());
+    }
+
+    #[tokio::test]
+    async fn loopback_ignores_wrong_state_then_accepts_valid_callback() {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let server=tokio::spawn(receive(listener,addr.port(),"expected"));
+        for state in ["wrong","expected"] {
+            let mut socket=TcpStream::connect(addr).await.unwrap();
+            socket.write_all(format!("GET /auth/callback?state={state}&code={state} HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes()).await.unwrap();
+            let mut response=String::new();
+            timeout(Duration::from_secs(2),socket.read_to_string(&mut response)).await.unwrap().unwrap();
+            assert!(response.contains("Cache-Control: no-store"));
+            assert!(!response.contains(state));
+        }
+        let (code,_)=timeout(Duration::from_secs(2),server).await.unwrap().unwrap().unwrap();
+        assert_eq!(code,"expected");
     }
 
     #[test]

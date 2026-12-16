@@ -1,4 +1,4 @@
-import {goals,type Stage,type Stats} from "../latency"
+import {goals,totals,type Stage,type Stats} from "../latency"
 import {useEffect,useRef,useState} from "react"
 import {Radio,Square} from "lucide-react"
 import {LiveSession} from "../live"
@@ -11,6 +11,9 @@ import type {Engine} from "../streamSpeech"
 import {Buddy} from "./Buddy"
 
 export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+  const [continuity,setContinuity]=useState(false)
+  const demo=current.modelSpec.startsWith("demo:")
+  const [practice,setPractice]=useState(demo)
   const [stats,setStats]=useState<Stats>({})
   const [shortId,setShortId]=useState("")
   const accounts=loadAccounts(current)
@@ -47,7 +50,7 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       session.current=null
       setActive(false)
       setMessage(m)
-    },{openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
+    },{continuity:continuity&&extra.length>0,arrowsOnly:practice,openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
     session.current=live
     setActive(true)
     setMessage("Connecting microphone…")
@@ -61,7 +64,8 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       {active?<button className="osAction" onClick={()=>session.current?.stop()}><Square size={13}/> End Live</button>:
         <button className="osAction" disabled={!hwnd||busy||(engine==="deepgram"&&!speechKey.trim())||(share&&(!key.trim()||!model.trim()))} onClick={start}>Start Live</button>}
     </div>
-    <p className="text-muted">Focus the selected window. Say “left”, “scroll down” or “task draft a reply”. Say “instead” followed by a correction. Say “stop” or press Esc twice to end.</p>
+    {!active&&!share&&!wake&&!extra.length&&<label className="flex items-center gap-2"><input type="checkbox" disabled={demo} checked={practice} onChange={e=>setPractice(e.target.checked)}/> Rapid arrows · sends arrow keys to the selected window only</label>}
+    {practice?<p>Focus your test window. Say “left, down, left, up, left, down, right” as separate words in five seconds. Say “stop” to finish. Check the received order in the target and compare Live timings below. Only the configured recognizer uses the shorter pause.</p>:<p className="text-muted">Focus the selected window. Say “left”, “scroll down”, “go to the top” (Home), “go to the bottom” (End) or “task draft a reply”. Say “instead” followed by a correction. Say “stop” or press Esc twice to end.</p>}
     {!active&&<>
       <LiveOptions look={look} change={v=>{
         setLook(v)
@@ -76,7 +80,7 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       </label>
       {engine==="vosk"&&<p>Requires a trusted Vosk server on 127.0.0.1 port 2700. It receives microphone audio and returns commands.</p>}
       {engine==="deepgram"&&<input className="border border-line rounded-lg p-2 w-full" type="password" autoComplete="off" placeholder="Deepgram key · session only" value={speechKey} onChange={e=>setSpeechKey(e.target.value)}/>}
-      <details><summary className="cursor-pointer">Voice, memory and additional windows</summary>
+      {!practice&&<details><summary className="cursor-pointer">Voice, memory and additional windows</summary>
         <div className="grid gap-3 py-3">
         <label><input type="checkbox" checked={wake} onChange={e=>{setWake(e.target.checked);setTools(false)}}/> Require “Hey Skydive” for actions. The mic stays on.</label>
         <label><input type="checkbox" checked={natural} disabled={tools} onChange={e=>setNatural(e.target.checked)}/> Allow direct instructions like “draft a reply” without saying “task”</label>
@@ -93,14 +97,15 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
         <label><input type="checkbox" checked={include} onChange={e=>setInclude(e.target.checked)}/> Include preferences in planner requests and history</label>
         <button className="text-left" onClick={()=>{setMemory("");setInclude(false);localStorage.removeItem("live-preferences")}}>Forget saved preferences</button>
         <p>Allow up to four more windows. Live follows focus between tasks. A connected Live model can see all selected windows in one conversation.</p>
-        <div className="max-h-32 overflow-auto">{windows.filter(w=>w.hwnd!==hwnd).map(w=><label key={w.hwnd} className="block truncate"><input type="checkbox" checked={extra.includes(w.hwnd)} disabled={extra.length>=4&&!extra.includes(w.hwnd)} onChange={e=>setExtra(e.target.checked?[...extra,w.hwnd]:extra.filter(h=>h!==w.hwnd))}/> {w.appExe} · {w.title}</label>)}</div>
+        {!!extra.length&&<label><input type="checkbox" checked={continuity} onChange={e=>setContinuity(e.target.checked)}/> Carry the last three task requests across selected windows. These requests go to the next planner and its run history. Previous screenshots are not attached.</label>}
+        <div className="max-h-32 overflow-auto">{windows.filter(w=>w.hwnd!==hwnd).map(w=><label key={w.hwnd} className="block truncate"><input type="checkbox" checked={extra.includes(w.hwnd)} disabled={extra.length>=4&&!extra.includes(w.hwnd)} onChange={e=>{setContinuity(false);setExtra(e.target.checked?[...extra,w.hwnd]:extra.filter(h=>h!==w.hwnd))}}/> {w.appExe} · {w.title}</label>)}</div>
         </div>
-      </details>
+      </details>}
     </>}
     {proposal&&<div className="border border-line rounded-xl p-3 space-y-2"><p>Gemini suggests a task. Review before returning to the window.</p><p className="break-words">{proposal}</p>
       <button className="osAction" onClick={()=>session.current?.approve(true)}>Approve task</button> <button onClick={()=>session.current?.approve(false)}>Dismiss</button></div>}
     {share&&!active&&!wake&&!openai&&<label className="block"><input type="checkbox" checked={tools} onChange={e=>{setTools(e.target.checked);setNatural(false)}}/> Let Gemini suggest tasks for review</label>}
-    {!active && <label className="flex gap-2 items-center"><input type="checkbox" checked={share} onChange={e=>{setShare(e.target.checked);setTools(false)}}/> Talk to a Live model about the screen</label>}
+    {!practice&&!active && <label className="flex gap-2 items-center"><input type="checkbox" checked={share} onChange={e=>{setShare(e.target.checked);setTools(false)}}/> Talk to a Live model about the screen</label>}
     {share&&!active&&<select className="bg-surface p-2" aria-label="Live provider" value={openai?"openai":"gemini"} onChange={e=>{
       const useOpenAI=e.target.value==="openai"
       setOpenai(useOpenAI);setKey("");setTools(false);setModel(useOpenAI?"gpt-realtime-2.1":"gemini-4-live")
@@ -110,9 +115,11 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" type="password" autoComplete="off" aria-label="Live API key" value={key} onChange={e=>setKey(e.target.value)} placeholder="API key · session only"/>
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" aria-label="Live model" value={model} onChange={e=>setModel(e.target.value)}/>
     </div>}
-    <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrow and page keys.</p>
+    <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} {practice?"No planner or screen sharing in this mode.":"Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrows, Page Up, Page Down, Home and End."}</p>
     <details className="rounded-xl border border-line p-3">
       <summary className="cursor-pointer font-medium">Live timings · {stats.action ? stats.action.last+" ms to first AI action" : stats.navigation ? stats.navigation.last+" ms to navigate" : "waiting for input"}</summary>
+      <p>{totals(stats)}</p>
+      <p>Collect 20 navigation and 20 AI inputs separately. Check the actual result in the window after each attempt. A missed command may produce no timing sample.</p>
       <table className="w-full my-3 text-right tabular-nums">
         <thead><tr><th className="text-left">Stage · ms</th><th>Last</th><th>P95</th><th>Goal</th><th>Runs</th></tr></thead>
         <tbody>{(Object.keys(goals) as Stage[]).map(k=>{

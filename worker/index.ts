@@ -7,6 +7,7 @@ interface Env {
 }
 
 interface GitHubAsset {
+  digest?: string;
   name?: string;
   size?: number;
   state?: string;
@@ -43,7 +44,7 @@ const API_BASE = `https://api.github.com/repos/${REPO}`;
 const ALLOWED_PREFIX = `https://github.com/${REPO}/releases/download/`;
 const USER_AGENT = "OpenSkydive-Worker/1.1 (+https://openskydive.live)";
 
-function isValidAsset(asset: GitHubAsset | undefined): asset is Required<Pick<GitHubAsset, "name" | "size" | "state" | "browser_download_url">> {
+function isValidAsset(asset: GitHubAsset | undefined): asset is GitHubAsset & Required<Pick<GitHubAsset, "name" | "size" | "state" | "browser_download_url">> {
   return Boolean(
     asset &&
     typeof asset.name === "string" &&
@@ -79,15 +80,38 @@ function buildAssetInfo(version: string, asset: Required<Pick<GitHubAsset, "name
   };
 }
 
-function pickReleaseAssets(release: GitHubRelease | null): ResolvedRelease | null {
+async function metadata(url: string): Promise<string> {
+  const r = await fetch(url, {signal: AbortSignal.timeout(6000)});
+  if (!r.ok || Number(r.headers.get("Content-Length")) > 8192) return "";
+  const bytes = await r.arrayBuffer();
+  return bytes.byteLength <= 8192 ? new TextDecoder().decode(bytes).trim() : "";
+}
+
+async function pickReleaseAssets(release: GitHubRelease | null): Promise<ResolvedRelease | null> {
   if (!release || release.draft || release.prerelease || !release.tag_name) return null;
-  const files = Array.isArray(release.assets) ? release.assets.filter(isValidAsset) : [];
+  const tag = release.tag_name;
+  if (typeof tag !== "string" || !/^v[0-9]+(?:[.][0-9]+)*$/.test(tag)) return null;
+  const files = (release.assets ?? []).filter(isValidAsset).filter(asset =>
+    asset.browser_download_url === ALLOWED_PREFIX + tag + "/" + encodeURIComponent(asset.name));
+  if (new Set(files.map(f=>f.name)).size !== files.length) return null;
   // CI publishes this marker after checking Authenticode. The Worker trusts the release publisher.
   const exe = files.filter(item => /(?:x64|amd64).*setup\.exe$/i.test(item.name));
   const msi = files.filter(item => /(?:x64|amd64).*\.msi$/i.test(item.name));
   const checksumAsset = files.find(item => item.name === "SHA256SUMS.txt");
-  if (!files.some(item => item.name === "WINDOWS-SIGNED.txt") ||
+  const marker = files.find(item => item.name === "WINDOWS-SIGNED.txt");
+  if (!marker || marker.size > 8192 ||
       !checksumAsset || exe.length !== 1 || msi.length !== 1) return null;
+  if (checksumAsset.size > 8192) return null;
+  const [stamp, sums] = await Promise.all([
+    metadata(marker.browser_download_url), metadata(checksumAsset.browser_download_url)
+  ]);
+  if (stamp !== "Windows Authenticode signatures validated for " + tag.slice(1)) return null;
+  const rows = sums.split(/\r?\n/);
+  if (rows.length !== 2) return null;
+  for (const asset of [exe[0], msi[0]]) {
+    if (!/^sha256:[a-f0-9]{64}$/.test(asset.digest ?? "") ||
+        !rows.includes(asset.digest!.slice(7) + "  " + asset.name)) return null;
+  }
   const [exeAsset] = exe;
   const [msiAsset] = msi;
 
@@ -126,7 +150,7 @@ async function resolveLatestRelease(): Promise<ResolvedRelease> {
 
   try {
     const latest = await fetchJson<GitHubRelease>(`${API_BASE}/releases/latest`);
-    const resolvedLatest = pickReleaseAssets(latest);
+    const resolvedLatest = await pickReleaseAssets(latest);
     if (resolvedLatest) return resolvedLatest;
 
   } catch (err) {

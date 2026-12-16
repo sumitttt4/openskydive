@@ -99,6 +99,7 @@ export interface SafetyConfig {
 }
 
 export interface AgentRunRequest {
+  background?: WindowTargetInfo;
   task: string;
   mode: AgentMode;
   provider: ProviderConfig;
@@ -180,6 +181,7 @@ export interface ScreenRect {
 }
 
 export interface WindowTargetInfo {
+  pid?: number;
   hwnd: number;
   title: string;
   appExe: string;

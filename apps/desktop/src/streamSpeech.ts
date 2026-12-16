@@ -20,7 +20,8 @@ export class StreamSpeech {
   private failures=0
   private lastVoice=0
   constructor(private engine:Engine,private key:string,private onFinal:(text:string,time:number)=>void,
-    private status:(text:string)=>void,private fail:()=>void){}
+    private status:(text:string)=>void,private fail:()=>void,
+    private interim?:(text:string)=>void){}
   open(){
     const local=this.engine==="vosk"
     const ws=this.ws=local?new WebSocket("ws://127.0.0.1:2700"):
@@ -41,7 +42,10 @@ export class StreamSpeech {
         const msg=JSON.parse(e.data)
         if(msg.type==="Error"||msg.error){ws.close();return}
         const result=results.read(msg)
-        if(result.partial)this.status(result.partial.slice(0,50))
+        if(result.partial){
+          this.status(result.partial.slice(0,50))
+          if(this.lastVoice)this.interim?.(result.partial)
+        }
         if(result.final&&this.lastVoice){
           this.failures=0
           this.onFinal(result.final,this.lastVoice)
@@ -58,11 +62,11 @@ export class StreamSpeech {
       this.timer=window.setTimeout(()=>this.open(),500*this.failures)
     }
   }
-  push(frame:Float32Array,voice:boolean){
+  push(frame:Float32Array,voice:boolean,lag=0){
     const ws=this.ws
     if(!ws||ws.readyState!==WebSocket.OPEN)return
     if(ws.bufferedAmount>32000){ws.close();return}
-    if(voice)this.lastVoice=performance.now()
+    if(voice)this.lastVoice=performance.now()-lag
     ws.send(Int16Array.from(frame,x=>Math.round(Math.max(-1,Math.min(1,x))*32767)))
   }
   close(){

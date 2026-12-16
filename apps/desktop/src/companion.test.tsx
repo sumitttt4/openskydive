@@ -74,3 +74,9 @@ it("rejects SVG and oversized photos before decoding",async()=>{
  await expect(portrait(new File(["x"],"x.svg",{type:"image/svg+xml"}))).rejects.toThrow()
  await expect(portrait({type:"image/jpeg",size:9000000} as File)).rejects.toThrow()
 })
+it("keeps conversational corrections opt-in and respects the wake phrase",()=>{
+  expect(route("Actually, make it shorter",{natural:true})).toBe("instead make it shorter")
+  expect(route("Actually, make it shorter",{natural:true,wake:true})).toBe("")
+  expect(route("Actually, make it shorter",{})).toBe("Actually, make it shorter")
+  expect(route("Actually, send it",{natural:true})).toBe("Actually, send it")
+})

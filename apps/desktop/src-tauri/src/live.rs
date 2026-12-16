@@ -15,9 +15,11 @@ pub struct Session {
     gate: Option<FrameGate>,
     share: bool,
     recent: Vec<String>,
+    continuity: bool,
+    arrows_only: bool,
 }
 
-fn process(hwnd: isize) -> Result<u32,String> {
+pub(crate) fn process(hwnd: isize) -> Result<u32,String> {
     #[cfg(windows)]
     {
         use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowThreadProcessId};
@@ -60,7 +62,7 @@ pub fn close(app: &AppHandle, id: Option<&str>) {
 pub fn live_end(app: AppHandle, id: String) { close(&app, Some(&id)); }
 
 #[tauri::command]
-pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share: bool, extra:Vec<isize>, streaming:bool, look:Option<serde_json::Value>) -> Result<String,String> {
+pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share: bool, extra:Vec<isize>, streaming:bool, arrows_only:bool, continuity:bool, look:Option<serde_json::Value>) -> Result<String,String> {
     if !cfg!(windows) { return Err("Live requires Windows".into()); }
     let live = app.state::<Live>();
     let mut slot = live.0.lock().unwrap();
@@ -68,7 +70,10 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         return Err("Stop the current task or recording first".into());
     }
     let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
-    if settings.agent.mode != AgentMode::TargetApp || settings.agent.model_spec.starts_with("demo:") {
+    if arrows_only && (share || !extra.is_empty() || continuity) {
+        return Err("Rapid arrows requires a single window without sharing".into());
+    }
+    if settings.agent.mode != AgentMode::TargetApp || (!arrows_only && settings.agent.model_spec.starts_with("demo:")) {
         return Err("Choose Target App and a vision provider".into());
     }
     if !streaming && !settings.byok.enabled && !catalog_with_runtimes(&state).iter()
@@ -98,7 +103,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
     }
     let id = uuid::Uuid::new_v4().to_string();
     state.agent_runtime.killswitch.arm_for_live();
-    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![]});
+    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![], continuity, arrows_only});
     drop(slot);
     exclude_own_overlays(&app);
     show_capsule_no_focus(&app,&settings);
@@ -132,7 +137,7 @@ pub fn live_focus(live: State<'_,Live>, state: State<'_,AppState>, id:String) ->
         s.pid=*pid;
         s.exe=exe.clone();
         s.hwnd=active;
-        s.recent.clear();
+        if !s.continuity { s.recent.clear(); }
         s.gate=Some(FrameGate::new());
     }
     s.check(&id,&state)?;
@@ -197,6 +202,8 @@ fn navigation(text:&str) -> Option<&'static str> {
     match text.trim().trim_end_matches(['.', '!', '?', ',']).to_ascii_lowercase().as_str() {
         "left" => Some("left"), "right" => Some("right"),
         "up" => Some("up"), "down" => Some("down"),
+        "go to top" | "go to the top" | "scroll to top" | "scroll to the top" => Some("home"),
+        "go to bottom" | "go to the bottom" | "scroll to bottom" | "scroll to the bottom" => Some("end"),
         "scroll down" | "page down" => Some("pagedown"),
         "scroll up" | "page up" => Some("pageup"),
         _ => None
@@ -233,10 +240,13 @@ pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,hwnd:isize
     if runtime.running.load(SeqCst) {return Err("A task is running. Say stop to cancel.".into());}
     let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
     let a = settings.agent;
-    if a.mode != AgentMode::TargetApp || a.model_spec.starts_with("demo:") {return Err("Target mode changed".into());}
+    if a.mode != AgentMode::TargetApp || (!s.arrows_only && a.model_spec.starts_with("demo:")) {return Err("Target mode changed".into());}
     let safety = SafetyConfig{confirm_threshold:a.confirm_threshold,sensitive_apps:a.sensitive_apps};
     if safety.sensitive_apps.iter().any(|name|name.eq_ignore_ascii_case(&s.exe)) {
         return Err("Sensitive application".into());
+    }
+    if s.arrows_only && !matches!(navigation(&text),Some("left"|"right"|"up"|"down")) {
+        return Err("Only arrow keys are enabled".into());
     }
     if let Some(key) = navigation(&text) {
         let cmd = AgentCommand::Press{keys:vec![key.into()]};
@@ -258,7 +268,7 @@ pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,hwnd:isize
     };
     s.check(&id,&state)?;
     let run_id = spawn_agent_run(app.clone(),runtime.clone(),state.storage.clone(),AgentRunRequest{
-        task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
+        background:None, task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
         safety:Some(safety),provider:alternate.unwrap_or(ProviderConfig{model_spec:a.model_spec,api_key:a.api_key,base_url:a.base_url})
     }).map_err(|e|e.to_string())?;
     s.recent.push(goal.to_string());
@@ -281,7 +291,9 @@ mod tests {
     fn restrict_direct_input() {
         assert_eq!(navigation(" Left! "),Some("left"));
         assert_eq!(navigation("scroll down."),Some("pagedown"));
-        for t in ["send","enter","move left","left and right","delete","task up"] {
+        assert_eq!(navigation("Go to the bottom."), Some("end"));
+        assert_eq!(navigation("scroll to top"), Some("home"));
+        for t in ["scroll to top and send", "send","enter","move left","left and right","delete","task up"] {
             assert_eq!(navigation(t),None);
         }
     }

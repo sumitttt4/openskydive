@@ -1,3 +1,4 @@
+import {useReplies} from "../replies"
 import {Diagnostics} from "./Diagnostics"
 import type {Stats} from "../latency"
 import {TeamPlan} from "./TeamPlan";
@@ -26,6 +27,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import templates from "../templates.json";
 import { api, listenEvent, isTauriRuntime } from "../tauriApi";
 import type {
   AgentMode,
@@ -61,6 +63,23 @@ export function SkydiveDashboard({
 }: Props) {
   const [sessionStats,saveStats]=useState<Stats>({});
   const [tab, setTab] = useState<TabId>("console");
+  const [template,offer]=useState<string[]|null>(null);
+  useEffect(()=>{
+    if(!isTauriRuntime())return;
+    let closed=false;
+    let off:(()=>void)|undefined;
+    const take=async()=>{
+      const id=await api.takeTemplate().catch(()=>null);
+      if(id&&Object.hasOwn(templates,id)){
+        offer(templates[id as keyof typeof templates]);setTab("console");
+      }
+    };
+    listenEvent("workflow://pending",()=>void take()).then(fn=>{
+      if(closed){fn();return}
+      off=fn;void take();
+    }).catch(()=>{});
+    return ()=>{closed=true;off?.()};
+  },[]);
   const [taskInput, setTaskInput] = useState("");
   const [status, setStatus] = useState<AgentStatusEvent | null>(null);
   const [steps, setSteps] = useState<AgentStepEvent[]>([]);
@@ -208,6 +227,9 @@ export function SkydiveDashboard({
   const [teamRun,setTeamRun]=useState("");
   const generation=useRef(0);
   const supportsTeam=/^(opencode|claude-cli):/.test(settings.agent.modelSpec);
+  const replies=useReplies(status,liveActive||listening||transcribing||starting)
+  const [background,setBackground]=useState(false)
+  useEffect(()=>setBackground(false),[settings.agent.mode,targetHwnd])
   const guide = settings.agent.mode === "guide";
   const scoped = settings.agent.mode==="target_app" || guide;
   const teamMode=team && supportsTeam && !guide;
@@ -254,6 +276,10 @@ export function SkydiveDashboard({
       setErrorBanner("Choose a target window first.");
       return;
     }
+    if(guide && background && !selectedWindow?.pid){
+      setErrorBanner("Refresh the list and select an available window.")
+      return
+    }
     setStarting(true);
     setErrorBanner(null);
     setSteps([]);
@@ -261,6 +287,7 @@ export function SkydiveDashboard({
       const snapshot = attach && !scoped ? await api.agentCapturePreview(null) : null;
       const id = await api.agentStartRun({
         task: prompt,
+        ...(guide && background ? {background:selectedWindow} : {}),
         mode: settings.agent.mode,
         provider: {
           modelSpec: settings.agent.modelSpec,
@@ -468,23 +495,49 @@ export function SkydiveDashboard({
               </div>
             </div>
 
+            {template&&<section className="welcomePanel">
+              <strong>{template[0]}</strong><p>{template[1]}</p>
+              <button className="osAction" disabled={starting||isRunning||liveActive||listening||transcribing||planning} onClick={async()=>{
+                try{
+                  await saveAgentSettings({mode:"dry_run"});
+                  setTeam(false);setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
+                  setTaskInput(template[1]);offer(null);
+                }catch(e){setErrorBanner(String(e))}
+              }}>{taskInput?"Replace draft":"Load draft"} in Dry-Run</button>
+              <button className="osLink" onClick={()=>offer(null)}>Dismiss</button>
+            </section>}
             {!workspace.onboarded ? (
               <section className="welcomePanel">
                 <div className="eyeline">Getting started · Windows</div>
                 <h2>Speak your first <em>task.</em></h2>
-                <p>1. Set up a speech model to turn voice into text. 2. Connect a provider to plan actions. 3. Click Speak, say “Find the search box”, then Stop. Review the words and choose Dry-Run to preview. Close private windows first.</p>
+                <p>Try the offline demo without a key. For a real task, connect a provider and start with Guide. It points out the next step while you control the mouse.</p>
+                <ol className="list-decimal pl-5 space-y-2">
+                  <li>{ready?"Speech is set up. Test your microphone in Diagnostics.":"Open Set up voice, download a speech model and select Use."}</li>
+                  <li>Choose a provider, then select Guide and a window. Cloud models can see the selected window.</li>
+                  <li>Click Speak and ask “Where is the search box?” Click Stop recording, review the text and choose Show me.</li>
+                </ol>
+                <p>For continuous voice control, select Target App, choose a window and click Start Live. Focus that window and say “scroll down”. Say “stop” to finish.</p>
                 <div className="welcomeActions">
                   <button className="osLink" onClick={()=>setTab("voice")}><Mic size={15}/> {ready?"Speech ready":"Set up voice"}</button>
                   <button className="osAction" disabled={starting||isRunning} onClick={()=>setTab("models")}>Choose a provider <Cpu size={15}/></button>
                   <button className="osLink" disabled={starting||isRunning} onClick={async()=>{
-                    if(!settings.agent.modelSpec.startsWith("demo:")) { setTab("models"); return; }
+                    if(!settings.agent.modelSpec.startsWith("demo:")) {
+                      try {
+                        await saveAgentSettings({mode:"guide"})
+                        setTaskInput("Where is the search box?")
+                        setAttach(false); setIncludeContext(false)
+                        await refreshWindows()
+                        persist({onboarded:true})
+                      } catch(err){setErrorBanner(String(err))}
+                      return
+                    }
                     try {
                       await saveAgentSettings({mode:"dry_run"});
                       setTaskInput("Show me a control in the current window");
                       setAttach(false); setIncludeContext(false);
                       persist({onboarded:true});
                     } catch(err){setErrorBanner(String(err))}
-                  }}>{settings.agent.modelSpec.startsWith("demo:")?"Load offline demo":"Manage accounts"}</button>
+                  }}>{settings.agent.modelSpec.startsWith("demo:")?"Load offline demo":"Try Guide"}</button>
                   <button className="osLink" onClick={()=>setTab("diagnostics")}>Test microphone &amp; setup</button>
                   <button className="skip" onClick={()=>persist({onboarded:true})}>Dismiss</button>
                 </div>
@@ -500,7 +553,7 @@ export function SkydiveDashboard({
                   <button
                     key={m}
                     type="button"
-                    disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run")}
+                    disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run" && m !== "target_app")}
                     onClick={() => saveAgentSettings({ mode: m })}
                     className={`text-left rounded-xl border p-3.5 transition-all ${
                       active
@@ -519,7 +572,7 @@ export function SkydiveDashboard({
             </div>
 
             {/* Both window modes use isolated capture. */}
-            {scoped && <p className="text-xs text-muted">Private capture · Only the selected window is captured. Its contents may go to your provider. Focus it within 5 seconds of starting.</p>}
+            {scoped && <p className="text-xs text-muted">Only the selected window is captured. Its contents may go to your provider. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
             {scoped && (
               <div className="rounded-xl border border-violet-400/35 bg-violet-500/6 p-3.5 flex items-center gap-3">
                 <AppWindow className="h-4 w-4 text-violet-400 shrink-0" />
@@ -546,11 +599,18 @@ export function SkydiveDashboard({
               </div>
             )}
 
-            {settings.agent.mode==="target_app" && <LivePanel saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
+            {settings.agent.mode==="target_app" && <LivePanel key={settings.agent.modelSpec} saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
+            {guide && <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={background} disabled={!selectedWindow?.pid || starting || isRunning}
+                onChange={e=>setBackground(e.target.checked)}/>
+              Background hint · stay here and get a written step without moving the pointer
+            </label>}
+            {!scoped && !settings.agent.modelSpec.startsWith("demo:") &&
+              <p className="text-xs text-muted">This mode shares a full monitor with your provider. Close private windows first. Choose Guide or Target App to share just one window.</p>}
             {/* Command Bar */}
             <div className="text-[13px] text-muted px-2" role="status">
               {settings.agent.modelSpec.startsWith("demo:") ?
-                <>Offline demo runs a script. <button className="underline" onClick={()=>setTab("models")}>Connect a provider for your own tasks</button></> :
+                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Offline demo runs a script."} <button className="underline" onClick={()=>setTab("models")}>Connect a provider for your own tasks</button></> :
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Preview only. Choose Target App or Drive to perform actions." :
                 "Keep your target window in focus during the task."}
@@ -601,11 +661,11 @@ export function SkydiveDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={liveActive || listening || transcribing || starting || isRunning || !currentTask || (teamMode && (planning || !!plan.length))}
+                  disabled={(settings.agent.modelSpec.startsWith("demo:")&&scoped) || liveActive || listening || transcribing || starting || isRunning || !currentTask || (teamMode && (planning || !!plan.length))}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-semibold px-4 py-2.5 text-[13px] transition-colors"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  {teamMode ? planning?"Planning…":plan.length?"Plan ready":"Plan task" : settings.agent.mode === "dry_run" ? "Dry-Run" : guide ? "Show me" : "Run"}
+                  {teamMode ? planning?"Planning…":plan.length?"Plan ready":"Plan task" : settings.agent.mode === "dry_run" ? "Dry-Run" : guide ? (background?"Get hint":"Show me") : "Run"}
                 </button>
               </div>
 
@@ -924,6 +984,12 @@ export function SkydiveDashboard({
             </div>
 
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <label className="flex items-center gap-3">
+                <input type="checkbox" checked={replies.enabled} disabled={!replies.available&&!replies.enabled}
+                  onChange={e=>replies.toggle(e.target.checked)}/>
+                <span>Speak finished tasks and Guide hints aloud</span>
+              </label>
+              <p className="text-xs text-muted">{replies.available?"Uses an installed voice. Press Esc in this window to silence it. Live has its own voice settings.":"No local voice detected. Install a Windows speech voice to enable replies."}</p>
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-[13px] font-semibold">Route Voice Hotkey to OpenSkydive Agent</div>
@@ -1130,7 +1196,7 @@ export function SkydiveDashboard({
 
               <div className="pt-3 border-t border-line space-y-2">
                 <div className="text-[12px] font-medium">
-                  Sensitive Windows Apps (always require confirmation before typing or shortcuts)
+                  Sensitive apps · block planning when focused or selected
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {settings.agent.sensitiveApps.map((appName) => (

@@ -85,3 +85,24 @@ it("keeps Guide scoped to one chosen window without team execution or desktop at
     expect.objectContaining({mode: "guide", targetHwnd: 1001}), false
   ));
 });
+
+it("ties a background hint to the selected Guide process and clears it on target change",async()=>{
+  const settings=await api.getSettings()
+  vi.spyOn(api,"getSettings").mockResolvedValue({...settings,agent:{
+    ...settings.agent,mode:"guide",modelSpec:"opencode:opencode/model-free"
+  }})
+  const run=vi.spyOn(api,"agentStartRun").mockResolvedValue("hint")
+  render(<App/>)
+  await screen.findByText(/msedge.exe/i,{selector:"option"})
+  const target=screen.getByLabelText("Target window")
+  fireEvent.change(target,{target:{value:"1001"}})
+  const option=screen.getByLabelText(/Background hint/)
+  fireEvent.click(option)
+  fireEvent.change(screen.getByLabelText("Task"),{target:{value:"Find search"}})
+  fireEvent.click(screen.getByText("Get hint"))
+  await waitFor(()=>expect(run).toHaveBeenCalledWith(expect.objectContaining({
+    mode:"guide",targetHwnd:1001,background:expect.objectContaining({pid:42,hwnd:1001})
+  }),false))
+  fireEvent.change(target,{target:{value:"1002"}})
+  expect((option as HTMLInputElement).checked).toBe(false)
+})

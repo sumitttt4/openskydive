@@ -694,6 +694,7 @@ fn finish_capture_and_transcribe(app: AppHandle) {
                 },
             );
             let req = AgentRunRequest {
+                background: None,
                 task: task_text,
                 mode: settings.agent.mode,
                 provider: ProviderConfig {
@@ -1383,7 +1384,7 @@ fn export_backup(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command]
 fn import_backup(state: State<'_, AppState>, json: String) -> Result<AppSettings, String> {
     let backup: BackupData =
-        serde_json::from_str(&json).map_err(|_| "That file isn't a BetterWispr backup.".to_string())?;
+        serde_json::from_str(&json).map_err(|_| "That file isn't an OpenSkydive backup.".to_string())?;
     if backup.format != BACKUP_FORMAT {
         return Err("That file isn't a BetterWispr backup.".into());
     }
@@ -1393,11 +1394,17 @@ fn import_backup(state: State<'_, AppState>, json: String) -> Result<AppSettings
     for rule in &backup.app_styles {
         state.storage.upsert_app_style(rule).map_err(|e| e.to_string())?;
     }
-    let current = state.storage.get_settings().unwrap_or_default();
+    let current = state.storage.get_settings().map_err(|e| e.to_string())?;
     let mut settings = backup.settings;
-    if settings.byok.api_key.is_empty() {
-        settings.byok.api_key = current.byok.api_key;
-    }
+    // Never import credentials or forward an existing key to another endpoint.
+    settings.byok.api_key = if settings.byok.endpoint == current.byok.endpoint
+        && settings.byok.provider == current.byok.provider {
+        current.byok.api_key
+    } else { String::new() };
+    settings.agent.api_key = if settings.agent.base_url == current.agent.base_url
+        && settings.agent.model_spec == current.agent.model_spec {
+        current.agent.api_key
+    } else { String::new() };
     settings.onboarding_completed = current.onboarding_completed || settings.onboarding_completed;
     Ok(settings.sanitized())
 }
@@ -1521,7 +1528,7 @@ fn open_project_url(url: String) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer").arg(&url).spawn().map_err(|e| e.to_string())?;
+        connections::launch_project(&url).map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     {
@@ -1611,8 +1618,9 @@ fn agent_capture_preview(
 }
 
 #[tauri::command]
-async fn provider_sign_in(provider: String, previous: Option<String>) -> Result<String, String> {
-    connections::sign_in(provider, previous).await.map_err(|e| e.to_string())
+async fn provider_sign_in(window: tauri::WebviewWindow, provider: String, previous: Option<String>, manual: bool, link: tauri::ipc::Channel<String>) -> Result<String, String> {
+    if window.label() != "main" { return Err("Sign in from Mission Control.".into()); }
+    connections::sign_in(provider, previous, manual, link).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn provider_cancel() { connections::cancel(); }
@@ -1651,14 +1659,41 @@ fn agent_clear_runs(state: State<'_, AppState>) -> Result<(), String> {
     state.storage.clear_agent_runs().map_err(|e| e.to_string())
 }
 
+// Links carry a template slug only. Never pass external text to the planner.
+static TEMPLATE: Mutex<Option<String>> = Mutex::new(None);
+fn template_slug(arg: &str) -> Option<&str> {
+    let id = arg.strip_prefix("openskydive://workflows/")?;
+    (!id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')).then_some(id)
+}
+fn queue_template(args: &[String]) -> bool {
+    if args.len()!=2 {return false;}
+    let Some(id)=template_slug(&args[1]) else {return false};
+    if let Ok(mut slot)=TEMPLATE.lock(){*slot=Some(id.to_owned());return true;}
+    false
+}
+#[tauri::command]
+fn take_template(window: tauri::WebviewWindow) -> Option<String> {
+    if window.label()!="main" {return None;}
+    TEMPLATE.lock().ok()?.take()
+}
+#[test]
+fn template_links_are_ids_only(){
+    assert_eq!(template_slug("openskydive://workflows/read-a-chart"),Some("read-a-chart"));
+    for bad in ["file:///tmp","openskydive://workflows/a?run=1","openskydive://workflows/%20","openskydive://workflows/../"] {
+        assert!(template_slug(bad).is_none());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    queue_template(&std::env::args().collect::<Vec<_>>());
     env_logger::init();
 
     tauri::Builder::default()
         // Must be first: a second launch just focuses the running app instead of
         // starting another copy that would fight over the same global shortcut.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if queue_template(&args) { let _=app.emit_to("main","workflow://pending",()); }
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.show();
                 let _ = main_win.unminimize();
@@ -1714,7 +1749,8 @@ pub fn run() {
 
             // Started by Windows at login, or configured to start minimized: stay in the tray
             let autostarted = std::env::args().any(|a| a == "--autostart");
-            if (settings.launch_minimized || autostarted) && settings.onboarding_completed {
+            if (settings.launch_minimized || autostarted) && settings.onboarding_completed
+                && !std::env::args().any(|a|template_slug(&a).is_some()) {
                 if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.hide();
                 }
@@ -1826,6 +1862,7 @@ pub fn run() {
             install_update,
             diagnostics_report,
             dashboard_ready,
+            take_template,
             open_project_url,
             start_mic_test,
             stop_mic_test,

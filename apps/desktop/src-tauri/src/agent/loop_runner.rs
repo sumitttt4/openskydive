@@ -23,6 +23,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunRequest {
+    pub background: Option<super::capture::WindowTargetInfo>,
     pub task: String,
     pub mode: AgentMode,
     pub provider: ProviderConfig,
@@ -183,6 +184,12 @@ pub fn spawn_with_review(
     storage: Arc<Storage>,
     req: AgentRunRequest,
 ) -> Result<String> {
+    if let Some(target) = &req.background {
+        if req.mode != AgentMode::Guide || req.target_hwnd != Some(target.hwnd)
+            || target.pid == 0 || crate::live::process(target.hwnd).ok() != Some(target.pid) {
+            anyhow::bail!("Background hints require a current, non-elevated Guide window.");
+        }
+    }
     if team && (req.mode != AgentMode::TargetApp || !(req.provider.model_spec.starts_with("opencode:") || req.provider.model_spec.starts_with("claude-cli:"))) {
         anyhow::bail!("Team tasks require OpenCode or Claude CLI and one selected window.");
     }
@@ -217,6 +224,12 @@ pub fn spawn_with_review(
     Ok(run_id)
 }
 
+fn can_share_screen(captured: &str, inspected: &str, sensitive: &[String]) -> bool {
+    !captured.trim().is_empty() && !captured.eq_ignore_ascii_case("unknown")
+        && captured.eq_ignore_ascii_case(inspected)
+        && !sensitive.iter().any(|exe| exe.trim().eq_ignore_ascii_case(captured))
+}
+
 async fn run_loop(
     app: AppHandle,
     runtime: Arc<AgentRuntime>,
@@ -230,7 +243,10 @@ async fn run_loop(
     let safety_cfg = req.safety.clone().unwrap_or_default();
     let dry_run = req.mode.read_only();
     let guide = req.mode == AgentMode::Guide;
-    let goal = if guide {
+    let background = guide && req.background.is_some();
+    let goal = if background {
+        format!("Explain one next step in this window. Reply only with done and the instruction as its summary. The user performs all actions. Request: {}", req.task)
+    } else if guide {
         format!("Guide the user through this request: {}. Give ONE next step. First say a short instruction with the visible control name, then move to that control or use done for a text-only answer. The user performs every action. Never claim an action was performed.", req.task)
     } else {
         req.task.clone()
@@ -247,6 +263,7 @@ async fn run_loop(
     let mut final_status = "error".to_string();
     let mut retries = 0u32;
     let mut last_dispatch: Option<(AgentCommand, String)> = None;
+    let mut verify_next = false;
     let mut first_action = true;
     let mut last_turn = 0;
     let mut final_summary = String::new();
@@ -314,7 +331,7 @@ async fn run_loop(
             None
         };
 
-        if let Some(hwnd) = target_hwnd {
+        if let Some(hwnd) = target_hwnd.filter(|_| !background) {
             if turn == 1 {
                 // Give the user time to focus the selected window without taking focus ourselves.
                 for _ in 0..50 {
@@ -346,7 +363,7 @@ async fn run_loop(
                 final_summary = "Stopped during capture".into();
                 break;
             }
-            if target_hwnd.is_some_and(|h|foreground_hwnd()!=h) {
+            if !background && target_hwnd.is_some_and(|h|foreground_hwnd()!=h) {
                 final_status="killed".into();
                 final_summary="Target lost focus during capture recovery.".into();
                 break;
@@ -362,8 +379,26 @@ async fn run_loop(
             }
         };
 
-        sync_stage_window(&app, frame.capture_rect, true);
+        sync_stage_window(&app, frame.capture_rect, !background);
         let inspection = inspect_window(target_hwnd, &frame);
+        if let Some(target) = &req.background {
+            if frame.target_hwnd != Some(target.hwnd) || frame.window_title != target.title
+                || !frame.app_exe.eq_ignore_ascii_case(&target.app_exe)
+                || crate::live::process(target.hwnd).ok() != Some(target.pid) {
+                final_summary = "Window changed. Refresh the list and select it again.".into();
+                break;
+            }
+        }
+        // An action approval comes too late to protect an outbound screenshot.
+        if !req.provider.model_spec.starts_with("demo:") {
+            if !can_share_screen(&frame.app_exe, &inspection.app_exe, &safety_cfg.sensitive_apps)
+                || inspection.hwnd == 0
+                || (!background && foreground_hwnd() != inspection.hwnd)
+                || target_hwnd.is_some_and(|h| h != inspection.hwnd) {
+                final_summary = "Sharing stopped. Focus a non-sensitive window and try again.".into();
+                break;
+            }
+        }
         if team && (Some(inspection.hwnd) != target_hwnd || foreground_hwnd() != inspection.hwnd
             || inspection.elements.iter().all(|e| e.is_password || !e.enabled)) {
             final_summary = "No readable controls in the selected window or focus changed. Check the target before retrying.".into();
@@ -381,7 +416,7 @@ async fn run_loop(
         let _ = app.emit(
             "agent://stage",
             StageOverlayEvent {
-                visible: true,
+                visible: !background,
                 mode: req.mode,
                 phase: "planning".into(),
                 pointer_norm: trail.last().copied(),
@@ -409,6 +444,17 @@ async fn run_loop(
             },
         );
 
+        // A fresh observation is necessary, but a pixel change alone cannot prove success.
+        let unchanged_after_input = last_dispatch.as_ref()
+            .is_some_and(|(_,before)| before == &frame.jpeg_base64);
+        if verify_next {
+            feedback.push(if unchanged_after_input {
+                "No visible change after input. Inspect the target. Never replay uncertain input.".into()
+            } else {
+                "Check the latest screen or accessible controls against the goal. State visible evidence before finishing. Never repeat an action from the prior screen.".into()
+            });
+            verify_next=false;
+        }
         let context = build_turn_context(
             &goal,
             &frame,
@@ -504,7 +550,7 @@ async fn run_loop(
                                 _ => cmd.short_label(),
                             });
                             let _ = app.emit("agent://stage", StageOverlayEvent {
-                                visible: true, mode: req.mode, phase: "dry_run".into(),
+                                visible: !background, mode: req.mode, phase: "dry_run".into(),
                                 pointer_norm: point, highlight_label: point.map(|_| "Here".into()),
                                 status_text: hint.clone(), recent_trail: Vec::new(),
                             });
@@ -698,6 +744,12 @@ async fn run_loop(
                                 }
                             }
                             AgentCommand::Done { summary } => {
+                                if unchanged_after_input && !team {
+                                    stream_handle.abort();
+                                    final_status="error".into();
+                                    final_summary="Input was dispatched but no screen change was visible. Check the result before retrying.".into();
+                                    break 'turns;
+                                }
                                 final_status = "completed".into();
                                 final_summary = summary.clone();
                                 turn_done = true;
@@ -783,6 +835,13 @@ async fn run_loop(
                             }
                         }
 
+                        // Discard remaining streamed commands, including a premature Done.
+                        if !team && !dry_run && cmd.is_mutating() {
+                            stream_handle.abort();
+                            verify_next=true;
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            continue 'turns;
+                        }
                         // Never use two live team actions from the same observation.
                         if team && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) {
                             stream_handle.abort();
@@ -874,6 +933,10 @@ async fn run_loop(
         }
     }
 
+    if verify_next && final_summary.is_empty() {
+        final_status="error".into();
+        final_summary="Input dispatched at the turn limit. Check the window before retrying.".into();
+    }
     if final_summary.is_empty() {
         final_summary = format!("Turn limit reached after {step_index} step(s) without completion.");
     }
@@ -918,6 +981,7 @@ async fn run_loop(
         },
     );
 
+    if background { return; }
     // Keep the final Dry-Run preview visible briefly, then hide the stage overlay.
     tokio::time::sleep(std::time::Duration::from_millis(if guide { 6500 } else { 1200 })).await;
     if runtime.running.load(Ordering::SeqCst) { return; }
@@ -956,6 +1020,16 @@ fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32
 #[cfg(test)]
 mod recovery_tests {
     use super::{can_retry, repeated_dispatch, AgentCommand};
+    #[test]
+    fn reject_sensitive_and_unidentified_frames_before_planning() {
+        let blocked = vec![String::from("Vault.exe")];
+        assert!(super::can_share_screen("Notes.exe", "notes.exe", &blocked));
+        for (captured, inspected) in [("vault.exe", "Vault.exe"), ("unknown", "unknown"),
+            ("", ""), ("notes.exe", "other.exe")] {
+            assert!(!super::can_share_screen(captured, inspected, &blocked));
+        }
+    }
+
     #[test]
     fn suppress_identical_dispatch_only() {
         let cmd = AgentCommand::TypeText { text: "Hello".into() };

@@ -390,6 +390,7 @@ impl Storage {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(db_path)?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
         let storage = Self {
             conn: Mutex::new(conn),
         };
@@ -492,22 +493,44 @@ impl Storage {
         Ok(())
     }
 
+    fn encode(settings: &AppSettings) -> Result<String> {
+        let json = serde_json::to_string(settings)?;
+        if settings.agent.api_key.is_empty() && settings.byok.api_key.is_empty() {
+            return Ok(json);
+        }
+        Ok(format!("sealed-v1:{}", crate::connections::seal_settings(&json)?))
+    }
+
+    fn current(conn: &Connection) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(conn.query_row("SELECT value FROM settings WHERE key = 'app_settings'",
+            [], |row| row.get(0)).optional()?)
+    }
+
     pub fn get_settings(&self) -> Result<AppSettings> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT value FROM settings WHERE key = 'app_settings'")?;
-        let mut rows = stmt.query([])?;
-        if let Some(row) = rows.next()? {
-            let json: String = row.get(0)?;
-            if let Ok(parsed) = serde_json::from_str::<AppSettings>(&json) {
-                return Ok(parsed);
-            }
+        let Some(value) = Self::current(&conn)? else { return Ok(AppSettings::default()) };
+        if let Some(blob) = value.strip_prefix("sealed-v1:") {
+            return Ok(serde_json::from_str(&crate::connections::unlock_settings(blob)?)?);
         }
-        Ok(AppSettings::default())
+        // Upgrade old plaintext rows under the same lock, only after protection succeeds.
+        let settings: AppSettings = serde_json::from_str(&value)?;
+        if !settings.agent.api_key.is_empty() || !settings.byok.api_key.is_empty() {
+            conn.execute("UPDATE settings SET value=?1 WHERE key='app_settings' AND value=?2",
+                params![Self::encode(&settings)?, value])?;
+        }
+        Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        let json = serde_json::to_string(settings)?;
+        // A transient vault failure must never replace locked settings with defaults.
+        if let Some(value) = Self::current(&conn)? {
+            if let Some(blob) = value.strip_prefix("sealed-v1:") {
+                crate::connections::unlock_settings(blob)?;
+            }
+        }
+        let json = Self::encode(settings)?;
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('app_settings', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -884,6 +907,19 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_settings_are_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(&dir.path().join("test.db")).unwrap();
+        storage.conn.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO settings (key,value) VALUES ('app_settings','sealed-v1:bad')", []
+        ).unwrap();
+        assert!(storage.get_settings().is_err());
+        assert!(storage.save_settings(&AppSettings::default()).is_err());
+        let conn = storage.conn.lock().unwrap();
+        assert_eq!(Storage::current(&conn).unwrap().as_deref(), Some("sealed-v1:bad"));
+    }
 
     #[test]
     fn sqlite_roundtrip_works() {

@@ -52,3 +52,33 @@ Select a connected provider and choose Guide in Mission Control. Pick a window, 
 Guide and Target App use Windows PrintWindow for the selected window. A cloud provider may receive its contents and accessibility labels. Avoid sensitive documents. Some apps return incomplete or blank images. Check the preview before using Target App. A failed window capture must never retry as a desktop screenshot. Drive and Dry-Run still use monitor capture.
 
 For a manual Windows check, overlap a disposable document with another window showing a distinctive test phrase. Preview the document and confirm the overlapping phrase is absent. Minimize the document and check that preview fails. Restore it and test Guide with the pointer parked away from search. Confirm the hint appears without pointer movement, clicks or typing. Repeat at 150% display scaling.
+
+## Windows parity verification
+
+Use a test account, two disposable documents and an empty browser profile. Do not use personal data or real recipients. Record the version, provider, model and scaling for each check.
+
+| Test | Expected result |
+| --- | --- |
+| Open a previous profile with synthetic provider and speech keys | Reopen twice. Both integrations work. The app_settings row starts with sealed-v1 and contains neither sample key. Backup JSON contains neither. Changing the endpoint in a backup never transfers a key. |
+| Disable access to the test vault | Settings cannot be unlocked or replaced. Restore access before continuing. |
+| Open Voice & Hotkey and enable spoken replies | Completed Guide hints play through a local Windows voice. Esc in Mission Control silences playback. Recording interrupts it. Restart to confirm the preference persists. |
+| Choose Guide, select a restored window and enable Background hint | Get hint leaves focus in Mission Control. No overlay, pointer movement, typing or click. Cover the window, then repeat. Its own contents alone should appear in the test provider request. |
+| Change the selected document title, minimize or close it | A stale selection fails before planning. Refresh the list. Never retry as a desktop capture. |
+| Add a disposable app to Sensitive apps | Selecting it or focusing it for monitor capture stops the planner before model traffic. A full monitor can still include other apps. Close them. |
+| Start Live on a disposable document | Go to the top sends Home and go to the bottom sends End. In an editor these may move within a line. Test wake mode, focus loss and held modifiers separately. |
+| Interrupt streamed Vosk or Deepgram speech | A partial stop may end Live. Partial typing, send and click must never execute. |
+| Compare Live timings with the recording | Count request errors, skipped requests and runs without observed input separately. The last category includes read-only results. Manually score the final document after every task. |
+
+Background hints are read-only. Keep foreground Target App for actions. The planner can see the selected window. Never enable replies around people who should not hear the screen contents.
+
+Release CI checks the signed NSIS installation against the built executable and publisher. Independently install the MSI on a fresh Windows machine. Test both an upgrade and uninstall. The Worker requires GitHub SHA-256 digests for both installers and matching CI checksums and version marker. Missing metadata keeps downloads unavailable. This check does not detect malware.
+
+## Video comparison and browser handoff
+
+Use the signed NSIS candidate on a disposable Windows profile. Record build SHA, CPU, recognizer, provider/model, network, cold/warm state, all attempts and uncut elapsed time. Do not record private login URLs, personal messages or credentials.
+
+1. Try ChatGPT sign-in with a default HTTPS browser. Test cancellation, retry and Manual browser sign-in with no browser auto-launch. Paste the link on the same computer and confirm the account returns a usable model. A file prompt is a failure. Test an expired link and ensure no fallback charges.
+2. Open scripts/voice-benchmark.html locally in a browser. With a speech model installed, select Target App, choose that browser, enable Rapid arrows and start Live. Focus the page and speak left, down, left, up, left, down, right in five seconds. End Live and record the received sequence, extra/missed keys and P95 navigation (goal under 300 ms). Repeat three times. Page time measures key arrivals only. Count silent misses against the 21 expected inputs. Repeat with the actual game at 0:43 and inspect tile movement.
+3. In a disposable email draft without recipients, dictate a haiku, say “instead, use the word Skydive” and request underlining. Verify the visible draft and that nothing was sent. Repeat with a second approved window, with continuity off then on. Only explicitly selected windows should follow focus between tasks.
+4. Test the diagram, paused video frame, and design tasks separately. Ask about visible labels, point to the relevant part of the frame, then draw a clock and revise its second hand in a blank design document. Record wrong targets, prompts for help, failed corrections, whether the saved file reopens correctly, and actual completion time. A single still does not demonstrate video understanding.
+5. Try all eight website links with the app closed and running. Confirm that a new draft requires approval, does not run and opens in Dry-Run. Edited prompts must use Copy prompt. Test the copy fallback on MSI and older installations.

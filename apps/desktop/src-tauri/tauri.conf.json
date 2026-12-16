@@ -89,6 +89,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "./workflows.nsh",
         "compression": "zlib",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"

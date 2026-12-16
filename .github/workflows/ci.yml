@@ -114,35 +114,7 @@ jobs:
       - name: Smoke test (starts, stays up, single instance)
         working-directory: apps/desktop/src-tauri/target/release
         shell: pwsh
-        run: |
-          $installer = Get-Item "bundle/nsis/*x64*setup.exe"
-          $dir = Join-Path $env:RUNNER_TEMP 'OpenSkydiveBeta'
-          $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
-          $exe = Join-Path $dir 'openskydive.exe'
-          foreach ($relative in @("openskydive.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline.exe", "runtimes/whisper/whisper-cli.exe")) {
-            if (!(Test-Path (Join-Path $dir $relative))) { Get-ChildItem $dir -Recurse; throw "Missing installed $relative" }
-          }
-          $env:OPENSKYDIVE_SMOKE = [guid]::NewGuid().ToString()
-          $marker = Join-Path ([IO.Path]::GetTempPath()) "openskydive-$env:OPENSKYDIVE_SMOKE.ready"
-          $first = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
-          try {
-            $deadline = (Get-Date).AddSeconds(60)
-            do {
-              Start-Sleep -Milliseconds 500
-              $first.Refresh()
-              if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
-              $ready = (Test-Path $marker) -and ((Get-Content $marker -Raw) -eq "$($first.Id)")
-            } until ($ready -or (Get-Date) -gt $deadline)
-            if (!$ready) { throw "No dashboard readiness signal. Title $($first.MainWindowTitle), responding $($first.Responding)" }
-            Write-Host "Mission Control loaded settings and found a bundled runtime."
-            $second = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
-            if (!$second.WaitForExit(20000)) { throw "Second launch kept running" }
-            if ($first.HasExited -or $second.ExitCode -ne 0) { throw "Single-instance test failed" }
-            Write-Host "OK: second launch handed off to the original process."
-          } finally {
-            if (!$first.HasExited) { Stop-Process -Id $first.Id -Force }
-          }
+        run: '& "$env:GITHUB_WORKSPACE/apps/desktop/scripts/test-installed-app.ps1"'
 
       - name: Upload installers
         uses: actions/upload-artifact@v4

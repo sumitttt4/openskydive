@@ -133,7 +133,10 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     }).catch(err=>{if(active)setCatalogError(String(err))}).finally(()=>{if(active)setFinding(false)});
     return ()=>{active=false};
   },[ref,isChat,refresh]);
-  async function connect(){
+  const [link,setLink]=useState("");
+  async function connect(manual=false){
+    if(initial.current!==null)return;
+    setLink("");
     if(!draft || !isTauriRuntime()){report("Open the Windows app to sign in. This preview does not connect accounts.");return;}
     if(!draft.name.trim()||rows.some(a=>a.id!==draft.id&&a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){
       report("Enter a unique account name first.");return;
@@ -141,7 +144,9 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     const n=++attempt.current;
     initial.current=n;setSigning(true);report("");test(false);
     try{
-      const handle=await api.signIn(kind,ref||undefined);
+      const handle=await api.signIn(kind,ref||undefined,manual,url=>{
+        if(initial.current===n)setLink(url);
+      });
       if(n!==attempt.current)return;
       const linked={...draft,apiKey:handle};
       edit(linked);
@@ -151,10 +156,10 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       reload(v=>v+1);
       report(isChat?"Signed in. Choose an available model.":"OpenRouter connected. Save to use this account.");
     }catch(e){if(n===attempt.current)report(String(e))}
-    finally{if(n===attempt.current){initial.current=null;setSigning(false)}}
+    finally{if(n===attempt.current){initial.current=null;setLink("");setSigning(false)}}
   }
   async function cancel(){
-    ++attempt.current;initial.current=null;
+    ++attempt.current;initial.current=null;setLink("");
     try{await api.cancelSignIn();report("Sign-in cancelled.")}catch(err){report(String(err))}
     finally{setSigning(false)}
   }
@@ -270,10 +275,19 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>}
       {(isChat||kind==="openrouter")&&<div className="authCard">
         <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Use your ChatGPT plan":"Connect OpenRouter"}</strong>
-        <p>{signing?"Finish sign-in in your browser. This window will update automatically.":isChat?"Eligible Plus and Pro users can approve plan usage. Usage limits apply. No automatic API billing.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
+        <p>{signing?"Finish in your browser within 3 minutes. If File Explorer opens, leave the file closed, cancel and choose manual sign-in.":isChat?"Eligible Plus and Pro users can approve plan usage. Usage limits apply. No automatic API billing.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
         <div className="pLine">
           {signing?<button className="osLink" onClick={cancel}>Cancel sign-in</button>:
-            <button className="osAction" disabled={pending||busy} onClick={connect}>{ref?"Reconnect":isChat?"Continue with ChatGPT":"Continue with OpenRouter"}</button>}
+            <button className="osAction" disabled={pending||busy} onClick={()=>connect()}>{ref?"Reconnect":isChat?"Continue with ChatGPT":"Continue with OpenRouter"}</button>}
+          {!signing&&<button className="osLink" disabled={pending||busy} onClick={()=>connect(true)}>Manual browser sign-in</button>}
+          {link&&<div className="w-full min-w-0">
+            <p>Copy this private link into your browser on this PC. Do not share it. Return here after approval.</p>
+            <input aria-label="Private sign-in link" readOnly value={link} onFocus={e=>e.target.select()}/>
+            <button className="osLink" onClick={async()=>{
+              try{await navigator.clipboard.writeText(link);report("Link copied. Paste it in your browser.")}
+              catch{report("Select the link and press Ctrl+C.")}
+            }}>Copy sign-in link</button>
+          </div>}
           {isChat&&ref&&<button className="osLink" onClick={usage}>Manage usage ↗</button>}
         </div>
         {isChat&&!ref&&!signing&&<button className="apiAlternative" onClick={()=>open({...draft,modelSpec:"openai:gpt-4o",name:"OpenAI API",apiKey:"",baseUrl:"https://api.openai.com/v1"})}>Use an OpenAI API key instead · billed separately ↗</button>}
@@ -315,7 +329,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           </select></label>}
           <label>Vision model ID<input placeholder="Exact model ID from your provider" value={model(draft.modelSpec)} onChange={e=>change({modelSpec:kind+":"+e.target.value.trim()})}/></label>
           {!ref&&<label>API key {fixed(kind)?"":"(optional)"}<input type="password" autoComplete="off" value={draft.apiKey} onChange={e=>change({apiKey:e.target.value.trim()})}/></label>}
-          {!ref&&<p><KeyRound size={13}/> Default manual key stored in local SQLite. Changing the server clears it.</p>}
+          {!ref&&<p><KeyRound size={13}/> Manual keys are encrypted using Windows Credential Manager. Changing the server clears it.</p>}
           {!fixed(kind)&&<p>Choose a model that accepts images and streams Chat Completions. Model discovery alone can't verify vision support.</p>}
         </>}
         {ref&&<p>Credentials are encrypted on this PC. Removing the account deletes local credentials. Revoke remote access in your provider settings.</p>}

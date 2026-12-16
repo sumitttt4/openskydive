@@ -482,7 +482,7 @@ mod tests {
 
 // Navigation is already validated and has no coordinates. Avoid a screen grab and UIA walk.
 pub(crate) fn navigate(key: &str) -> Result<()> {
-    if !matches!(key, "left" | "right" | "up" | "down" | "pageup" | "pagedown") {
+    if !matches!(key, "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") {
         anyhow::bail!("Unsupported navigation key");
     }
     #[cfg(target_os = "windows")]

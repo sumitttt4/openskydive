@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react"
 import {Activity, CheckCircle2, CircleAlert, Copy, Mic, Monitor, Cpu, Radio} from "lucide-react"
 import {api,isTauriRuntime,listenEvent} from "../tauriApi"
-import {goals,type Stats,type Stage} from "../latency"
+import {goals,totals,type Stats,type Stage} from "../latency"
 import type {AppSettings, ModelDescriptor, RmsPayload} from "../types"
 
 type Check="mic"|"speech"|"provider"|"screen"
@@ -17,6 +17,7 @@ export function safeReport(results:Results,stats:Stats){
     const r=stats[k]
     if(r)lines.push(k+" p95 "+Number(r.p95)+" ms ("+Number(r.n)+" samples)")
   }
+  if(stats.counts)lines.push(totals(stats))
   return lines.join("\n")
 }
 
@@ -138,6 +139,7 @@ export function Diagnostics({settings,models,stats,busy,update,refresh,go}:Props
     </div>
     <div className="rounded-2xl border border-line p-4 space-y-2">
       <strong className="flex items-center gap-2"><Activity size={16}/> Last Live session</strong>
+      <p>{totals(stats)}</p>
       {!Object.keys(stats).length?<p className="text-muted">In Mission Control, select Target App and a window. Start Live, focus that window and say “scroll down”. Say “stop” to end.</p>:
         (Object.keys(goals) as Stage[]).map(k=>stats[k]&&<div className="flex justify-between" key={k}><span>{goals[k][0]}</span><span>P95 {stats[k]!.p95} ms · {stats[k]!.n} samples</span></div>)}
       <button className="osLink" disabled={locked} onClick={()=>go("console")}>Open Mission Control →</button>

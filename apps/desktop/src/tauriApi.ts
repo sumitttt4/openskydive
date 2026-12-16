@@ -278,7 +278,7 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("agent_list_windows");
     return [
       {
-        hwnd: 1001,
+        hwnd: 1001, pid: 42,
         title: "Microsoft Edge - OpenSkydive",
         appExe: "msedge.exe",
         rect: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -338,8 +338,12 @@ export const api = {
     };
   },
 
-  signIn(provider: string, previous?: string) {
-    return tauriInvoke<string>("provider_sign_in", {provider, previous: previous ?? null});
+  takeTemplate(){ return tauriInvoke<string|null>("take_template"); },
+  async signIn(provider: string, previous: string|undefined, manual:boolean, show:(url:string)=>void) {
+    const {Channel,invoke}=await import("@tauri-apps/api/core");
+    const link=new Channel<string>();
+    link.onmessage=show;
+    return invoke<string>("provider_sign_in", {provider, previous: previous ?? null,manual,link});
   },
   cancelSignIn() { return tauriInvoke<void>("provider_cancel"); },
   forgetSignIn(id: string) { return tauriInvoke<void>("provider_forget", {id}); },

@@ -1,0 +1,34 @@
+{
+  "launch-checklist": [
+    "Launch checklist",
+    "In a blank Notepad document, draft three checks for testing a Windows installer. Leave the file unsaved."
+  ],
+  "find-documentation": [
+    "Find documentation",
+    "In a new browser tab, search for Microsoft Windows keyboard shortcuts. Stop at the search results."
+  ],
+  "explain-an-error": [
+    "Explain an error",
+    "Read the visible error. Explain what it means and suggest one next step. Do not click or type."
+  ],
+  "meeting-outline": [
+    "Meeting outline",
+    "In an empty Notepad window, write a meeting outline with sections for decisions, open questions and next steps. Leave it unsaved."
+  ],
+  "read-a-chart": [
+    "Read a chart",
+    "Summarize the visible chart in two sentences. Mention any axis labels you cannot read. Do not interact with the app."
+  ],
+  "find-a-section": [
+    "Find a section",
+    "Use Find on the current page to locate the word installation. Stop after highlighting the first match."
+  ],
+  "compare-options": [
+    "Compare options",
+    "Read the visible comparison table. List the differences between the first two options without clicking or purchasing anything."
+  ],
+  "draft-a-bug-report": [
+    "Draft a bug report",
+    "In a blank Notepad document, write a bug report template with headings for environment, steps, expected result and actual result. Leave it unsaved."
+  ]
+}

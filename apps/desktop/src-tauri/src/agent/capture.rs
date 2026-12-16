@@ -17,6 +17,7 @@ pub struct ScreenRect {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowTargetInfo {
+    pub pid: u32,
     pub hwnd: isize,
     pub title: String,
     pub app_exe: String,
@@ -277,7 +278,10 @@ mod win_impl {
             }
             if let Some(rect) = rect {
                 if rect.width >= 120 && rect.height >= 80 {
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
                     out.push(WindowTargetInfo {
+                        pid,
                         hwnd: hwnd.0 as isize,
                         title,
                         app_exe,

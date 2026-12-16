@@ -1,3 +1,4 @@
+import {localVoice} from "./replies"
 import {Latency,type FirstAction,type Stats} from "./latency"
 import {RealtimeCall} from "./realtime"
 import {StreamSpeech} from "./streamSpeech"
@@ -10,6 +11,7 @@ import { listen } from "@tauri-apps/api/event"
 // Input consists of 20 ms frames. Keep a short pre-roll for initial consonants.
 // Reject overlong speech in full instead of executing a truncated instruction.
 export class SpeechGate {
+  constructor(private readonly quietFrames=10){}
   frames: Float32Array[] = []
   voiced = 0
   quiet = 0
@@ -26,7 +28,7 @@ export class SpeechGate {
       if (this.frames.length > 6) this.frames.shift()
     } else this.quiet++
     if (this.frames.length > 750) this.overflow = true
-    if (this.quiet < 10) return
+    if (this.quiet < this.quietFrames) return
     const samples = this.voiced >= 4 && !this.overflow
       ? new Float32Array(this.frames.length*frame.length) : undefined
     if(samples)for(let i=0;i<this.frames.length;i++)samples.set(this.frames[i],i*frame.length)
@@ -43,7 +45,7 @@ export class SpeechGate {
 export function classify(input:string) {
   const phrase = input.trim().toLowerCase().replace(/[.,!?]+$/, "")
   if (/^(stop|cancel|stop listening|end live)$/.test(phrase)) return "stop"
-  if (/^(left|right|up|down|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
+  if (/^(left|right|up|down|(?:go to |scroll to )(?:the )?(?:top|bottom)|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
   if (/^instead[, ]+\S/.test(phrase)) return "correction"
   if (/^task\s+\S/.test(phrase)) return "task"
   return "conversation"
@@ -89,7 +91,7 @@ export class LiveSession {
   private extraOff?:()=>void
   private proposal?:{goal:string,id:string,target:number,expires:number,approved:boolean}
   private reading=false
-  constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={},publish:(stats:Stats)=>void=()=>{}) {this.latency=new Latency(publish)}
+  constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={},publish:(stats:Stats)=>void=()=>{}) {this.latency=new Latency(publish);if(opts.arrowsOnly)this.gate=new SpeechGate(6)}
 
   private signal(mood:Signal["mood"],label:string,level=0){
     if(!this.closed&&this.opts.look)void invoke("live_signal",{id:this.id,payload:{mood,label,level}}).catch(()=>{})
@@ -115,7 +117,7 @@ export class LiveSession {
 
   private read(text:string){
     if(!this.opts.readBack||!this.focus||!window.speechSynthesis)return
-    const voice=window.speechSynthesis.getVoices().find(v=>v.localService&&v.lang.startsWith("en"))
+    const voice=localVoice(window.speechSynthesis.getVoices(),navigator.language)
     if(!voice)return
     const utterance=new SpeechSynthesisUtterance(text.slice(0,240))
     utterance.voice=voice
@@ -129,6 +131,7 @@ export class LiveSession {
   stop(message="Live ended") {
     if(this.closed) return
     this.closed = true
+    this.latency.end()
     this.epoch++
     clearTimeout(this.timer)
     clearTimeout(this.handshake)
@@ -161,23 +164,27 @@ export class LiveSession {
       this.unlisten = await listen<string>("live://closed",e=>{if(e.payload===this.id)this.stop()})
       if(this.closed){this.unlisten();return}
       this.target=hwnd
-      this.id = await invoke<string>("live_begin",{hwnd,share:!!key,extra:this.opts.extra??[],streaming:!!this.opts.engine&&this.opts.engine!=="default",look:this.opts.look??null})
+      this.id = await invoke<string>("live_begin",{hwnd,arrowsOnly:!!this.opts.arrowsOnly,continuity:!!this.opts.continuity,share:!!key,extra:this.opts.extra??[],streaming:!!this.opts.engine&&this.opts.engine!=="default",look:this.opts.look??null})
       if(this.closed){await invoke("live_end",{id:this.id});return}
       this.actionOff=await listen<FirstAction>("agent://first-action",e=>{
         if(!this.closed)this.latency.action(e.payload,performance.now())
       })
       if(this.closed){this.actionOff();return}
-      if(this.opts.readBack){
-        window.speechSynthesis?.getVoices()
-        this.extraOff=await listen<AgentStatusEvent>("agent://status",e=>{
-          if(!this.closed&&e.payload.phase==="completed")this.read(e.payload.message)
-        })
-        if(this.closed){this.extraOff();return}
-      }
+      if(this.opts.readBack)window.speechSynthesis?.getVoices()
+      this.extraOff=await listen<AgentStatusEvent>("agent://status",e=>{
+        if(this.closed)return
+        if(["completed","error","killed"].includes(e.payload.phase))this.latency.finished(e.payload.runId)
+        if(e.payload.phase==="completed")this.read(e.payload.message)
+      })
+      if(this.closed){this.extraOff();return}
       if(this.opts.engine&&this.opts.engine!=="default"){
         this.recognizer=new StreamSpeech(this.opts.engine,this.opts.speechKey??"",
           (text,time)=>{if(this.focus&&!this.closed&&!this.reading&&!this.speakers.size)this.submit(text,time)},
-          text=>{this.report(text);this.signal("listening",text)},()=>this.stop("Speech connection failed. Check server or key."))
+          text=>{this.report(text);this.signal("listening",text)},()=>this.stop("Speech connection failed. Check server or key."),
+          text=>{
+            // Only cancellation is safe on an unfinished transcript.
+            if(this.focus&&!this.closed&&classify(route(text,this.opts))==="stop")this.stop()
+          })
       }
       this.mic = new AudioWorkletNode(this.context,"live-mic")
       this.context.createMediaStreamSource(stream).connect(this.mic).connect(this.context.destination)
@@ -194,7 +201,11 @@ export class LiveSession {
       }else if(key) this.connect(key,model)
       this.report("Focus your selected window to begin")
       void this.poll()
-    } catch(e){this.stop(String(e))}
+    } catch(e){
+      const name=e instanceof Error?e.name:""
+      this.stop(name==="NotAllowedError"?"Allow microphone access for desktop apps in Windows Settings → Privacy & security → Microphone, then restart Live.":
+        name==="NotFoundError"?"No microphone detected. Connect a microphone and test it in Diagnostics.":String(e))
+    }
   }
 
   private async poll() {
@@ -255,7 +266,7 @@ export class LiveSession {
       this.lastMeter=performance.now()
       this.signal("listening","Listening",Math.min(1,level*10))
     }
-    if(this.recognizer){this.recognizer.push(data,level>.013);return}
+    if(this.recognizer){this.recognizer.push(data,level>.013,lag);return}
     const samples=this.gate.push(data)
 
     if(!samples)return
@@ -264,26 +275,32 @@ export class LiveSession {
 
   private submit(source:Float32Array|string,start:number,approved?:LiveSession["proposal"]){
     let dispatched=false
-    if(this.queued>=3){this.stop("Speech backlog · stopped to prevent delayed input");return}
+    if(this.queued>=3){this.latency.count("skipped");this.stop("Speech backlog · stopped to prevent delayed input");return}
     if(typeof source==="string"&&!approved&&classify(source)==="stop"){this.stop();return}
     const epoch=this.epoch
     const hwnd=this.target
     this.queued++
     this.queue=this.queue.then(async()=>{
-      if(this.epoch!==epoch|| (approved&&performance.now()>approved.expires))return
+      if(this.epoch!==epoch|| (approved&&performance.now()>approved.expires)){this.latency.count("skipped");return}
       this.signal("thinking","Thinking")
       const raw=typeof source==="string"?source:await invoke<string>("live_transcribe",{id:this.id,pcm:pcm64(source),hwnd})
       const input=approved?raw:route(raw,this.opts)
-      if(this.epoch!==epoch)return
+      if(this.epoch!==epoch){this.latency.count("skipped");return}
       if(!approved && raw.trim())this.latency.record("speech",performance.now()-start)
       const kind=classify(input)
       if(kind==="stop"){this.stop();return}
+      if(this.opts.arrowsOnly && !/^(left|right|up|down)[.,!?]*$/i.test(input.trim())){
+        this.latency.count("skipped")
+        this.signal("idle","Arrows only")
+        this.report("Practice accepts only left, down, up, right or stop.")
+        return
+      }
       if(kind==="conversation"){
         this.signal("idle",this.opts.wake?"Say Hey Skydive":"Listening")
         if(!this.socket&&!this.call)this.report("Say “task” before an instruction")
         return
       }
-      if(performance.now()-start>5000){this.report("Skipped stale command");return}
+      if(performance.now()-start>(this.opts.arrowsOnly?700:5000)){this.latency.count("skipped");this.report("Skipped stale command");return}
       if(kind==="correction"){
         await invoke("live_interrupt",{id:this.id})
         if(this.epoch!==epoch)return
@@ -298,11 +315,14 @@ export class LiveSession {
       const run=result.startsWith("run:")
       if(!approved && run)this.latency.submitted(result.slice(4),start)
       if(this.epoch!==epoch)return
-      if(kind==="key")this.latency.record("navigation",elapsed)
+      if(kind==="key"){
+        if(!result.startsWith("Pressed "))throw new Error("Navigation was not confirmed by Windows input dispatch.")
+        this.latency.record("navigation",elapsed)
+      }
       const label=run?"Task started":result
       this.signal(kind==="key"?"done":"working",label)
       this.report(kind==="key"?label+" · "+elapsed+" ms":label)
-    }).catch(e=>{if(this.epoch===epoch){this.signal("error","Check dashboard");this.report(String(e))}}).finally(()=>{
+    }).catch(e=>{this.latency.count("failed");if(this.epoch===epoch){this.signal("error","Check dashboard");this.report(String(e))}}).finally(()=>{
       this.queued--
       if(approved&&!this.closed)this.answer(dispatched,approved)
     })
