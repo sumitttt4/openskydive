@@ -1,11 +1,11 @@
 # OpenSkydive Windows verification
 
-Use this checklist twice. Try the existing beta first, then repeat with the signed launch candidate. An unsigned build can help find a bug but cannot establish that the release installer is ready.
+Test the candidate you intend to ship. You can skip older builds unless you are checking an upgrade.
 
 ## 1. Identify the build
 
-- [ ] Sign in to GitHub with repository access. Open [the successful beta run](https://github.com/sumitttt4/openskydive/actions/runs/49773491242). Download **openskydive-windows-unsigned-ci-only** under Artifacts and extract the ZIP. The build is from commit `42beb13`, before the local 0.2.0 version change. If the artifact has expired, wait for a fresh build.
-- [ ] Use a disposable Windows 10 or 11 x64 profile with no private documents. Leave any browser or Windows block in place. Do not change security settings to run an installer. Use a signed candidate for real-account testing on your main PC.
+- [ ] For a public release, use [Download for Windows](https://openskydive.live/download/windows). Confirm the setup EXE version and publisher before installation. If you land on the availability page, there is no verified public installer yet.
+- [ ] For private testing, sign in to [GitHub Releases](https://github.com/sumitttt4/openskydive/releases) and choose the matching candidate’s setup EXE if available. If only an Actions artifact is available, extract its ZIP once to find the same installer formats. For unsigned tests, use a disposable Windows 10 or 11 x64 environment without private documents. Respect browser and Windows blocks. Reserve real-account testing for signed builds.
 - [ ] Record the exact filename, installer type and commit. Start with the setup EXE for workflow links. Check the MSI separately on a clean profile. Opening the app twice should leave one responsive dashboard.
 
 ## 2. First five minutes

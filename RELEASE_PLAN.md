@@ -4,7 +4,7 @@ The first release should let a Windows user preview a task offline, choose a com
 
 ## Current evidence
 
-The [Windows beta CI run](https://github.com/sumitttt4/openskydive/actions/runs/49773491242) passed on `42beb13` with 68 UI tests, 60 Rust tests, three skipped Rust tests and an installed startup check. It generated unsigned test installers. The proposed 0.2.0 candidate includes later local changes and needs its own Windows run. Record actual results in the [verification guide](WINDOWS-VERIFICATION.md). Leave unchecked items open until tested on the candidate.
+For 0.2.0, check [Windows CI](https://github.com/sumitttt4/openskydive/actions/runs/49778945444) and [installer validation](https://github.com/sumitttt4/openskydive/actions/runs/49778944176) on `1f65978`. A successful manual workflow can produce unsigned test installers. Confirm signing separately. Record actual results in the [verification guide](WINDOWS-VERIFICATION.md).
 
 ## 1. Build and install · P0
 
