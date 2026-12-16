@@ -3,7 +3,10 @@ import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, S
 import { api, isTauriRuntime } from "../tauriApi";
 import type { ProviderConfig } from "../types";
 
+const agents={opencode:"OpenCode",cursor:"Cursor",antigravity:"Antigravity",devin:"Devin"};
 const choices = [
+  ["codex","ChatGPT via Codex","Use a signed-in Codex CLI","","codex"],
+  ["acp","Local ACP agent","Cursor · OpenCode · Antigravity · Devin","","opencode"],
   ["chatgpt", "ChatGPT", "Use an eligible ChatGPT Plus or Pro plan", "", ""],
   ["gemini", "Gemini", "Google AI", "", "gemini-2.5-flash"],
   ["openai", "OpenAI API", "Separate API billing", "https://api.openai.com/v1", "gpt-4o"],
@@ -51,6 +54,10 @@ export function loadAccounts(current: ProviderConfig) {
 }
 
 export function validateAccount(a:Account) {
+  if(["codex","acp"].includes(vendor(a.modelSpec))){
+    const valid=a.modelSpec==="codex:codex" || (vendor(a.modelSpec)==="acp"&&Object.hasOwn(agents,model(a.modelSpec)));
+    return valid&&a.name.trim()&&!a.apiKey&&!a.baseUrl?"":"Choose an installed agent without an API key or server URL.";
+  }
   if (vendor(a.modelSpec)==="claude-cli") {
     return a.name.trim() && !a.apiKey && !a.baseUrl && ["sonnet","haiku","opus"].includes(model(a.modelSpec))
       ? "" : "Select a supported Claude CLI model.";
@@ -98,6 +105,8 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   const initial=useRef<number|null>(null);
   const kind=draft?vendor(draft.modelSpec):"";
   const ref=draft && reference(draft.apiKey)?draft.apiKey:"";
+  const [installed,detect]=useState<string[]>([]);
+  const bridge=kind==="codex"||kind==="acp";
   const isChat=kind==="chatgpt";
   const localChoice=choices.find(c=>c[0]===kind);
   const detected=(kind==="ollama"||kind==="lmstudio") && draft?.baseUrl===localChoice?.[3] ? local[kind] : undefined;
@@ -105,6 +114,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   async function scan(){
     if(!isTauriRuntime()) return;
     setScanning(true);
+    void api.installedAgents().then(detect).catch(()=>detect([]));
     const found=await Promise.all(["ollama","lmstudio"].map(async id=>{
       try {return [id,await api.providerCatalog(id)] as const}
       catch {return [id,[]] as const}
@@ -252,10 +262,10 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     <div className="pBox">
       {available.map(([id,name,hint,url,spec])=>{
         const i=choices.findIndex(c=>c[0]===id);
-        const Icon = ({"claude-cli":Sparkles,opencode:Cpu,chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        const Icon = ({codex:Sparkles,acp:Cpu,"claude-cli":Sparkles,opencode:Cpu,chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
         return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
           <Icon style={{color:["var(--color-ink)","#5788ed","#20a889","#e27343","#5391ae","#8494aa","#6383c8","#dd7045","#dd7045","#8494aa"][i]}}/>
-          <span><strong>{name}</strong><p>{local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
+          <span><strong>{name}</strong><p>{id==="codex"&&installed.includes("codex")?"Codex detected · check sign-in":id==="acp"&&installed.some(a=>Object.hasOwn(agents,a))?"Detected · "+installed.filter(a=>Object.hasOwn(agents,a)).join(", "):local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
         </button>
       })}
       {!available.length && <p className="pEmpty">No matches. Use Add provider to configure a custom server.</p>}
@@ -263,7 +273,22 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
 
     {draft && <dialog className="providerDialog" aria-label="Provider account" ref={el=>{if(el&&!el.open)el.showModal?.()}} onCancel={e=>{e.preventDefault();if(!pending&&!signing)open(null)}}>
       <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
-      {kind==="claude-cli" ? <div className="authCard">
+      {bridge?<div className="authCard">
+        {kind==="codex"?<>
+          <strong>Use your ChatGPT account</strong>
+          <p>Install codex.exe on PATH. Already signed in? Test the connection. Otherwise sign in through Codex, then return here. Screenshots go to Codex when you run a task. Codex plan limits apply.</p>
+          <button className="osLink" disabled={pending||busy} onClick={async()=>{
+            test(false);
+            try{await api.codexLogin();report("Finish ChatGPT sign-in in the browser and test again.")}
+            catch(e){report(String(e))}
+          }}>Sign in through Codex ↗</button>
+        </>:<>
+          <label>Installed agent<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}>
+            {Object.entries(agents).map(([id,name])=><option key={id} value={id}>{name}{installed.includes(id)?" · detected":""}</option>)}
+          </select></label>
+          <p>Experimental. Sign in with your native CLI first. Testing opens an ACP session. Tasks send text and visible control labels to its default model. Its billing and permissions apply. Use a trusted agent configured with tools disabled.</p>
+        </>}
+      </div>:kind==="claude-cli" ? <div className="authCard">
         <strong>Interactive terminal</strong>
         <p>Install the native claude.exe on PATH. Sign in inside Claude Code to use it directly. This opens a separate terminal and does not connect your subscription to desktop automation.</p>
         <button className="osLink" disabled={busy||pending} onClick={async()=>{
@@ -294,8 +319,8 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </div>}
       <fieldset disabled={pending||busy||signing}>
         <label>Account name<input maxLength={60} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
-        {!isChat&&kind!=="opencode"&&kind!=="claude-cli"&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
-        {kind==="claude-cli" ? <label>Claude model
+        {!bridge&&!isChat&&kind!=="opencode"&&kind!=="claude-cli"&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
+        {bridge?null:kind==="claude-cli" ? <label>Claude model
           <select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"claude-cli:"+e.target.value})}>
             <option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option>
           </select>
@@ -336,7 +361,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         {message&&<p role="status" className={tested?"ok":""}>{message}</p>}
         <div className="pLine">
           <button className="osLink" onClick={check}>{tested?<Check size={14}/>:null}{kind==="claude-cli"?"Test connection · API billing":"Test connection"}</button>
-          <button className="osAction" disabled={((kind==="opencode"||kind==="claude-cli")&&!tested)||isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
+          <button className="osAction" disabled={((bridge||kind==="opencode"||kind==="claude-cli")&&!tested)||isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
             const error=validateAccount(draft);
             if(error){report(error);return;}
             if(rows.some(a=>a.id!==draft.id && a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){report("Choose a unique account name.");return;}

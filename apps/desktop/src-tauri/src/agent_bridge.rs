@@ -1,0 +1,171 @@
+// Warm local transports, fresh task context per observation. No token files are read.
+use anyhow::{anyhow,bail,ensure,Context,Result};
+use serde_json::{json,Value};
+use std::{env,path::PathBuf,process::Stdio,time::Duration};
+use tokio::{io::{AsyncBufReadExt,AsyncWriteExt,BufReader,AsyncReadExt},process::{Child,ChildStdout,ChildStdin,Command},time::timeout,sync::Mutex};
+
+const AGENTS:[(&str,&str);5]=[("codex","codex"),("cursor","cursor-agent"),("antigravity","agy"),("devin","devin"),("opencode","opencode")];
+fn executable(id:&str)->Option<PathBuf>{
+    let name=AGENTS.iter().find(|a|a.0==id)?.1;
+    env::split_paths(&env::var_os("PATH")?).filter(|p|p.is_absolute())
+        .map(|p|p.join(format!("{name}{}",env::consts::EXE_SUFFIX))).find(|p|p.is_file())
+}
+#[tauri::command]
+pub fn installed_agents()->Vec<String>{
+    AGENTS.iter().filter(|a|executable(a.0).is_some()).map(|a|a.0.to_owned()).collect()
+}
+
+struct Server {
+    id:String, child:Child, input:ChildStdin, output:BufReader<ChildStdout>,
+    workspace:tempfile::TempDir, sequence:u64
+}
+static WARM:Mutex<Option<Server>>=Mutex::const_new(None);
+
+impl Server {
+    async fn start(id:&str)->Result<Self>{
+        let path=executable(id).context("Install the native agent executable on PATH and restart OpenSkydive.")?;
+        let workspace=tempfile::tempdir()?;
+        let mut cmd=Command::new(path);
+        cmd.current_dir(workspace.path()).stdin(Stdio::piped()).stdout(Stdio::piped())
+            .stderr(Stdio::null()).kill_on_drop(true);
+        for name in ["OPENAI_API_KEY","CODEX_API_KEY","ANTHROPIC_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY"] {cmd.env_remove(name);}
+        if id=="codex" {
+            cmd.arg("app-server");
+            for setting in ["mcp_servers={}","plugins={}","web_search=disabled","features.shell_tool=false","features.unified_exec=false","features.apps=false","features.multi_agent=false","features.computer_use=false","features.browser_use=false","features.hooks=false","project_doc_max_bytes=0"]{
+                cmd.args(["-c",setting]);
+            }
+        }else{cmd.arg("acp");}
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        let mut child=cmd.spawn()?;
+        let input=child.stdin.take().context("No agent input")?;
+        let output=BufReader::new(child.stdout.take().context("No agent output")?);
+        let mut s=Self{id:id.into(),child,input,output,workspace,sequence:0};
+        let info=json!({"name":"openskydive","version":env!("CARGO_PKG_VERSION")});
+        if id=="codex"{
+            s.rpc("initialize",json!({"clientInfo":info,"capabilities":{"experimentalApi":false}})).await?;
+            s.write(json!({"method":"initialized"})).await?;
+        } else {
+            let res=s.rpc("initialize",json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":info})).await?;
+            ensure!(res["protocolVersion"]==1,"Unsupported ACP version");
+        }
+        Ok(s)
+    }
+    async fn write(&mut self,mut v:Value)->Result<()>{
+        if self.id!="codex"{v["jsonrpc"]=json!("2.0");}
+        let mut bytes=serde_json::to_vec(&v)?;
+        bytes.push(b'\n');
+        self.input.write_all(&bytes).await?;
+        self.input.flush().await?;
+        Ok(())
+    }
+    async fn read(&mut self)->Result<Value>{
+        loop {
+            let mut line=Vec::new();
+            (&mut self.output).take(4_194_304).read_until(b'\n',&mut line).await?;
+            ensure!(line.last()==Some(&b'\n'),"Agent closed or sent an oversized message");
+            let msg:Value=serde_json::from_slice(&line).context("Invalid agent response")?;
+            if msg.get("id").is_some() && msg.get("method").is_some(){
+                self.write(json!({"id":msg["id"],"error":{"code":-32601,"message":"Tools and permissions unavailable"}})).await?;
+                bail!("Agent requested a tool or permission. Nothing approved.");
+            }
+            return Ok(msg)
+        }
+    }
+    async fn rpc(&mut self,method:&str,params:Value)->Result<Value>{
+        self.sequence+=1;
+        let id=self.sequence;
+        self.write(json!({"id":id,"method":method,"params":params})).await?;
+        let mut text=String::new();
+        loop{
+            let m=self.read().await?;
+            if m["id"]==id{
+                ensure!(m.get("error").is_none(),"Agent rejected {method}. Check its sign-in and installed version.");
+                if method=="session/prompt"{
+                    ensure!(m["result"]["stopReason"]=="end_turn"&&!text.trim().is_empty(),"Agent returned no complete plan");
+                    return Ok(json!(text))
+                }
+                return Ok(m["result"].clone())
+            }
+            if method=="session/prompt" && m["method"]=="session/update" && m["params"]["sessionId"]==params["sessionId"]{
+                let u=&m["params"]["update"];
+                if u["sessionUpdate"]=="tool_call"{bail!("Tool calls are unsupported in ACP planning.")}
+                if u["sessionUpdate"]=="agent_message_chunk" && u["content"]["type"]=="text"{
+                    text.push_str(u["content"]["text"].as_str().unwrap_or_default());
+                    ensure!(text.len()<65536,"Plan too large");
+                }
+            }
+        }
+    }
+    async fn request(&mut self,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
+        if self.id!="codex" {
+            let s=self.rpc("session/new",json!({"cwd":self.workspace.path(),"mcpServers":[]})).await?;
+            let sid=s["sessionId"].as_str().context("Sign into the agent and enable ACP")?;
+            let Some(text)=prompt else{return Ok("ACP session opened. Uses the agent’s default model and billing.".into())};
+            let response=self.rpc("session/prompt",json!({"sessionId":sid,"prompt":[{"type":"text","text":text}]})).await?;
+            return Ok(response.as_str().context("Missing plan")?.to_owned())
+        }
+        let account=self.rpc("account/read",json!({"refreshToken":false})).await?;
+        ensure!(account["account"]["type"]=="chatgpt","Sign in with ChatGPT using codex login, then test again. API key sessions are excluded.");
+        let Some(text)=prompt else{return Ok("ChatGPT sign-in confirmed by Codex. Uses your Codex allowance.".into())};
+        let t=self.rpc("thread/start",json!({"ephemeral":true,"sandbox":"read-only","approvalPolicy":"never","cwd":self.workspace.path(),"baseInstructions":"Return desktop planner text only. Never use tools, files or shell commands."})).await?;
+        let thread=t["thread"]["id"].as_str().context("No Codex thread")?;
+        let mut input=vec![json!({"type":"text","text":text,"text_elements":[]})];
+        if let Some(img)=jpeg {input.push(json!({"type":"image","url":format!("data:image/jpeg;base64,{img}")}));}
+        let r=self.rpc("turn/start",json!({"threadId":thread,"input":input})).await?;
+        let turn=r["turn"]["id"].as_str().context("No Codex turn")?;
+        let mut answer=String::new();
+        loop{
+            let m=self.read().await?;
+            let p=&m["params"];
+            if p["threadId"]!=thread {continue}
+            if m["method"]=="item/completed" && p["turnId"]==turn && p["item"]["type"]=="agentMessage"{
+                answer=p["item"]["text"].as_str().unwrap_or_default().to_owned();
+            }
+            if m["method"]=="turn/completed" && p["turn"]["id"]==turn{
+                ensure!(p["turn"]["status"]=="completed" && !answer.trim().is_empty() && answer.len()<65536,"Codex did not complete a plan");
+                return Ok(answer)
+            }
+        }
+    }
+}
+
+pub async fn ask(id:&str,prompt:Option<&str>,jpeg:Option<&str>)->Result<String>{
+    ensure!(AGENTS.iter().any(|a|a.0==id),"Unknown agent");
+    let mut slot=WARM.try_lock().map_err(|_|anyhow!("Agent busy. Try again shortly."))?;
+    // Cancellation drops the uncommitted child. Never replay an interrupted request.
+    timeout(Duration::from_secs(if prompt.is_some(){60}else{15}),async{
+        let mut server=match slot.take(){
+            Some(mut s) if s.id==id && prompt.is_some()=> {
+                if s.child.try_wait()?.is_some(){Server::start(id).await?}else{s}
+            },
+            _=>Server::start(id).await?
+        };
+        let response=server.request(prompt,jpeg).await?;
+        if server.sequence<60 {*slot=Some(server);}
+        Ok(response)
+    }).await.map_err(|_|anyhow!("Local agent timed out. No fallback was run."))?
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test] fn fixed_commands_only(){
+        for bad in ["","cmd","..","powershell","C:\\unknown.exe","codex --help"]{assert!(executable(bad).is_none());}
+    }
+}
+
+#[tauri::command]
+pub fn codex_login(window:tauri::WebviewWindow)->Result<(),String>{
+    if window.label()!="main"{return Err("Open Providers first.".into());}
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe=executable("codex").ok_or("Install codex.exe on PATH first.")?;
+        std::process::Command::new(exe).arg("login")
+            .env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY")
+            .creation_flags(0x00000010).spawn().map_err(|_|"Run codex login in a terminal.")?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Run codex login in a terminal.".into())
+}

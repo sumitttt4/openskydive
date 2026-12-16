@@ -1,5 +1,6 @@
 mod claude_cli;
 mod opencode;
+mod agent_bridge;
 mod live;
 mod connections;
 pub mod agent;
@@ -313,7 +314,7 @@ fn diagnostics_report(state: State<'_, AppState>) -> String {
     let mut out = format!("OpenSkydive {}\nOS: {} {}\nMode: {:?}\nProvider: {}\n", env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,std::env::consts::ARCH,settings.agent.mode,
         match settings.agent.model_spec.split_once(':').map(|p|p.0) {
-            Some(v @ ("openai"|"gemini"|"chatgpt"|"opencode"|"claude-cli"|"anthropic"|"ollama"|"openrouter"|"lmstudio"|"demo")) => v,
+            Some(v @ ("openai"|"gemini"|"codex"|"acp"|"chatgpt"|"opencode"|"claude-cli"|"anthropic"|"ollama"|"openrouter"|"lmstudio"|"demo")) => v,
             _ => "custom"
         });
     out.push_str("\nModels:\n");
@@ -1825,6 +1826,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_bridge::installed_agents,
+            agent_bridge::codex_login,
             opencode::opencode_models,
             opencode::team_plan,
             claude_cli::open_claude_terminal,

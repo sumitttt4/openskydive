@@ -338,6 +338,8 @@ export const api = {
     };
   },
 
+  installedAgents(){return tauriInvoke<string[]>("installed_agents");},
+  codexLogin(){return tauriInvoke<void>("codex_login");},
   takeTemplate(){ return tauriInvoke<string|null>("take_template"); },
   async signIn(provider: string, previous: string|undefined, manual:boolean, show:(url:string)=>void) {
     const {Channel,invoke}=await import("@tauri-apps/api/core");

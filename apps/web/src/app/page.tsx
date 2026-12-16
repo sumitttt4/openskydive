@@ -1,6 +1,5 @@
 "use client";
 
-import { WorkflowLibrary } from "./WorkflowLibrary";
 import { useState } from "react";
 import { AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
@@ -36,7 +35,7 @@ export default function Home() {
           <p>Speak or type a task. Preview the clicks and keystrokes before OpenSkydive acts on your Windows PC. Choose a local or cloud model.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? "Download for Windows" : "Windows downloads"}</a>
-            <a href="#workflows">Explore tasks ↓</a>
+            <a href="/workflows">Explore tasks →</a>
           </div>
           <div className="releaseNote">{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
         </div>
@@ -88,7 +87,6 @@ export default function Home() {
         <p>Run a local vision model or connect a cloud provider. Cloud vision models receive screenshots even in Dry-Run. The experimental OpenCode option uses its installed CLI and sends task text and window labels to a remote model. Provider limits and fees may apply.</p>
         <div className="links"><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
       </section>
-      <WorkflowLibrary />
       <Reading/>
       <FAQ/>
     </>

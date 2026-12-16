@@ -561,7 +561,7 @@ async fn run_loop(
                         }
 
                         let mut verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
-                        if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"))
+                        if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"|"acp"))
                             && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) && verdict.action == SafetyAction::Allow {
                             verdict.action = SafetyAction::Confirm;
                             verdict.reason = "Text-only plan. Verify the target and action.".into();
