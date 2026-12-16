@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, S
 import { api, isTauriRuntime } from "../tauriApi";
 import type { ProviderConfig } from "../types";
 
-const agents={opencode:"OpenCode",cursor:"Cursor",antigravity:"Antigravity",devin:"Devin"};
+const agents={opencode:"OpenCode",cursor:"Cursor",antigravity:"Antigravity",devin:"Devin",custom:"Custom ACP"};
 const choices = [
   ["codex","ChatGPT via Codex","Use a signed-in Codex CLI","","codex"],
   ["acp","Local ACP agent","Cursor · OpenCode · Antigravity · Devin","","opencode"],
@@ -300,6 +300,8 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           <label>Installed agent<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}>
             {Object.entries(agents).map(([id,name])=><option key={id} value={id}>{name}{installed.includes(id)?" · detected":""}</option>)}
           </select></label>
+          {draft.modelSpec==="acp:custom"&&<p>Set OPENSKYDIVE_ACP_EXE to the full path of a trusted Windows executable that supports the acp subcommand. Restart the app after changing it.</p>}
+          {draft.modelSpec==="acp:cursor"&&<p>Testing may open Cursor sign-in if requested by your CLI.</p>}
           <p>Experimental. Sign in with your native CLI first. Testing opens an ACP session. Tasks send text and visible control labels to its default model. Its billing and permissions apply. Use a trusted agent configured with tools disabled.</p>
         </>}
       </div>:kind==="claude-cli" ? <div className="authCard">

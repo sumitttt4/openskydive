@@ -52,7 +52,7 @@ pub fn parse_model_spec(spec: &str) -> Result<(ProviderVendor, String)> {
         }
         let vendor = match vendor_raw.trim().to_lowercase().as_str() {
             "codex" if model=="codex" => ProviderVendor::Bridge,
-            "acp" if matches!(model.as_str(),"opencode"|"antigravity"|"cursor"|"devin") => ProviderVendor::Bridge,
+            "acp" if matches!(model.as_str(),"opencode"|"antigravity"|"cursor"|"devin"|"custom") => ProviderVendor::Bridge,
             "claude-cli" => ProviderVendor::ClaudeCli,
             "opencode" => ProviderVendor::OpenCode,
             "chatgpt" => ProviderVendor::ChatGpt,
@@ -675,6 +675,7 @@ mod tests {
 
     #[test]
     fn parses_vendor_model_specs() {
+        assert_eq!(parse_model_spec("acp:custom").unwrap().0,ProviderVendor::Bridge);
         assert!(parse_model_spec("acp:cmd").is_err());
         assert!(parse_model_spec("acp:codex").is_err());
         assert_eq!(parse_model_spec("codex:codex").unwrap().0,ProviderVendor::Bridge);

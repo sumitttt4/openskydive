@@ -13,3 +13,12 @@ it("rejects invalid routes before testing or saving credentials",()=>{
   expect(validateAccount({...local,modelSpec:"openai-compatible:"})).toBeTruthy();
   expect(validateAccount({...local,modelSpec:"gemini:model"})).toBeTruthy();
 });
+
+it("limits subscription agents to named integrations with no embedded keys or commands",()=>{
+  const account={...local,baseUrl:"",modelSpec:"codex:codex"};
+  for(const modelSpec of ["codex:codex","acp:cursor","acp:antigravity","acp:devin","acp:opencode","acp:custom"])
+    expect(validateAccount({...account,modelSpec})).toBe("");
+  for(const modelSpec of ["acp:cmd","acp:codex","codex:custom","acp:custom --help"])
+    expect(validateAccount({...account,modelSpec})).toBeTruthy();
+  expect(validateAccount({...account,apiKey:"example"})).toBeTruthy();
+});
