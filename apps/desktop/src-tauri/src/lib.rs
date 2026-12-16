@@ -296,11 +296,13 @@ fn emit_status(app: &AppHandle, payload: DictationStatusPayload) {
 
 // Runner-only handshake after React mounted the dashboard and loaded native state.
 #[tauri::command]
-fn dashboard_ready(app: AppHandle) {
-    if std::env::var("OPENSKYDIVE_SMOKE").as_deref() == Ok("1") {
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.set_title("OpenSkydive - Mission Control ready");
-        }
+fn dashboard_ready() {
+    let Ok(value) = std::env::var("OPENSKYDIVE_SMOKE") else { return };
+    let Ok(nonce) = uuid::Uuid::parse_str(&value) else { return };
+    let path = std::env::temp_dir().join(format!("openskydive-{nonce}.ready"));
+    if let Ok(mut file) = std::fs::OpenOptions::new().create_new(true).write(true).open(path) {
+        use std::io::Write;
+        let _ = write!(file, "{}", std::process::id());
     }
 }
 

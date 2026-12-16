@@ -30,7 +30,7 @@ resolve_asset() {
     endpoint="repos/$repo/releases/tags/$version"
     filter="[.]"
   fi
-  gh api "$endpoint" --jq "$filter | map([.assets[] | select(.name | test(\"$re\")) | select(.name | test(\"cuda|gpu|directml\"; \"i\") | not)] | sort_by(.name | length) | .[0]) | map(select(. != null)) | .[0].browser_download_url // empty"
+  gh api "$endpoint" --jq "$filter | map([.assets[] | select(.name | test(\"$re\")) | select(.name | test(\"cuda|gpu|directml|debug|relwithdebinfo\"; \"i\") | not)] | sort_by(.name | length) | .[0]) | map(select(. != null)) | .[0].browser_download_url // empty"
 }
 
 download() {
