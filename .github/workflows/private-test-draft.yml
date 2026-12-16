@@ -1,0 +1,41 @@
+name: Prepare private Windows test draft
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Windows CI run ID on main or ci/windows-beta
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+jobs:
+  draft:
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: Verify trusted CI source and prepare unpublished installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          sha=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=push&per_page=100" |
+            jq -er --arg id "$RUN_ID" --arg repo "$GH_REPO" '.workflow_runs[] |
+              select((.id|tostring)==$id and .conclusion=="success" and .head_repository.full_name==$repo
+                and (.head_branch=="main" or .head_branch=="ci/windows-beta")) | .head_sha')
+          version=$(gh api "repos/$GH_REPO/contents/apps/desktop/package.json?ref=$sha" --jq .content |
+            base64 -d | jq -er .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh run download "$RUN_ID" -n openskydive-windows-unsigned-ci-only
+          exe="OpenSkydive_${version}_x64-setup.exe"
+          msi="OpenSkydive_${version}_x64_en-US.msi"
+          cp "nsis/$exe" "msi/$msi" .
+          sha256sum "$exe" "$msi" > SHA256SUMS.txt
+          gh release create "test-$version-$RUN_ID" --target "$sha" --draft --prerelease --latest=false \
+            --title "OpenSkydive $version · Unsigned Windows test only" \
+            --notes "Private testing only. Choose $exe for standard installation. Use an isolated Windows environment and respect security warnings. Do not publish this draft. Source $sha, CI https://github.com/$GH_REPO/actions/runs/$RUN_ID" \
+            "$exe" "$msi" SHA256SUMS.txt
