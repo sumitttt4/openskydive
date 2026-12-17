@@ -1,3 +1,4 @@
+import {Standby} from "./Standby"
 import {useBook,parseReminder} from "../assistant"
 import {AssistantPanel,ReminderBar} from "./Assistant"
 import {useReplies} from "../replies"
@@ -398,7 +399,7 @@ export function SkydiveDashboard({
                   OpenSkydive
                 </div>
                 <div className="text-[11px] text-muted mt-0.5 font-mono">
-                  Windows v0.1
+                  Windows v0.3
                 </div>
               </div>
             </div>
@@ -469,11 +470,17 @@ export function SkydiveDashboard({
             </span>
           </div>
         </div>
+        <Standby available={!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
+          draft={text=>{
+            setTab("console");
+            setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
+            setErrorBanner(text?"Standby ended. Review the spoken draft before running.":"Standby ended. Speak or type a task.");
+          }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/>
       </aside>
 
       {/* Main Content */}
-      <main key={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
+      <main className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
           <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
             <span>{errorBanner}</span>

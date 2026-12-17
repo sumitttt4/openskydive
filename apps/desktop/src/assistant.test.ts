@@ -38,3 +38,24 @@ it("ends an idle Live session and cancels pending timers on stop",async()=>{
    expect(ended).toHaveBeenCalledTimes(1)
  }finally{vi.useRealTimers()}
 })
+
+it("standby accepts only an explicit wake phrase and never converts casual speech",async()=>{
+ const {wakeDraft}=await import("./components/Standby")
+ expect(wakeDraft("Hey, Skydive! Open notes")).toBe("Open notes")
+ expect(wakeDraft("Hey Skydive")).toBe("")
+ for(const phrase of ["left","Skydive","Hey Skydiver type now","I said hey skydive"])expect(wakeDraft(phrase)).toBeNull()
+})
+it("interrupts spoken output without turning overlapping speech into an action",async()=>{
+ const {vi}=await import("vitest")
+ const {LiveSession}=await import("./live")
+ const report=vi.fn()
+ const session=new LiveSession(report,()=>{})
+ const control=session as unknown as {focus:boolean,reading:boolean,lastFocusCheck:number,audio:(frame:Float32Array)=>void,gate:{frames:unknown[]}}
+ control.focus=true
+ control.reading=true
+ control.lastFocusCheck=performance.now()
+ for(let i=0;i<12;i++)control.audio(new Float32Array(320).fill(.2))
+ expect(control.reading).toBe(false)
+ expect(control.gate.frames.length).toBe(0)
+ expect(report).toHaveBeenCalledWith(expect.stringContaining("Readback stopped"))
+})

@@ -1776,6 +1776,7 @@ pub fn run() {
             // "Open Dashboard" in the tray silently stops working.
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
+                    let _=window.emit("standby://stop",());
                     live::close(window.app_handle(), None);
                     api.prevent_close();
                     let _ = window.hide();
@@ -1832,7 +1833,7 @@ pub fn run() {
                 MenuItem::with_id(app, "pause_shortcuts", "Pause Shortcuts", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let assistant_item=MenuItem::with_id(app,"assistant","Assistant and reminders",true,None::<&str>)?;
-            let stop_item=MenuItem::with_id(app,"stop_live","End Live and stop desktop task",true,None::<&str>)?;
+            let stop_item=MenuItem::with_id(app,"stop_live","Stop standby, Live and desktop task",true,None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &assistant_item, &stop_item, &pause_item, &quit_item])?;
             if let Ok(mut guard) = app.state::<TrayHandles>().pause_item.lock() {
                 *guard = Some(pause_item.clone());
@@ -1846,6 +1847,7 @@ pub fn run() {
                 ))
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "stop_live" => {
+                        let _=app_handle.emit_to("main","standby://stop",());
                         live::close(app_handle,None);
                         app_handle.state::<AppState>().agent_runtime.stop_active();
                     }
@@ -1940,7 +1942,7 @@ pub fn run() {
             open_project_url,
             start_mic_test,
             stop_mic_test,
-            live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::live_transcribe, live::live_dispatch,
+            live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::standby_transcribe, live::live_transcribe, live::live_dispatch,
             agent_start_run,
             agent_stop_run,
             agent_resume_run,

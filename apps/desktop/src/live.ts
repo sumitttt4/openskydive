@@ -98,6 +98,7 @@ export class LiveSession {
     if(this.opts.idleMinutes&&!this.closed)
       this.idle=setTimeout(()=>this.stop("Live ended after inactivity"),this.opts.idleMinutes*60000)
   }
+  private bargeFrames=0
   private reading=false
   constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={},publish:(stats:Stats)=>void=()=>{}) {this.latency=new Latency(publish);if(opts.arrowsOnly)this.gate=new SpeechGate(6)}
 
@@ -130,6 +131,7 @@ export class LiveSession {
     const utterance=new SpeechSynthesisUtterance(text.slice(0,240))
     utterance.voice=voice
     utterance.rate=this.opts.personality==="Brief"?1.15:1
+    this.bargeFrames=0
     this.reading=true
     this.signal("speaking","Speaking")
     utterance.onend=utterance.onerror=()=>{this.reading=false;this.signal("listening","Listening")}
@@ -269,10 +271,27 @@ export class LiveSession {
     if(this.ready&&!this.reading)this.call?this.call.audio(data):this.send({audio:{mimeType:"audio/pcm;rate=16000",data:pcm64(data)}})
     // Keep synthesized answers out of the action recognizer even on speaker loopback.
     // Gemini still receives mic input so its own interruption detection can cut playback.
-    if(this.call?.speaking||this.speakers.size||this.reading){this.gate.reset();return}
+    if(this.call?.speaking||this.speakers.size){this.gate.reset();return}
     let energy=0
     for(let i=0;i<data.length;i++)energy+=data[i]*data[i]
     const level=Math.sqrt(energy/data.length)
+    if(this.reading){
+      // Only cancel local playback. Discard the overlapping utterance and
+      // wait for silence so synthetic speech cannot become an action.
+      this.gate.reset()
+      this.bargeFrames=level>0.06?this.bargeFrames+1:0
+      if(this.bargeFrames>=10){
+        this.silence()
+        this.bargeFrames=-1
+        this.report("Readback stopped. Pause, then speak your command.")
+      }
+      return
+    }
+    if(this.bargeFrames<0){
+      this.bargeFrames=level>0.013?-1:this.bargeFrames-1
+      if(this.bargeFrames<=-15)this.bargeFrames=0
+      return
+    }
     if(level*level>0.00016){
       const now=performance.now()
       if(now-this.lastLoud>200)this.latency.record("onset",20+lag)

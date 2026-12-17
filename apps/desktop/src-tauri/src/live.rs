@@ -113,7 +113,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
     exclude_own_overlays(&app);
     show_capsule_no_focus(&app,&settings);
     let mut payload = status("listening");
-    payload.partial_text = if share {"Live · Gemini · Esc twice"} else {"Live · Esc twice to stop"}.into();
+    payload.partial_text = if share {"Live · sharing · Esc twice"} else {"Live · Esc twice to stop"}.into();
     emit_status(&app,payload);
     if let Some(appearance)=look {
         let _=app.emit_to("capsule","live://look",appearance.clone());
@@ -355,4 +355,18 @@ pub async fn live_offer(key:String,model:String,style:String,sdp:String) -> Resu
         .bearer_auth(key).multipart(form).send().await.map_err(|_|"Cannot reach OpenAI")?;
     if !response.status().is_success(){return Err(format!("OpenAI session failed ({}). Check API access.",response.status()));}
     response.text().await.map_err(|_|"Invalid OpenAI session response".into())
+}
+
+#[tauri::command]
+pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:String)->Result<String,String>{
+    if window.label()!="main" {return Err("Dashboard only".into());}
+    let state=app.state::<AppState>();
+    let settings=state.storage.get_settings().map_err(|e|e.to_string())?;
+    if settings.byok.enabled || state.is_listening.load(SeqCst) ||
+        state.agent_runtime.running.load(SeqCst) || app.state::<Live>().0.lock().unwrap().is_some(){
+        return Err("Standby requires idle local speech".into());
+    }
+    let samples=decode_audio(&pcm)?;
+    let out=build_engine(&state,&settings).transcribe(&samples,"en").await.map_err(|e|e.to_string())?;
+    Ok(out.text)
 }

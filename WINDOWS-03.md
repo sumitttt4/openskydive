@@ -17,3 +17,9 @@ Use a disposable Windows x64 environment with sample documents. Respect Windows 
 ## Scope
 
 The desktop app manages only its own CLI plans. Third-party terminal sessions remain outside its control. The Android Joyride project inspired the tray shortcut and visible sharing indicator. No Android accessibility service, account transfer or screen relay is included.
+
+## Local standby outside Live
+
+In the sidebar select **Hey Skydive · standby** with a downloaded local model and cloud speech disabled. This optional 15-minute English listening session processes speech clips locally, including clips without the wake phrase. It can consume CPU. Say “Hey Skydive, open Notepad” in one phrase. The session should end and place the words in a draft without executing them. The hotkey and Speak button remain available. Stop using the sidebar, “stop listening”, closing the dashboard or the tray stop item. Verify on your hardware whether minimized WebView audio continues.
+
+During a local spoken Live reply, sustained speech can interrupt playback. Pause briefly before giving the next command. Overlapping speech is discarded. Test with headphones and check that speaker echo never triggers input.
