@@ -414,6 +414,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           <label>Vision model ID<input placeholder="Exact model ID from your provider" value={model(draft.modelSpec)} onChange={e=>change({modelSpec:kind+":"+e.target.value.trim()})}/></label>
           {!ref&&<label>API key {fixed(kind)?"":"(optional)"}<input type="password" autoComplete="off" value={draft.apiKey} onChange={e=>{setModels([]);change({apiKey:e.target.value.trim()})}}/></label>}
           {kind==="gemini"&&<>
+            <p className="text-xs text-muted">Use a Google AI Studio API key. Flash models (like gemini-2.5-flash) give the fastest desktop responses. API usage is billed separately from consumer Google AI plans.</p>
             <div className="pLine flex-wrap">
               <button type="button" className="osLink" onClick={()=>api.geminiKeyPage().catch(fail)}>Get a Google AI Studio key ↗</button>
               <button type="button" className="osAction" disabled={!draft.apiKey.trim()} onClick={async()=>{
@@ -421,7 +422,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
                 try {
                   const choices=await api.providerCatalog("gemini",draft.apiKey.trim());
                   setModels(choices);
-                  report(choices.length?"Choose a model that supports images.":"No compatible models found. Check your key and model access.");
+                  report(choices.length?"Choose a model that supports images (Flash recommended).":"No compatible models found. Check your key and model access.");
                 }catch(e){fail(e)}finally{wait(false)}
               }}>Find Gemini models</button>
             </div>

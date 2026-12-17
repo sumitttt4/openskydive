@@ -164,6 +164,9 @@ export function SkydiveDashboard({
   }
   const [downloadIssue, setDownloadIssue] = useState<{id:string;reason:string}|null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<{modelId:string;downloadedBytes:number;totalBytes:number;percent:number;status:string}|null>(null);
+  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+  const [modelTestNotice, setModelTestNotice] = useState<{id:string;ok:boolean;text:string}|null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
 
   const [revisit, setRevisit] = useState(false);
@@ -232,6 +235,11 @@ export function SkydiveDashboard({
     let disposed = false;
     let unStatus: (() => void) | undefined;
     let unStep: (() => void) | undefined;
+    let unDl: (() => void) | undefined;
+
+    listenEvent<{modelId:string;downloadedBytes:number;totalBytes:number;percent:number;status:string}>("models://download-progress", (ev) => {
+      setDownloadProgress(ev.status === "completed" || ev.status === "cancelled" ? null : ev);
+    }).then((fn) => { if (disposed) fn(); else unDl = fn; }).catch(() => {});
 
     listenEvent<AgentStatusEvent>("agent://status", (ev) => {
       setStatus(ev);
@@ -248,6 +256,7 @@ export function SkydiveDashboard({
       disposed = true;
       unStatus?.();
       unStep?.();
+      unDl?.();
     };
   }, [refreshRuns]);
 
@@ -664,9 +673,10 @@ export function SkydiveDashboard({
               }}
               className="taskComposer rounded-2xl border border-line bg-surface p-3 shadow-sm space-y-3"
             >
-              {previousDraft && <div role="status" className="flex items-center gap-3 text-sm">
-                New voice task
+              {previousDraft && <div role="status" className="flex flex-wrap items-center gap-3 text-sm">
+                <span>New voice task</span>
                 <button type="button" className="osLink" onClick={()=>setTaskInput(previousDraft)}>Restore previous draft</button>
+                <button type="button" className="osLink" onClick={()=>setTaskInput(previousDraft.trim() + " " + taskInput.trim())}>Append to previous</button>
               </div>}
               {followUp && <div className="space-y-2 text-xs text-muted">
                 <strong>Continue from a previous result</strong>
@@ -705,9 +715,10 @@ export function SkydiveDashboard({
               <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
                 {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
                   {[
-                    ["Find search", "Inspect this window and click the search bar"],
+                    ["Open Chrome", "Open Chrome"],
+                    ["Open GitHub", "Open GitHub"],
                     ["Draft a checklist", "Open Notepad and draft a quick meeting checklist"],
-                    ["Open GitHub", "Switch to the browser and open GitHub"],
+                    ["Find search", "Inspect this window and click the search bar"],
                   ].map(([label, sample]) => (
                     <button
                       key={sample} title={sample}
@@ -886,20 +897,20 @@ export function SkydiveDashboard({
                             <span className="font-medium truncate">{s.label}</span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="rounded bg-surface border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                              {s.status}
-                            </span>
-                            <span className="font-mono text-[10px] text-faint">
-                              {s.captureMs}ms/{s.dispatchMs}ms
+                            <span className="rounded bg-surface border border-line px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                              {s.status === "executed" ? "Done" : s.status === "previewed" ? "Preview" : s.status === "denied" ? "Blocked" : s.status === "error" ? "Error" : s.status}
                             </span>
                           </div>
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-[11px] text-muted">
-                          <code className="font-mono truncate">{s.raw}</code>
-                          <span className="ml-2 shrink-0">
-                            risk {(s.verdict.riskScore * 100).toFixed(0)}%
-                          </span>
-                        </div>
+                        <details className="mt-1 text-[11px] text-muted">
+                          <summary className="text-[11px] text-faint">Technical details</summary>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <code className="font-mono truncate">{s.raw}</code>
+                            <span className="font-mono text-[10px] text-faint shrink-0">
+                              {s.captureMs}ms / {s.dispatchMs}ms
+                            </span>
+                          </div>
+                        </details>
                       </div>
                     ))}
                   </div>
@@ -1113,11 +1124,51 @@ export function SkydiveDashboard({
                         </span>
                       </div>
                       <p className="text-[11px] text-muted mt-0.5">{m.description}</p>
+                      {downloadingId === m.id && downloadProgress?.modelId === m.id && (
+                        <div className="mt-2 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-muted">
+                            <span className="capitalize">{downloadProgress.status}…</span>
+                            <span className="font-mono">
+                              {(downloadProgress.downloadedBytes / (1024 * 1024)).toFixed(1)} MB · {Math.round(downloadProgress.percent)}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-line overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-150"
+                              style={{ width: `${Math.min(100, Math.max(2, downloadProgress.percent))}%`, background: "var(--accent, #ff7135)" }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {modelTestNotice?.id === m.id && (
+                        <p role="status" className={`mt-1.5 text-[11px] ${modelTestNotice.ok ? "text-emerald-400" : "text-red-400"}`}>
+                          {modelTestNotice.text}
+                        </p>
+                      )}
                       {!m.installed && downloadIssue?.id===m.id && <p role="alert" className="downloadIssue">{downloadIssue.reason}</p>}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {m.installed ? (
                         <>
+                          <button
+                            type="button"
+                            disabled={!!testingModelId || !!downloadingId || liveActive || listening || transcribing}
+                            onClick={async () => {
+                              setTestingModelId(m.id);
+                              setModelTestNotice(null);
+                              try {
+                                const ms = await api.testSpeechModel(m.id);
+                                setModelTestNotice({ id: m.id, ok: true, text: `Speech model self-test passed (${ms} ms).` });
+                              } catch (e) {
+                                setModelTestNotice({ id: m.id, ok: false, text: String(e) });
+                              } finally {
+                                setTestingModelId(null);
+                              }
+                            }}
+                            className="rounded-lg border border-line bg-surface hover:bg-subtle px-2.5 py-1.5 text-[12px] font-medium"
+                          >
+                            {testingModelId === m.id ? "Testing…" : "Test"}
+                          </button>
                           <button
                             type="button"
                             onClick={async () => {
@@ -1147,30 +1198,43 @@ export function SkydiveDashboard({
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </>
+                      ) : downloadingId === m.id ? (
+                        <button
+                          type="button"
+                          onClick={() => void api.cancelModelDownload()}
+                          className="rounded-lg border border-line bg-surface hover:bg-subtle px-3 py-1.5 text-[12px] font-medium"
+                        >
+                          Cancel
+                        </button>
                       ) : (
                         <button
                           type="button"
                           disabled={!!downloadingId}
                           onClick={async () => {
-                            setDownloadIssue(null);setDownloadingId(m.id);
+                            setDownloadIssue(null);setModelTestNotice(null);setDownloadingId(m.id);
                             try {
                               const installed=await api.downloadModel(m.id);
                               if(!installed.installed)throw Error("Incomplete speech files");
                               onModelsChanged(await api.listModels());
                             } catch(e) {
                               const detail = String(e);
-                              const reason = /os error 2\b|could not save|temporary speech/i.test(detail)
-                                ? "Windows couldn’t save the speech files. Check available space and folder access, then retry."
+                              const reason = /cancelled/i.test(detail)
+                                ? "Download cancelled. You can retry anytime."
+                                : /html page|web error page|unexpected host/i.test(detail)
+                                ? "Download server returned an unexpected response. Check your connection or firewall and retry."
+                                : /os error 2\b|could not save|temporary speech|staging file|permissions/i.test(detail)
+                                ? "Windows couldn't save the speech files. Check available disk space and folder permissions, then retry."
                                 : /operation is in progress/i.test(detail) ? "Another speech download is running. Retry when it finishes."
                                 : "Download incomplete. Check your internet connection and disk space, then retry.";
                               setDownloadIssue({id:m.id,reason});
                             } finally {
                               setDownloadingId(null);
+                              setDownloadProgress(null);
                             }
                           }}
                           className="rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 px-3 py-1.5 text-[12px] font-semibold"
                         >
-                          {downloadingId === m.id ? "Downloading…" : downloadIssue?.id===m.id?"Retry":"Download"}
+                          {downloadIssue?.id===m.id?"Retry":"Download"}
                         </button>
                       )}
                     </div>

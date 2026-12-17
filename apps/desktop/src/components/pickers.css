@@ -94,20 +94,28 @@
   .osDesktop select option::checkmark {
     order: 1;
     margin-inline-start: auto;
-    color: var(--color-sky-400);
+    color: var(--accent, #ff7135);
     font-weight: 700;
   }
   .osDesktop select option:checked {
-    background: color-mix(in srgb, var(--color-sky-400) 12%, var(--color-surface));
-    color: var(--color-sky-400);
+    background: color-mix(in srgb, var(--accent, #ff7135) 14%, var(--color-surface));
+    color: var(--color-ink);
     font-weight: 600;
   }
-  .osDesktop select option:focus-visible { outline: 1px solid var(--color-sky-400); outline-offset: -1px; }
+  .osDesktop select option:focus-visible { outline: 1px solid var(--accent, #ff7135); outline-offset: -1px; }
   @media (hover:hover) and (pointer:fine) {
     .osDesktop select option:enabled:hover { background: color-mix(in srgb, var(--color-ink) 9%, var(--color-surface)); }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .osDesktop select:open:not(:focus-visible)::picker(select) { transition: opacity 130ms ease-out; }
-    @starting-style { .osDesktop select:open:not(:focus-visible)::picker(select) { opacity: 0; } }
+    .osDesktop select:open:not(:focus-visible)::picker(select) {
+      transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      transform-origin: top center;
+    }
+    @starting-style {
+      .osDesktop select:open:not(:focus-visible)::picker(select) {
+        opacity: 0;
+        transform: scale(0.96);
+      }
+    }
   }
 }

@@ -10,15 +10,19 @@ const examples = [
   { name: "Email", task: "Tell Maya the Windows build is ready to test.",
     app: "Mail", title: "Launch update", detail: "To   •   Maya",
     body: "Hi Maya, the Windows build is ready for testing. Can you try it today?",
-    action: "Send", status: "Waiting for your approval" },
-  { name: "Browser", task: "Find the latest OpenSkydive release.",
-    app: "Edge", title: "OpenSkydive releases", detail: "openskydive.live/download",
-    body: "Check whether a verified Windows installer is available.",
-    action: "Downloads", status: "Previewing the next click" },
-  { name: "Notes", task: "Make a checklist for the Windows launch.",
+    action: "Send", status: "Waiting for your approval before sending" },
+  { name: "Browser", task: "Open Chrome and search for the best laptops under ₹60,000.",
+    app: "Chrome", title: "Google Search", detail: "google.com/search?q=best+laptops+under+60000",
+    body: "Opened locally without extra model turns, then verified the destination.",
+    action: "Results", status: "Destination verified in Chrome" },
+  { name: "Notes", task: "Open Notepad and draft a checklist for the Windows launch.",
     app: "Notepad", title: "Launch checklist", detail: "launch.txt",
     body: "1. Test the installer\n2. Record a voice demo\n3. Publish the release notes",
     action: "File", status: "Previewing the File menu" },
+  { name: "Interrupt", task: "Stop task. Instead, switch to the next tab.",
+    app: "Edge", title: "Mid-task redirect", detail: "Esc x2 or voice interrupt",
+    body: "Pending actions are cancelled immediately and held keys are released safely.",
+    action: "Next tab", status: "Interrupted cleanly and switched tab" },
 ];
 
 export default function Home() {
@@ -30,9 +34,9 @@ export default function Home() {
     <>
       <section className="hero">
         <div className="intro">
-          <small><i/>Open source for Windows</small>
-          <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Speak or type a Windows task. Preview the clicks, ask for a hint, or let OpenSkydive work in a window you choose.</p>
+          <small><i/>Open source for Windows 10 &amp; 11</small>
+          <h1>Your Windows PC.<br/><em>Your AI. Your voice.</em></h1>
+          <p>Speak or type a Windows task. Local commands like opening apps and navigating sites run right away; multi-step tasks use your chosen AI with preview, window isolation, and instant stop.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             <a href="/workflows">Explore tasks →</a>
@@ -63,11 +67,11 @@ export default function Home() {
       </section>
       <section id="features">
         <small>How it works</small>
-        <h2>From a request to a click.</h2>
+        <h2>Preview, show me, or run.</h2>
         <div className="steps">
-          <article><Mic/><h3>Give it a task</h3><p>Type a request or hold <kbd>Alt + Space</kbd> to speak. In the development build, choose Target App → Live to talk hands-free with a floating companion.</p></article>
-          <article><ScanEye/><h3>Preview the steps</h3><p>The agent reads screenshots and Windows controls. Dry-Run shows proposed actions without moving your mouse or typing.</p></article>
-          <article><ShieldCheck/><h3>Take control</h3><p>Drive can click and type. Some sensitive actions prompt for approval. Press <kbd>Esc</kbd> twice quickly to stop a run.</p></article>
+          <article><Mic/><h3>Fast local commands</h3><p>Hold <kbd>Alt + Space</kbd> or click Speak. Predictable requests like opening Chrome, visiting GitHub, scrolling, or switching tabs route locally without unnecessary AI round trips.</p></article>
+          <article><ScanEye/><h3>Four clear control levels</h3><p>Start in <strong>Preview only</strong> (zero clicks), ask <strong>Show me how</strong> for one guided hint at a time, lock actions to <strong>Control one window</strong>, or enable <strong>Control desktop</strong> when you are ready.</p></article>
+          <article><ShieldCheck/><h3>Instant, reliable stop</h3><p>Press <kbd>Esc</kbd> twice anywhere, move your mouse, say &ldquo;stop&rdquo;, or deny any sensitive confirmation prompt. OpenSkydive halts queued actions and releases held keys immediately.</p></article>
         </div>
       </section>
       <section className="previewNews">
@@ -91,8 +95,8 @@ export default function Home() {
         </div>
       </section>
       <section className="providerStrip"><small><i/>Model providers</small><h2>Choose where your screen goes.</h2>
-        <p>Run a vision model on your PC with Ollama or LM Studio. The Windows beta also supports ChatGPT through Codex. Hosted vision models can receive screenshots even in Dry-Run. Plan limits and fees may apply.</p>
-        <div className="links"><a href="/providers#codex">ChatGPT via Codex</a><a href="/providers#local">Ollama · LM Studio</a><a href="/providers#cloud">OpenAI · Gemini · Claude</a><a href="/providers">All providers →</a></div>
+        <p>Sign in with ChatGPT, connect Gemini with a Google AI Studio API key, or keep vision completely local with Ollama or LM Studio. Hosted models can receive screenshots even in Preview, and API billing is separate from consumer AI subscriptions.</p>
+        <div className="links"><a href="/providers#codex">ChatGPT &amp; Codex</a><a href="/providers#cloud">Gemini · OpenAI · Claude</a><a href="/providers#local">Ollama · LM Studio</a><a href="/providers">All providers →</a></div>
       </section>
       <Reading/>
       <FAQ/>

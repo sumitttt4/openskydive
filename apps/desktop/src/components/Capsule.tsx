@@ -110,20 +110,26 @@ export function Capsule() {
       style={{ opacity: Math.min(100, Math.max(30, opacity)) / 100 }}
     >
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
-        <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg"
-          style={{ width: 248, height: 44, background: look.theme === "dark" ? "#141519" : "#fff", color: look.theme === "dark" ? "white" : "#141519" }}>
-          <span data-tauri-drag-region title="Drag voice island" className="cursor-grab px-1">⠿</span>
-          <span className="rounded-full w-2 h-2" style={{ background: agent.phase === "error" ? "#ef5757" : look.accent }} />
-          <span>{{
-            capturing: "Reading screen", planning: "Planning", acting: agent.mode === "dry_run" ? "Previewing" : "Working",
-            awaiting_confirm: "Check approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Task ended",
-            killed: "Stopped", error: "Check history",
+        <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg border"
+          style={{
+            width: 256,
+            height: 44,
+            background: look.theme === "dark" ? "#0b0b0b" : "#ffffff",
+            borderColor: look.theme === "dark" ? "#252525" : "#e5e7eb",
+            color: look.theme === "dark" ? "#fafafa" : "#111111",
+          }}>
+          <span data-tauri-drag-region title="Drag voice companion" className="cursor-grab px-1 opacity-60">⠿</span>
+          <span className="rounded-full w-2 h-2 shrink-0" style={{ background: agent.phase === "error" ? "#f87171" : agent.phase === "awaiting_confirm" ? "#e7b34a" : agent.phase === "completed" ? "#36c98f" : "#ff7135" }} />
+          <span className="truncate font-medium">{{
+            capturing: "Reading screen", planning: "Understanding", acting: agent.mode === "dry_run" ? "Previewing" : "Working",
+            awaiting_confirm: "Waiting for approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Completed",
+            killed: "Stopped", error: "Error",
           }[agent.phase]}</span>
           {["completed","killed","error"].includes(agent.phase)
-            ? <span className="opacity-70">History</span>
+            ? <span className="opacity-65 text-[11px]">History</span>
             : <button type="button" title="Stop task (Esc twice)" aria-label="Stop task"
-                className="rounded-full px-2 py-1 text-xs font-medium"
-                style={{background:"#ff7134",color:"#111"}}
+                className="rounded-full px-2.5 py-1 text-xs font-semibold shrink-0"
+                style={{background:"#ff7135",color:"#111111"}}
                 onClick={()=>void api.agentStopRun().catch(()=>setStopError(true))}>
                 {stopError?"Esc × 2":"Stop"}
               </button>}
