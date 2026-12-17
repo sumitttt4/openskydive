@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
-import {useRelease} from "./Site";
+import {CommandInstall, useRelease} from "./Site";
 import {FAQ, Reading} from "./Resources";
 const repo="https://github.com/sumitttt4/openskydive";
 const examples = [
@@ -42,6 +42,7 @@ export default function Home() {
             <a href="/workflows">Explore tasks →</a>
           </div>
           <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
+          <CommandInstall compact />
         </div>
         <div className="sky" id="demo">
           <div className="tabs" role="group" aria-label="Simulated tasks">
@@ -88,6 +89,7 @@ export default function Home() {
             <a href="/download">All download options →</a>
           </div>
           <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Windows 10/11 (x64)` : "Windows x64 · Check release status"} · <a href={repo + "#local-development-on-windows"}>Build from source ↗</a></div>
+          <CommandInstall />
         </div>
         <div className="options">
           <article><Check/><h3>Start with the scripted demo</h3><p>Open Mission Control, choose <code>demo:scripted</code> and run a task in Dry-Run. You’ll see a sample click without giving the app control.</p></article>

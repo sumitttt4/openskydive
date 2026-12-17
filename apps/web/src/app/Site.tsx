@@ -1,6 +1,6 @@
 "use client";
-import {useState,useEffect} from "react";
-import {Star,Github,ArrowUpRight,Download,Menu,X} from "lucide-react";
+import {useState,useEffect,useRef} from "react";
+import {Star,Github,ArrowUpRight,Download,Menu,X,Terminal,Copy,Check} from "lucide-react";
 const repo = "https://github.com/sumitttt4/openskydive";
 const api = "https://api.github.com/repos/sumitttt4/openskydive";
 
@@ -143,6 +143,140 @@ export function Footer(){
     <div className="baseline"><span>© 2026 OpenSkydive</span><a href="#top">Back to top ↑</a></div>
   </footer>
 }
+export function CommandInstall({ compact = false }: { compact?: boolean }) {
+  const { beta, loaded, available, exe, msi } = useRelease();
+  const directReady = loaded && available && !!exe;
+  const origin = "https://openskydive.live";
+  const toAbsolute = (u: string) => (u.startsWith("http://") || u.startsWith("https://") ? u : `${origin}${u}`);
+  const exeUrl = directReady
+    ? (beta ? toAbsolute(exe!.url) : `${origin}/download/windows`)
+    : `${origin}/download/windows`;
+  const msiUrl = directReady && msi
+    ? (beta ? toAbsolute(msi.url) : `${origin}/download/windows/msi`)
+    : `${origin}/download/windows/msi`;
+
+  const tabs = [
+    ...(directReady
+      ? [
+          {
+            id: "ps",
+            label: beta ? "PowerShell (Beta)" : "PowerShell",
+            shortLabel: beta ? "PowerShell (Beta)" : "PowerShell",
+            prompt: "PS>",
+            cmd: `$f="$env:TEMP\\OpenSkydive-setup.exe"; curl.exe -fLo $f "${exeUrl}"; if ($?) { Get-FileHash $f; Start-Process $f }`,
+            note: beta
+              ? "Unsigned beta for isolated testing. Prints SHA-256 before launching; respect Windows warnings."
+              : "Downloads the Windows x64 setup EXE, prints its SHA-256 hash, and launches the installer.",
+          },
+          ...(msi
+            ? [
+                {
+                  id: "msi",
+                  label: "MSI",
+                  shortLabel: "MSI",
+                  prompt: "PS>",
+                  cmd: `$f="$env:TEMP\\OpenSkydive.msi"; curl.exe -fLo $f "${msiUrl}"; if ($?) { Get-FileHash $f; msiexec /i $f }`,
+                  note: "Downloads the Windows Installer (.msi), prints its SHA-256 hash, and opens Windows Installer.",
+                },
+              ]
+            : []),
+        ]
+      : []),
+    {
+      id: "source",
+      label: "Build from source",
+      shortLabel: "Source",
+      prompt: "PS>",
+      cmd: "git clone https://github.com/sumitttt4/openskydive.git; cd openskydive\\apps\\desktop; npm ci; npx tauri build",
+      note: "Builds the native Windows x64 app locally. Requires Git, Node.js 22+, Rust, and Visual Studio C++ Build Tools.",
+    },
+    {
+      id: "gh",
+      label: "GitHub CLI",
+      shortLabel: "GitHub CLI",
+      prompt: "PS>",
+      cmd: "gh run download --repo sumitttt4/openskydive -n openskydive-windows-unsigned-ci-only",
+      note: "Downloads the latest unsigned Windows x64 EXE & MSI CI test artifact. Requires GitHub CLI (gh auth login).",
+    },
+  ];
+
+  const [tabId, setTabId] = useState<string>("");
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const current = tabs.find((t) => t.id === tabId) ?? tabs[0];
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function copyCommand() {
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(current.cmd);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const el = document.createElement("textarea");
+        el.value = current.cmd;
+        el.setAttribute("readonly", "");
+        el.style.position = "fixed";
+        el.style.opacity = "0";
+        document.body.appendChild(el);
+        el.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(el);
+      } catch {
+        ok = false;
+      }
+    }
+    setCopied(ok);
+    if (ok) {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    }
+  }
+
+  return (
+    <div className={compact ? "cmdStrip" : "cmdBox"} aria-label="Install via command line">
+      <div className={compact ? "cmdHead" : "cmdTop"}>
+        <div className="cmdLeft">
+          <span className="cmdIcon" aria-hidden="true"><Terminal size={13} /></span>
+          <div className="cmdTabs" role="tablist" aria-label="Install command options">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={t.id === current.id}
+                onClick={() => {
+                  setTabId(t.id);
+                  setCopied(false);
+                }}
+              >
+                {compact ? t.shortLabel : t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button type="button" className="cmdCopy" onClick={copyCommand} aria-label="Copy install command">
+          {copied ? <><Check size={13} aria-hidden="true" /> Copied</> : <><Copy size={13} aria-hidden="true" /> Copy</>}
+        </button>
+      </div>
+      <div role="tabpanel">
+        <pre><code><span className="cmdPrompt">{current.prompt}</span> {current.cmd}</code></pre>
+        {!compact && <p className="cmdNote" role="status">{current.note}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function DownloadPanel(){
   const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
   const showDirect = loaded && available && !!exe;
@@ -157,6 +291,7 @@ export function DownloadPanel(){
       {msi && <a className="secondaryBtn" href={msi.url} download={msi.name}><Download size={16}/>Windows Installer (.msi)</a>}
       {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download="SHA256SUMS.txt">SHA-256 checksums</a>}
     </div>
+    <CommandInstall />
     <a className="macLink" href="#macos">On a Mac? Help build the macOS version ↓</a>
     <p role="status">
       {releaseName
