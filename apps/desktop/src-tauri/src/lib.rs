@@ -1699,6 +1699,10 @@ async fn provider_catalog(provider: String, id: String) -> Result<Vec<connection
     connections::catalog(&provider, &id).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
+fn gemini_key_page() -> Result<(), String> {
+    connections::gemini_key_page().map_err(|e| e.to_string())
+}
+#[tauri::command]
 fn chatgpt_usage() -> Result<(), String> {
     connections::launch("https://chatgpt.com/settings/usage").map_err(|e| e.to_string())
 }
@@ -1959,6 +1963,7 @@ pub fn run() {
             provider_cancel,
             provider_forget,
             provider_catalog,
+            gemini_key_page,
             chatgpt_usage,
             agent_test_provider,
             agent_list_runs,

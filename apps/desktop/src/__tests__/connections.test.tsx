@@ -75,3 +75,20 @@ it("keeps provider error payloads out of the dialog",async()=>{
   expect(document.body.textContent).not.toContain("internal details");
   expect(screen.getByText("Continue with ChatGPT")).toBeTruthy();
 });
+
+it("discovers Gemini models only on request and clears choices on key change",async()=>{
+  const apply=setup();
+  click("Connect Gemini");
+  const key=screen.getByLabelText(/^API key/);
+  fireEvent.change(key,{target:{value:"example-key"}});
+  expect(runtime.api.providerCatalog).not.toHaveBeenCalledWith("gemini","example-key");
+  click("Find Gemini models");
+  const list=await screen.findByLabelText("Available Gemini models");
+  expect(runtime.api.providerCatalog).toHaveBeenCalledWith("gemini","example-key");
+  fireEvent.change(list,{target:{value:"vision"}});
+  expect(screen.getByDisplayValue("vision")).toBeTruthy();
+  fireEvent.change(key,{target:{value:"new-key"}});
+  expect(screen.queryByLabelText("Available Gemini models")).toBeNull();
+  expect(JSON.stringify(localStorage)).not.toContain("example-key");
+  expect(apply).not.toHaveBeenCalled();
+});

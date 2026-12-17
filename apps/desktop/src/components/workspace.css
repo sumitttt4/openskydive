@@ -46,11 +46,6 @@
 .osDesktop .mission {display:flex;flex-direction:column;gap:16px}
 .osDesktop .mission > * {margin-block:0}
 .osDesktop .mission > :first-child {margin-bottom:8px}
-.osDesktop .modePicker {gap:10px}
-.osDesktop .modePicker button {padding:15px;min-height:76px}
-.osDesktop .modePicker button[aria-pressed=true] {background:color-mix(in srgb,var(--focus) 7%,var(--color-surface));border-color:var(--focus);opacity:1}
-.modePicker button[aria-pressed=true] svg {color:var(--focus)}
-.osDesktop .modePicker p {margin:6px 0 0}
 .osDesktop .scopeNote,.osDesktop .taskHelp {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;line-height:1.55;color:var(--color-muted)}
 .osDesktop .scopeNote {display:grid;grid-template-columns:16px 1fr}
 .osDesktop .taskComposer {padding:16px;border-radius:18px;background:var(--color-surface);box-shadow:var(--panel-edge)}
@@ -134,3 +129,7 @@
 .osDesktop .taskHelp p:empty {display:none}
 .osDesktop input[type=search] {font-family:var(--font-sans)}
 @media(max-width:1100px){.osDesktop .composerActions .providerSwitch {margin-left:0}}
+
+.osDesktop .controlChoice {display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--color-muted);font-size:13px}
+.controlChoice svg {color:var(--focus)}
+.osDesktop .controlChoice select {width:auto;min-width:200px;color:var(--color-ink)}

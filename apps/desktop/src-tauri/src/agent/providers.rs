@@ -374,6 +374,13 @@ async fn stream_openai_compat(
     Ok(())
 }
 
+fn validate_gemini_model(model: &str) -> Result<()> {
+    if model.is_empty() || !model.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c)) {
+        return Err(anyhow!("Enter a Gemini model ID without a URL or path."));
+    }
+    Ok(())
+}
+
 async fn stream_gemini(
     model: &str,
     api_key: &str,
@@ -385,6 +392,7 @@ async fn stream_gemini(
     if api_key.trim().is_empty() {
         return Err(anyhow!("Gemini API key is required"));
     }
+    validate_gemini_model(model)?;
     let client = inference_client()?;
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
@@ -408,7 +416,7 @@ async fn stream_gemini(
         }));
     }
 
-    let body = json!({
+    let mut body = json!({
         "system_instruction": { "parts": [{ "text": WINDOWS_SYSTEM_PROMPT }] },
         "contents": [{ "role": "user", "parts": parts }],
         "generationConfig": {
@@ -417,6 +425,9 @@ async fn stream_gemini(
         }
     });
 
+    if matches!(model, "gemini-2.5-flash" | "gemini-2.5-flash-lite") {
+        body["generationConfig"]["thinkingConfig"] = json!({"thinkingBudget":0});
+    }
     let resp = client
         .post(&url)
         .header("x-goog-api-key", api_key.trim())
@@ -427,8 +438,7 @@ async fn stream_gemini(
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let err_text = resp.text().await.unwrap_or_default();
-        return Err(anyhow!("Gemini returned HTTP {status}: {err_text}"));
+        return Err(anyhow!("Gemini returned HTTP {status}"));
     }
 
     let mut stream = resp.bytes_stream();
@@ -447,6 +457,7 @@ async fn stream_gemini(
                 if let Ok(v) = serde_json::from_str::<Value>(data) {
                     if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
                         for p in parts {
+                            if p["thought"].as_bool()==Some(true) {continue;}
                             if let Some(t) = p["text"].as_str() {
                                 if !t.is_empty() {
                                     let _ = tx.send(t.to_string());
@@ -590,6 +601,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
             if config.api_key.trim().is_empty() {
                 return Err(anyhow!("Enter a Gemini API key first."));
             }
+            validate_gemini_model(&model)?;
             let url = format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/{model}"
             );

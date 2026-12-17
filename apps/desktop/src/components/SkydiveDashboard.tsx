@@ -87,7 +87,22 @@ export function SkydiveDashboard({
     }).catch(()=>{});
     return ()=>{closed=true;off?.()};
   },[]);
-  const [taskInput, setTaskInput] = useState("");
+  const [taskInput, updateTask] = useState("");
+  const draftRef = useRef("");
+  const [previousDraft, restore] = useState("");
+  function setTaskInput(value:string) {
+    draftRef.current=value;
+    updateTask(value);
+    restore("");
+  }
+  function receiveVoice(text:string) {
+    if (!text.trim()) return;
+    const old=draftRef.current;
+    discardPlan();
+    setFollowUp("");share(false);setAttach(false);setIncludeContext(false);setIncludeNote(false);
+    setTaskInput(text.trim());
+    if(old!==text.trim()) restore(old);
+  }
   const [status, setStatus] = useState<AgentStatusEvent | null>(null);
   const [hello,setHello]=useState(()=>localStorage.getItem("hello-confirm")==="1");
   function answer(approved:boolean){
@@ -133,7 +148,7 @@ export function SkydiveDashboard({
     }).then(subscribe).catch(unavailable);
     listenEvent<null>("assistant://open",()=>setTab("assistant")).then(subscribe).catch(unavailable);
     listenEvent<string>("dictation://draft",text=>{
-      setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
+      receiveVoice(text);
       setRevisit(false);setTab("console");
     }).then(subscribe).catch(unavailable);
     return ()=>{closed=true;off.forEach(fn=>fn())};
@@ -371,7 +386,7 @@ export function SkydiveDashboard({
 
   const modeMeta: Record<AgentMode, { label: string; desc: string; icon: typeof AppWindow }> = {
     dry_run: {
-      label: "Dry-Run",
+      label: "Preview",
       desc: "Preview without clicking",
       icon: ScanEye,
     },
@@ -382,16 +397,17 @@ export function SkydiveDashboard({
     },
     drive: {
       label: "Drive",
-      desc: "Control the desktop",
+      desc: "Can click and type across apps.",
       icon: MousePointer2,
     },
     target_app: {
       label: "Target App",
-      desc: "Control one window",
+      desc: "Input stops when you switch windows.",
       icon: AppWindow,
     },
   };
 
+  const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
   const setup = !workspace.onboarded && (!taskInput || revisit) && !template && !isRunning && !liveActive && !listening && !transcribing;
   return (
@@ -462,7 +478,7 @@ export function SkydiveDashboard({
                 <Standby available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
           draft={text=>{
             setRevisit(false);setTab("console");
-            setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
+            receiveVoice(text);
             setErrorBanner(text?"Standby ended. Review the spoken draft before running.":"Standby ended. Speak or type a task.");
           }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/></div>
@@ -516,13 +532,13 @@ export function SkydiveDashboard({
               </button>
               <button disabled={starting} onClick={()=>setTab("safety")}>
                 <Shield/><span><strong>Review privacy and controls</strong>
-                <small>Hosted AI can receive screen images and task text, even in Dry-Run.</small></span>
+                <small>Hosted AI can receive screen images and task text, even in Preview.</small></span>
                 <b>Review</b>
               </button>
             </div>
             <footer>
               <div><strong>{demoMode?"Try it without an account":"Try a guided task"}</strong>
-              <p>{demoMode?"Load a sample for review. Dry-Run previews a click without making it.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
+              <p>{demoMode?"Load a sample for review. Preview previews a click without making it.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
               <button className="osAction" disabled={starting||planning} onClick={async()=>{
                     if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
                     const offline=settings.agent.modelSpec.startsWith("demo:");
@@ -574,36 +590,23 @@ export function SkydiveDashboard({
                   setTeam(false);setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
                   setTaskInput(template[1]);offer(null);
                 }catch(e){setErrorBanner(String(e))}
-              }}>{taskInput?"Replace draft":"Load draft"} in Dry-Run</button>
+              }}>{taskInput?"Replace draft":"Load draft"} in Preview</button>
               <button className="osLink" onClick={()=>offer(null)}>Dismiss</button>
             </section>}
 
 
             {/* Mode Switcher */}
-            <div className="modePicker" role="group" aria-label="Control mode">
-              {(["dry_run", "guide", "target_app", "drive"] as AgentMode[]).map((m) => {
-                const active = settings.agent.mode === m;
-                const info = modeMeta[m];
-                return (
-                  <button
-                    key={m} aria-pressed={active}
-                    type="button"
-                    disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run" && m !== "target_app")}
-                    onClick={() => saveAgentSettings({ mode: m })}
-                    className={`text-left rounded-xl border p-3.5 transition-colors ${
-                      active
-                        ? "border-sky-400/60 bg-sky-500/8 shadow-sm"
-                        : "border-line bg-surface hover:border-line-strong"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <info.icon size={17} aria-hidden="true"/>
-                      <span className="text-[13px] font-semibold">{info.label}</span>
-                    </div>
-                    <p className="text-[11px] text-muted mt-1 leading-snug">{info.desc}</p>
-                  </button>
-                );
-              })}
+            <div className="controlChoice">
+              <ModeIcon size={17} aria-hidden="true"/>
+              <select aria-label="Control mode" value={settings.agent.mode}
+                disabled={isRunning||starting||liveActive||planning||listening||transcribing}
+                onChange={e=>saveAgentSettings({mode:e.target.value as AgentMode})}>
+                <option value="dry_run">Preview only</option>
+                <option value="guide" disabled={demoMode}>Show me how</option>
+                <option value="target_app">{demoMode?"Practice arrow keys":"Control one window"}</option>
+                <option value="drive" disabled={demoMode}>Control desktop</option>
+              </select>
+              <span>{demoMode&&scoped?"Send arrow keys to the selected window.":modeMeta[settings.agent.mode].desc}</span>
             </div>
 
             {/* Both window modes use isolated capture. */}
@@ -642,7 +645,7 @@ export function SkydiveDashboard({
               Background hint · stay here and get a written step without moving the pointer
             </label>}
             {!scoped && !settings.agent.modelSpec.startsWith("demo:") &&
-              <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full monitor. Close private windows or select Target App to share one window.</p>}
+              <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full monitor. Close private windows or choose Control one window to share one window.</p>}
             {/* Command Bar */}
             <div className="flex items-center gap-3 text-xs text-muted empty:hidden">
               {localReminder ? "Local reminder · no AI request" : guide ? null : supportsTeam ? <>
@@ -661,6 +664,10 @@ export function SkydiveDashboard({
               }}
               className="taskComposer rounded-2xl border border-line bg-surface p-3 shadow-sm space-y-3"
             >
+              {previousDraft && <div role="status" className="flex items-center gap-3 text-sm">
+                New voice task
+                <button type="button" className="osLink" onClick={()=>setTaskInput(previousDraft)}>Restore previous draft</button>
+              </div>}
               {followUp && <div className="space-y-2 text-xs text-muted">
                 <strong>Continue from a previous result</strong>
                 <textarea className="block w-full rounded-lg bg-subtle p-2 select-text" aria-label="Previous result" maxLength={800} value={followUp} onChange={e=>setFollowUp(e.target.value)}/>
@@ -691,7 +698,7 @@ export function SkydiveDashboard({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-semibold px-4 py-2.5 text-[13px] transition-colors"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  {localReminder ? "Set local reminder" : teamMode ? planning?"Planning…":plan.length?"Plan ready":"Plan task" : settings.agent.mode === "dry_run" ? "Dry-Run" : guide ? (background?"Get hint":"Show me") : "Run"}
+                  {localReminder ? "Set local reminder" : teamMode ? planning?"Planning…":plan.length?"Plan ready":"Plan task" : settings.agent.mode === "dry_run" ? "Preview" : guide ? (background?"Get hint":"Show me") : "Run"}
                 </button>
               </div>
 
@@ -743,7 +750,7 @@ export function SkydiveDashboard({
             </form>
             <div className="taskHelp" role="status">
               {settings.agent.modelSpec.startsWith("demo:") ?
-                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
+                <>{scoped?"Rapid arrows only. Switch to Preview for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Preview only. No clicks or typing." :
                 "Keep your target window in focus during the task."}
@@ -1186,7 +1193,7 @@ export function SkydiveDashboard({
 
             <section className="rounded-xl border border-line bg-surface p-4 space-y-3 text-[13px]">
               <h2 className="font-display text-xl">What OpenSkydive can access</h2>
-              <p><strong>Screen and AI · </strong>{scoped ? "Task screenshots use the selected window." : "Desktop tasks can capture the screen."} The window picker reads window titles. Hosted AI can receive images, control text and your request even in Dry-Run. Installed agents may use cloud services.</p>
+              <p><strong>Screen and AI · </strong>{scoped ? "Task screenshots use the selected window." : "Desktop tasks can capture the screen."} The window picker reads window titles. Hosted AI can receive images, control text and your request even in Preview. Installed agents may use cloud services.</p>
               <p><strong>Audio · </strong>{settings.byok.enabled ? "Your speech API can receive audio clips." : "Speech recognition runs locally."} Your AI may still receive the transcript. Live listens between tasks. Meeting capture can include PC audio.</p>
               <p><strong>Input and files · </strong>Shortcuts and pause controls monitor input. Drive can click, type and access files through apps. Pasting may leave text in clipboard history.</p>
               <p><strong>Storage · </strong>Settings containing manual keys are encrypted. Saved screenshots are unencrypted on this PC. Clearing runs and screenshots leaves separate transcripts, exports and provider records intact.</p>
@@ -1345,7 +1352,7 @@ export function SkydiveDashboard({
 
             {runs.length === 0 ? (
               <div className="rounded-2xl border border-line bg-surface p-10 text-center text-muted text-[13px]">
-                No runs recorded yet. Start a Dry-Run task in Mission Control.
+                No runs recorded yet. Start a Preview task in Mission Control.
               </div>
             ) : (
               <div className="space-y-2.5">

@@ -46,6 +46,7 @@ it("records and stops a draft without executing the transcript",async()=>{
   const run=vi.spyOn(runtime.api,"agentStartRun");
   render(<App/>);
   fireEvent.click(await screen.findByText("Skip to Mission Control"));
+  fireEvent.change(await screen.findByLabelText("Task"),{target:{value:"Open GitHub"}});
   fireEvent.click(await screen.findByText("Speak"));
   expect(start).toHaveBeenCalledOnce();
   act(()=>events.get("dictation://status")?.({phase:"listening"}));
@@ -56,5 +57,7 @@ it("records and stops a draft without executing the transcript",async()=>{
     events.get("dictation://status")?.({phase:"idle"});
   });
   expect(screen.getByDisplayValue("Find the search box")).toBeTruthy();
+  fireEvent.click(screen.getByText("Restore previous draft"));
+  expect(screen.getByDisplayValue("Open GitHub")).toBeTruthy();
   expect(run).not.toHaveBeenCalled();
 });

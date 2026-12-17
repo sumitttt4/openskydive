@@ -156,7 +156,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       if(!items.length)setCatalogError("No eligible models were returned. Check plan access.");
     }).catch(err=>{if(active)setCatalogError(providerProblem(err))}).finally(()=>{if(active)setFinding(false)});
     return ()=>{active=false};
-  },[ref,isChat,refresh]);
+  },[ref,isChat,refresh,draft?.id,kind]);
   const [link,setLink]=useState("");
   async function connect(manual=false){
     if(initial.current!==null)return;
@@ -268,13 +268,16 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     <div className="pLine"><div><h1>Providers</h1><p>Choose the AI for voice and typed tasks.</p></div>
       <button className="osAction" disabled={busy||pending} onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
     </div>
-    {onboarding && <div className="authCard">
+    <div className="authCard">
       <strong>Connect your AI</strong>
-      <p>Connect ChatGPT in your browser. No separate installation required.</p>
+      <p>Sign in with ChatGPT or use a Google AI Studio API key. Gemini API usage is billed separately from a Google AI subscription.</p>
       <div className="pLine flex-wrap">
         <button className="osAction" disabled={busy||pending} onClick={openChat}>
           <MessageCircle size={16}/> Sign in with ChatGPT
         </button>
+        <button className="osAction" disabled={busy||pending} onClick={()=>open(rows.find(a=>vendor(a.modelSpec)==="gemini")??{
+          id:crypto.randomUUID(),name:"Gemini",modelSpec:"gemini:gemini-2.5-flash",apiKey:"",baseUrl:""
+        })}>Connect Gemini</button>
         {installed.filter(id=>Object.hasOwn(agents,id)).map(id=>{
           const name=agents[id as keyof typeof agents]
           return <button key={id} className="osLink" disabled={busy||pending}
@@ -283,7 +286,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           </button>
         })}
       </div>
-    </div>}
+    </div>
     {rows.length>0 && <div className="pBox pLine pDefault">
       <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
       <select aria-label="Default provider" disabled={busy||pending} value={active} onChange={e=>choose(rows.find(a=>a.id===e.target.value)??demo)}>
@@ -409,7 +412,25 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
             {detected.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
           </select></label>}
           <label>Vision model ID<input placeholder="Exact model ID from your provider" value={model(draft.modelSpec)} onChange={e=>change({modelSpec:kind+":"+e.target.value.trim()})}/></label>
-          {!ref&&<label>API key {fixed(kind)?"":"(optional)"}<input type="password" autoComplete="off" value={draft.apiKey} onChange={e=>change({apiKey:e.target.value.trim()})}/></label>}
+          {!ref&&<label>API key {fixed(kind)?"":"(optional)"}<input type="password" autoComplete="off" value={draft.apiKey} onChange={e=>{setModels([]);change({apiKey:e.target.value.trim()})}}/></label>}
+          {kind==="gemini"&&<>
+            <div className="pLine flex-wrap">
+              <button type="button" className="osLink" onClick={()=>api.geminiKeyPage().catch(fail)}>Get a Google AI Studio key ↗</button>
+              <button type="button" className="osAction" disabled={!draft.apiKey.trim()} onClick={async()=>{
+                wait(true);report("Finding Gemini models…");setModels([]);
+                try {
+                  const choices=await api.providerCatalog("gemini",draft.apiKey.trim());
+                  setModels(choices);
+                  report(choices.length?"Choose a model that supports images.":"No compatible models found. Check your key and model access.");
+                }catch(e){fail(e)}finally{wait(false)}
+              }}>Find Gemini models</button>
+            </div>
+            {models.length>0&&<label>Available Gemini models<select value={model(draft.modelSpec)}
+              onChange={e=>change({modelSpec:"gemini:"+e.target.value})}>
+              <option disabled value="">Choose a model</option>
+              {models.map(m=><option key={m.id} value={m.id}>{m.label} · {m.id}</option>)}
+            </select></label>}
+          </>}
           {!ref&&<p><KeyRound size={13}/> Manual keys are encrypted using Windows Credential Manager. Changing the server clears it.</p>}
           {!fixed(kind)&&<p>Choose a model that accepts images and streams Chat Completions. Model discovery alone can't verify vision support.</p>}
         </>}

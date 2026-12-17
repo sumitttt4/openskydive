@@ -564,9 +564,47 @@ fn models(value: &Value, plan: bool) -> Vec<Model> {
     }
     out
 }
+pub fn gemini_key_page() -> Result<()> {
+    #[cfg(windows)]
+    return open_https("https://aistudio.google.com/apikey".encode_utf16().chain([0]).collect());
+    #[cfg(not(windows))]
+    bail!("Open Google AI Studio on Windows")
+}
+
+fn gemini_models(data: &Value) -> Vec<Model> {
+    let mut out = Vec::new();
+    for item in data["models"].as_array().into_iter().flatten() {
+        let Some(id) = item["name"].as_str().and_then(|s|s.strip_prefix("models/gemini-")) else {continue};
+        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+            || ["audio","tts","image","embedding","live","robotics"].iter().any(|s|id.contains(*s))
+            || !item["supportedGenerationMethods"].as_array().is_some_and(|a|a.iter().any(|m|m=="generateContent")) {
+            continue;
+        }
+        let id=format!("gemini-{id}");
+        out.push(Model { label:item["displayName"].as_str().unwrap_or(&id).to_owned(),id });
+    }
+    out.sort_by_key(|m|!m.id.contains("flash"));
+    out
+}
+
+#[test]
+fn gemini_catalog_filters_non_planners() {
+    let items=gemini_models(&json!({"models":[
+        {"name":"models/gemini-pro","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-flash","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-image","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-other","supportedGenerationMethods":["embedContent"]}
+    ]}));
+    assert_eq!(items.len(),2);
+    assert_eq!(items[0].id,"gemini-flash");
+}
+
 pub async fn catalog(provider: &str, id: &str) -> Result<Vec<Model>> {
     let plan = provider == "chatgpt";
     let request = match provider {
+        "gemini" => client(15)?
+            .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
+            .header("x-goog-api-key",id.trim()),
         "chatgpt" => client(15)?
             .get(format!("{API}/models"))
             .bearer_auth(credential(id, "chatgpt").await?),
@@ -591,6 +629,7 @@ pub async fn catalog(provider: &str, id: &str) -> Result<Vec<Model>> {
         resp.status()
     );
     let data: Value = resp.json().await?;
+    if provider=="gemini" {return Ok(gemini_models(&data))}
     Ok(models(&data, plan))
 }
 
@@ -636,7 +675,8 @@ pub async fn plan(
             json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{src}")}),
         );
     }
-    let res = client(90)?
+    static HTTP: once_cell::sync::OnceCell<Client> = once_cell::sync::OnceCell::new();
+    let res = HTTP.get_or_try_init(||client(90))?
         .post(format!("{API}/responses"))
         .bearer_auth(access)
         .json(

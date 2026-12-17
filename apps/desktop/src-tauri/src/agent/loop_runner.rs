@@ -236,6 +236,28 @@ fn can_share_screen(captured: &str, inspected: &str, sensitive: &[String]) -> bo
         && !sensitive.iter().any(|exe| exe.trim().eq_ignore_ascii_case(captured))
 }
 
+// Only a foreground-app goal can be verified by process name alone.
+fn launch_goal(task: &str) -> Option<&'static str> {
+    let text = task.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
+    let app = text.strip_prefix("open ").or_else(||text.strip_prefix("launch "))?;
+    match app {
+        "chrome" | "google chrome" => Some("chrome.exe"),
+        "edge" | "microsoft edge" => Some("msedge.exe"),
+        "notepad" => Some("notepad.exe"),
+        "firefox" | "mozilla firefox" => Some("firefox.exe"),
+        _ => None,
+    }
+}
+
+#[test]
+fn launch_checks_only_match_single_goals() {
+    assert_eq!(launch_goal(" Open Chrome. "),Some("chrome.exe"));
+    assert_eq!(launch_goal("Launch Notepad"),Some("notepad.exe"));
+    assert_eq!(launch_goal("Open Chrome and go to GitHub"),None);
+    assert_eq!(launch_goal("Switch to the browser and open GitHub Open Chrome."),None);
+    assert_eq!(launch_goal("Open Chrome settings"),None);
+}
+
 async fn run_loop(
     app: AppHandle,
     runtime: Arc<AgentRuntime>,
@@ -247,6 +269,9 @@ async fn run_loop(
     let started = std::time::Instant::now();
     let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
     let safety_cfg = req.safety.clone().unwrap_or_default();
+    let launch = if req.mode == AgentMode::Drive && !team && !req.provider.model_spec.starts_with("demo:") {
+        launch_goal(&req.task)
+    } else { None };
     let dry_run = req.mode.read_only();
     let guide = req.mode == AgentMode::Guide;
     let background = guide && req.background.is_some();
@@ -411,6 +436,11 @@ async fn run_loop(
             break;
         }
         last_app_exe = inspection.app_exe.clone();
+        if launch.is_some_and(|exe|exe.eq_ignore_ascii_case(&last_app_exe)) {
+            final_status = "completed".into();
+            final_summary = format!("{last_app_exe} is in front.");
+            break;
+        }
 
         if inspection.is_elevated && !dry_run {
             feedback.push(format!(
@@ -941,6 +971,22 @@ async fn run_loop(
         }
     }
 
+    // A slow startup may finish just after the last action. Observe only.
+    if let Some(exe) = launch.filter(|_|verify_next && final_summary.is_empty()) {
+        for _ in 0..5 {
+            if runtime.cancelled() || runtime.killswitch.is_user_interrupted() { break; }
+            let hwnd = foreground_hwnd();
+            if hwnd != 0 && crate::agent::capture::list_visible_windows().iter().any(|w|
+                w.hwnd == hwnd && can_share_screen(&w.app_exe, exe, &safety_cfg.sensitive_apps)
+            ) && foreground_hwnd() == hwnd {
+                final_status = "completed".into();
+                final_summary = format!("{exe} is in front.");
+                last_app_exe = exe.into();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    }
     if verify_next && final_summary.is_empty() {
         final_status="error".into();
         final_summary="Input dispatched at the turn limit. Check the window before retrying.".into();

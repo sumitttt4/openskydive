@@ -13,13 +13,18 @@ import { listen } from "@tauri-apps/api/event"
 export class SpeechGate {
   constructor(private readonly quietFrames=10){}
   frames: Float32Array[] = []
+  private ambient = 0.00004
   voiced = 0
   quiet = 0
   overflow = false
   push(frame: Float32Array) {
     let energy = 0
     for (const x of frame) energy += x*x
-    const loud = energy / frame.length > 0.00016
+    const power = energy / frame.length
+    // Learn only from idle frames. Use a lower release threshold for soft syllables.
+    const threshold = Math.min(.0004,Math.max(.000036,this.ambient*4))
+    const loud = power > threshold*(this.voiced ? .55 : 1)
+    if (!loud && !this.voiced) this.ambient += (power-this.ambient)*.08
     if (!this.overflow) this.frames.push(frame)
     if (loud) {
       this.voiced++
@@ -67,7 +72,7 @@ export class LiveSession {
   private focus = false
   private lastFocusCheck = -Infinity
   private epoch = 0
-  private gate = new SpeechGate()
+  private gate = new SpeechGate(15)
   private stream?: MediaStream
   private context?: AudioContext
   private mic?: AudioWorkletNode
@@ -168,7 +173,7 @@ export class LiveSession {
       if(this.closed) return
       await this.context.audioWorklet.addModule("/live-mic.js")
       if(this.closed) return
-      const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})
+      const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
       if(this.closed) {stream.getTracks().forEach(t=>t.stop());return}
       this.stream = stream
       stream.getAudioTracks()[0].onended=()=>this.stop("Microphone disconnected")

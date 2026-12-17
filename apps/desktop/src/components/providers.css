@@ -105,10 +105,6 @@
 .osDesktop .welcomePanel .osLink {background:var(--color-subtle);color:var(--color-ink);border-color:var(--color-line)}
 .osDesktop .welcomePanel .setupDisclosure {border-color:var(--color-line);margin-top:14px}
 .osDesktop .eyeline {color:var(--color-muted);font:550 12px var(--font-sans);letter-spacing:0;text-transform:none}
-.modePicker {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.modePicker button {padding:13px;background:var(--color-surface);border-color:var(--color-line)}
-.modePicker button[aria-pressed=true] {background:var(--color-subtle);border-color:var(--color-sky-400)}
-.modePicker p {font-size:12px;line-height:1.45}
 .modeIndicator {height:10px;width:10px;border-radius:50%;border:1px solid var(--color-muted)}
 [aria-pressed=true] .modeIndicator {background:var(--color-sky-400);border:none}
 .providerDialog::backdrop {background:#000a;backdrop-filter:blur(6px)}
@@ -121,7 +117,7 @@
 .osDesktop .pRow {padding:15px 18px}
 .osDesktop :is(.osAction,.osLink) {border-radius:9px;padding:10px 14px}
 .osDesktop .font-mono {font-family:var(--font-sans);overflow-wrap:anywhere}
-@media(max-width:1050px){.modePicker{grid-template-columns:1fr 1fr}.osDesktop aside{width:202px}}
+@media(max-width:1050px){.osDesktop aside{width:202px}}
 .osDesktop .pDefault {margin-top:16px}
 .osDesktop .listTitle:empty {display:none}
 .osDesktop .authCard p {margin:0}
@@ -129,8 +125,6 @@
 .osDesktop .providerDialog .apiAlternative {margin:4px 0;color:var(--color-muted)}
 .osDesktop .providerDialog h2 {font-size:24px}
 .osDesktop main :is(input,textarea,select) {font-family:var(--font-sans)}
-.osDesktop .modePicker button:disabled {opacity:.65}
-.osDesktop .modePicker button:hover:enabled {background:var(--color-subtle)}
 
 .firstRun {max-width:740px;margin:clamp(0px,4vh,60px) auto 0}
 .firstRun header {text-align:center;margin-bottom:32px}

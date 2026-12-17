@@ -352,6 +352,7 @@ export const api = {
   providerCatalog(provider: string, id = "") {
     return tauriInvoke<{id:string;label:string}[]>("provider_catalog", {provider,id});
   },
+  geminiKeyPage() { return tauriInvoke<void>("gemini_key_page"); },
   manageUsage() { return tauriInvoke<void>("chatgpt_usage"); },
 
   async agentTestProvider(config: ProviderConfig): Promise<string> {

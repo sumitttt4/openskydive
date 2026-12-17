@@ -14,7 +14,7 @@ describe("OpenSkydive Windows Desktop UI", () => {
     });
 
     expect(screen.getByText("OpenSkydive")).toBeTruthy();
-    expect(screen.getAllByText("Dry-Run").length).toBeGreaterThan(0);
+    expect((screen.getByLabelText("Control mode") as HTMLSelectElement).value).toBe("dry_run");
 
     // Switch to Providers tab
     fireEvent.click(screen.getByText("Providers"));
