@@ -66,3 +66,70 @@
 .modelChoice button:hover,.modelChoice button[aria-pressed=true]{background:var(--color-subtle);color:var(--accent)}
 
 .welcomePanel .setupDisclosure{border-top:1px solid #ffffff35;margin-top:20px;padding-top:14px;max-width:none;font-size:12px}
+
+/* Desktop workspace */
+.osDesktop {
+  --font-sans:"Inter Variable", "Segoe UI", sans-serif;
+  --font-heading:"Manrope Variable", var(--font-sans);
+  --font-mono:var(--font-sans);
+  --font-serif:var(--font-heading);
+  --color-canvas:#fff; --color-surface:#fafafa; --color-subtle:#f3f3f3;
+  --accent:#181818; --accentText:#fff;
+  --color-sky-400:#b13d10; --color-sky-500:#b13d10;
+  font:14px/1.5 var(--font-sans);
+  font-variant-numeric:tabular-nums;
+}
+.dark .osDesktop {
+  --color-canvas:#000; --color-surface:#0e0e0e; --color-subtle:#181818;
+  --color-ink:#fafafa; --color-muted:#b1b1b1; --color-faint:#999;
+  --color-line:#282828; --color-line-strong:#555;
+  --color-sky-400:#ff8958; --color-sky-500:#ff7134;
+  --accent:#fafafa; --accentText:#080808;
+}
+.osDesktop :is(h1,h2,h3,.font-display,.brandName) {
+  font-family:var(--font-heading); font-weight:720; letter-spacing:-.035em;
+}
+.osDesktop h1 { font-size:27px; line-height:1.22 }
+.osDesktop .brandName {font-size:16px}
+.osDesktop aside {background:var(--color-canvas); padding:20px 14px}
+.osDesktop nav button {padding:10px 12px; font-size:14px}
+.osDesktop nav [aria-current] {background:var(--color-subtle);color:var(--color-ink);border-color:transparent}
+.osDesktop nav [aria-current] svg {color:var(--color-sky-400)}
+.osDesktop main {padding:clamp(20px,3.4vw,52px)}
+.osDesktop main > div:not([hidden]) {max-width:960px; margin-inline:auto}
+.osDesktop input,.osDesktop select,.osDesktop textarea {accent-color:var(--color-sky-400)}
+.osDesktop select option {background:var(--color-surface);color:var(--color-ink)}
+.osDesktop .welcomePanel {padding:22px 24px;background:var(--color-surface);border:1px solid var(--color-line);border-radius:16px;color:var(--color-ink)}
+.osDesktop .welcomePanel:before {display:none}
+.osDesktop .welcomePanel h2 {font-size:24px;margin:4px 0}
+.osDesktop .welcomePanel p,.osDesktop .welcomePanel .skip {color:var(--color-muted)}
+.osDesktop .welcomePanel .osAction {background:var(--accent);color:var(--accentText)}
+.osDesktop .welcomePanel .osLink {background:var(--color-subtle);color:var(--color-ink);border-color:var(--color-line)}
+.osDesktop .welcomePanel .setupDisclosure {border-color:var(--color-line);margin-top:14px}
+.osDesktop .eyeline {color:var(--color-muted);font:550 12px var(--font-sans);letter-spacing:0;text-transform:none}
+.modePicker {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.modePicker button {padding:13px;background:var(--color-surface);border-color:var(--color-line)}
+.modePicker button[aria-pressed=true] {background:var(--color-subtle);border-color:var(--color-sky-400)}
+.modePicker p {font-size:12px;line-height:1.45}
+.modeIndicator {height:10px;width:10px;border-radius:50%;border:1px solid var(--color-muted)}
+[aria-pressed=true] .modeIndicator {background:var(--color-sky-400);border:none}
+.providerDialog::backdrop {background:#000a;backdrop-filter:blur(6px)}
+.osDesktop .authCard {display:grid;gap:12px;background:var(--color-surface);padding:18px}
+.osDesktop .providerDialog .authCard {border:none;padding:0}
+.osDesktop .authCard .pLine {flex-wrap:wrap}
+.osDesktop .providerDialog .authCard .pLine button {width:100%;justify-content:center}
+.osDesktop .providerDialog .authCard .osAction {min-height:44px}
+.osDesktop .pRow svg {color:var(--color-muted)}
+.osDesktop .pRow {padding:15px 18px}
+.osDesktop :is(.osAction,.osLink) {border-radius:9px;padding:10px 14px}
+.osDesktop .font-mono {font-family:var(--font-sans);overflow-wrap:anywhere}
+@media(max-width:1050px){.modePicker{grid-template-columns:1fr 1fr}.osDesktop aside{width:202px}}
+.osDesktop .pDefault {margin-top:16px}
+.osDesktop .listTitle:empty {display:none}
+.osDesktop .authCard p {margin:0}
+.osDesktop .welcomePanel:after {display:none}
+.osDesktop .providerDialog .apiAlternative {margin:4px 0;color:var(--color-muted)}
+.osDesktop .providerDialog h2 {font-size:24px}
+.osDesktop main :is(input,textarea,select) {font-family:var(--font-sans)}
+.osDesktop .modePicker button:disabled {opacity:.65}
+.osDesktop .modePicker button:hover:enabled {background:var(--color-subtle)}

@@ -50,7 +50,7 @@ let previewSettings: AppSettings = {
   showCapsulePartials: true,
   overlayStyle: "notch",
   overlayTheme: "dark",
-  appTheme: "light",
+  appTheme: "dark",
   accentColor: "#38BDF8",
   pet: "",
   petImage: "",

@@ -42,13 +42,14 @@ it("activates the recommended speech model only after installation",async()=>{
 })
 it.each([true,false])("OpenCode quick setup respects connection test success=%s",async ok=>{
  vi.spyOn(runtime,"isTauriRuntime").mockReturnValue(true)
+ vi.spyOn(runtime.api,"installedAgents").mockResolvedValue(["opencode"])
  vi.spyOn(runtime.api,"openCodeModels").mockResolvedValue(["opencode/test-free"])
  const check=vi.spyOn(runtime.api,"agentTestProvider")
  if(ok)check.mockResolvedValue("READY")
  else check.mockRejectedValue(new Error("Unavailable"))
  const apply=vi.fn().mockResolvedValue(undefined)
  render(<Providers current={{modelSpec:"demo:scripted",apiKey:"",baseUrl:""}} busy={false} apply={apply} done={()=>{}} onboarding/>)
- fireEvent.click(screen.getByText("Set up OpenCode Free"))
+ fireEvent.click(await screen.findByText("Set up OpenCode Free"))
  if(ok)await waitFor(()=>expect(apply).toHaveBeenCalledWith({modelSpec:"opencode:opencode/test-free",apiKey:"",baseUrl:""}))
  else {await screen.findByText(/Unavailable/);expect(apply).not.toHaveBeenCalled()}
 })

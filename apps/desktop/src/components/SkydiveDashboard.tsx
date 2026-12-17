@@ -23,7 +23,7 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
-  Sparkles,
+  MessageCircle,
   Square,
   Sun,
   Moon,
@@ -396,11 +396,11 @@ export function SkydiveDashboard({
             <div className="flex items-center gap-2.5">
               <img alt="" width="32" height="32" src="/mark.svg"/>
               <div>
-                <div className="text-[14px] font-semibold tracking-tight leading-none">
+                <div className="brandName leading-none">
                   OpenSkydive
                 </div>
                 <div className="text-[11px] text-muted mt-0.5 font-mono">
-                  Windows v0.3
+                  Windows
                 </div>
               </div>
             </div>
@@ -423,10 +423,10 @@ export function SkydiveDashboard({
             {(
               [
                 ["console", "Mission Control", Activity],
-                ["assistant","Assistant",Sparkles],
+                ["assistant","Assistant",MessageCircle],
                 ["models", "Providers", Cpu],
                 ["voice", "Voice & Hotkey", Mic],
-                ["safety", "Safety & Hooks", Shield],
+                ["safety", "Safety & privacy", Shield],
                 ["diagnostics","Diagnostics",Activity],
                 ["history", "Run History", History],
               ] as const
@@ -437,7 +437,7 @@ export function SkydiveDashboard({
                   key={id}
                   type="button"
                   onClick={() => { setTab(id); filterSettings(""); }}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                  aria-current={active?"page":undefined} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
                     active
                       ? "bg-sky-500/12 text-sky-400 border border-sky-500/25"
                       : "text-muted hover:text-ink hover:bg-subtle border border-transparent"
@@ -515,7 +515,7 @@ export function SkydiveDashboard({
                   Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  Type a task or use your voice. Preview actions before letting OpenSkydive click and type.
+                  Speak or type a task. Start with a preview.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -545,8 +545,8 @@ export function SkydiveDashboard({
             </section>}
             {!workspace.onboarded ? (
               <section className="welcomePanel">
-                <div className="eyeline">Getting started · Windows 0.3</div>
-                <h2>{settings.agent.modelSpec.startsWith("demo:") ? <>Try a task <em>offline.</em></> : <>Ask for <em>one hint.</em></>}</h2>
+                <div className="eyeline">Getting started</div>
+                <h2>{settings.agent.modelSpec.startsWith("demo:") ? <>Try an offline task</> : <>Get a hint in Notepad</>}</h2>
                 <p>{settings.agent.modelSpec.startsWith("demo:")
                   ? "Load a sample, then choose Dry-Run to preview a click. No account or microphone required."
                   : "Open a blank Notepad window. Load the Guide example, select Notepad and choose Show me. You control the mouse."}</p>
@@ -570,16 +570,16 @@ export function SkydiveDashboard({
                 </div>
                 <p className="setupDisclosure">Hosted AI can receive screenshots and task text even in Dry-Run. <button className="underline" onClick={()=>setTab("safety")}>What OpenSkydive can access</button></p>
               </section>
-            ) : <button className="text-xs underline text-muted" onClick={()=>persist({onboarded:false})}>Show setup guide</button>}
+            ) : <button className="text-xs underline text-muted" onClick={()=>persist({onboarded:false})}>Setup guide</button>}
 
             {/* Mode Switcher */}
-            <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
+            <div className="modePicker" role="group" aria-label="Control mode">
               {(["dry_run", "guide", "target_app", "drive"] as AgentMode[]).map((m) => {
                 const active = settings.agent.mode === m;
                 const info = modeMeta[m];
                 return (
                   <button
-                    key={m}
+                    key={m} aria-pressed={active}
                     type="button"
                     disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run" && m !== "target_app")}
                     onClick={() => saveAgentSettings({ mode: m })}
@@ -590,7 +590,7 @@ export function SkydiveDashboard({
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <span className={`h-2 w-2 rounded-full ${info.dot}`} />
+                      <span className="modeIndicator" />
                       <span className="text-[13px] font-semibold">{info.label}</span>
                     </div>
                     <p className="text-[11px] text-muted mt-1 leading-snug">{info.desc}</p>
@@ -602,17 +602,17 @@ export function SkydiveDashboard({
             {/* Both window modes use isolated capture. */}
             {scoped && <p className="text-xs text-muted">Only the selected window is captured. Its contents may go to your provider. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
             {scoped && (
-              <div className="rounded-xl border border-violet-400/35 bg-violet-500/6 p-3.5 flex items-center gap-3">
+              <div className="rounded-xl border border-line bg-surface p-3 flex items-center gap-3">
                 <AppWindow className="h-4 w-4 text-violet-400 shrink-0" />
                 <select aria-label="Target window" disabled={starting||isRunning}
                   value={targetHwnd ?? ""}
                   onChange={(e) => setTargetHwnd(e.target.value ? Number(e.target.value) : null)}
-                  className="flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-ink"
+                  className="flex-1 min-w-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-ink"
                 >
                   <option value="">Select a window</option>
                   {windows.map((w) => (
                     <option key={w.hwnd} value={w.hwnd}>
-                      {w.appExe} - {w.title}
+                      {w.title || w.appExe} · {w.appExe}
                     </option>
                   ))}
                 </select>
@@ -642,22 +642,22 @@ export function SkydiveDashboard({
             {/* Command Bar */}
             <div className="text-[13px] text-muted px-2" role="status">
               {settings.agent.modelSpec.startsWith("demo:") ?
-                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Offline demo runs a script."} <button className="underline" onClick={()=>setTab("models")}>Connect a provider for your own tasks</button></> :
+                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Preview only. Choose Target App or Drive to perform actions." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Listening… Click Stop recording when finished. Esc cancels.":transcribing?"Turning your speech into text…":ready?"Speak → Stop recording → review your task. "+(settings.byok.enabled?"Your speech provider receives the recording.":"Speech recognition runs on this PC."):"Choose Set up mic to download and activate a speech model."}</p>
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Listening… Click Stop recording when finished. Esc cancels.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Speech recognition runs on this PC."):"Set up your microphone to use voice."}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>
-            <div className="flex items-center gap-3 text-xs text-muted">
+            <div className="flex items-center gap-3 text-xs text-muted empty:hidden">
               {localReminder ? "Local reminder · no AI request" : guide ? null : supportsTeam ? <>
                 <button className="rounded-lg border border-line px-3 py-2 aria-pressed:bg-subtle aria-pressed:text-ink" disabled={starting||isRunning}
                   aria-pressed={teamMode} onClick={()=>{discardPlan();setTeam(!teamMode)}}>
-                  <Sparkles className="inline" size={14}/> Team mode {teamMode?"on":"off"}
+                  <MessageCircle className="inline" size={14}/> Team mode {teamMode?"on":"off"}
                 </button>
                 {teamMode?"Planner → Operator → Reviewer":"Quick task · one operator"}
-              </> : <button className="underline" disabled={starting||isRunning} onClick={()=>setTab("models")}>Connect OpenCode or Claude CLI for team tasks</button>}
+              </> : null}
             </div>
             <form
               onSubmit={(e) => {
@@ -678,8 +678,8 @@ export function SkydiveDashboard({
                   type="text"
                   aria-label="Task" value={taskInput}
                   onChange={(e) => setTaskInput(e.target.value)}
-                  placeholder='Tell OpenSkydive what to do (e.g., "Open Chrome, search Tauri v2, and open the first result")'
-                  className="flex-1 bg-transparent px-2 py-2 text-[14px] text-ink placeholder:text-faint focus:outline-none select-text"
+                  placeholder='What would you like to do?'
+                  className="flex-1 min-w-0 bg-transparent px-2 py-2 text-[14px] text-ink placeholder:text-faint focus:outline-none select-text"
                 />
                 <button
                   type="button"
@@ -881,7 +881,7 @@ export function SkydiveDashboard({
 
                 {steps.length === 0 ? (
                   <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-muted">
-                    <Sparkles className="h-6 w-6 mb-2 opacity-40" />
+                    <MessageCircle className="h-6 w-6 mb-2 opacity-40" />
                     <p className="text-[13px]">No actions streamed yet.</p>
                     <p className="text-[11px] mt-1 max-w-xs">
                       Run a task in Dry-Run first to see OpenSkydive's live companion overlay without clicking anything.
@@ -1005,7 +1005,7 @@ export function SkydiveDashboard({
         {tab === "voice" && (
           <div className="max-w-4xl mx-auto space-y-5">
             <div>
-              <h1 className="font-display text-[26px]">Voice & Offline Speech Engine</h1>
+              <h1 className="font-display text-[26px]">Voice & hotkey</h1>
               <p className="text-[13px] text-muted mt-0.5">
                 {ready?"Speech is ready.":localSpeech?.installed?"Speech engine missing. Check your installation.":"Download a speech model below and select Use."} {settings.byok.enabled?"Your speech provider receives microphone clips.":"Speech recognition runs locally."}
               </p>
@@ -1157,7 +1157,7 @@ export function SkydiveDashboard({
         {tab === "safety" && (
           <div className="max-w-4xl mx-auto space-y-5">
             <div>
-              <h1 className="font-display text-[26px]">Windows Safety Gate & Killswitch</h1>
+              <h1 className="font-display text-[26px]">Safety & privacy</h1>
               <p className="text-[13px] text-muted mt-0.5">
                 Stay present during automation. Press Esc twice quickly to stop a task. End Live separately to stop listening.
               </p>
@@ -1190,7 +1190,7 @@ export function SkydiveDashboard({
               </div>
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="text-[11px] font-mono text-violet-400 uppercase">Capture Shield</div>
-                <div className="text-[14px] font-semibold mt-1">WDA_EXCLUDEFROMCAPTURE</div>
+                <div className="text-[14px] font-semibold mt-1">Hide overlays from capture</div>
                 <p className="text-[11px] text-muted mt-1">
                   OpenSkydive's overlays are excluded from screenshots, and UIA password values are never read.
                 </p>

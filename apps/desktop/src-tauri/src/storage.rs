@@ -90,8 +90,8 @@ pub const MAX_PET_IMAGE_CHARS: usize = 200_000;
 #[serde(rename_all = "snake_case")]
 pub enum AppTheme {
     System,
-    #[default]
     Light,
+    #[default]
     Dark,
 }
 
@@ -300,7 +300,7 @@ impl Default for AppSettings {
             show_capsule_partials: true,
             overlay_style: OverlayStyle::Capsule,
             overlay_theme: OverlayTheme::Dark,
-            app_theme: AppTheme::Light,
+            app_theme: AppTheme::Dark,
             accent_color: "#10B981".into(),
             pet: String::new(),
             pet_image: String::new(),
@@ -980,7 +980,7 @@ mod tests {
         assert_eq!(parsed.shortcut, "F8");
         assert!(parsed.onboarding_completed);
         assert_eq!(parsed.overlay_style, OverlayStyle::Capsule);
-        assert_eq!(parsed.app_theme, AppTheme::Light);
+        assert_eq!(parsed.app_theme, AppTheme::Dark);
     }
 
     #[test]

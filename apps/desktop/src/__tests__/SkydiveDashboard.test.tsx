@@ -31,9 +31,9 @@ describe("OpenSkydive Windows Desktop UI", () => {
     expect(screen.getByDisplayValue("qwen2.5vl:7b")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Close"));
 
-    // Switch to Safety & Hooks tab
-    fireEvent.click(screen.getByText("Safety & Hooks"));
-    expect(screen.getByText("Windows Safety Gate & Killswitch")).toBeTruthy();
+    // Switch to Safety & privacy tab
+    fireEvent.click(screen.getByText("Safety & privacy"));
+    expect(screen.getByRole("heading",{name:"Safety & privacy"})).toBeTruthy();
     expect(screen.getByText(/Saved screenshots are unencrypted/)).toBeTruthy();
     expect(screen.getByText("Review Run History")).toBeTruthy();
     expect(screen.getByText("Double-Esc Killswitch")).toBeTruthy();
@@ -60,8 +60,8 @@ it("loads the first-run example for review without running it",async()=>{
   const button=await screen.findByRole("button",{name:"Load offline demo"});
   fireEvent.click(button);
   await screen.findByDisplayValue("Show me a control in the current window");
-  expect(screen.getByText("Show setup guide")).toBeTruthy();
-  fireEvent.click(screen.getByText("Show setup guide"));
+  expect(screen.getByText("Setup guide")).toBeTruthy();
+  fireEvent.click(screen.getByText("Setup guide"));
   expect(screen.getByText("Load offline demo")).toBeTruthy();
 });
 

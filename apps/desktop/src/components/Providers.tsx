@@ -1,16 +1,16 @@
 import { useState, useEffect, useRef } from "react";
-import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, Sparkles, Unplug, X } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, MessageCircle, Terminal, AudioLines, Unplug, X } from "lucide-react";
 import { api, isTauriRuntime } from "../tauriApi";
 import type { ProviderConfig } from "../types";
 
 const agents={opencode:"OpenCode",cursor:"Cursor",antigravity:"Antigravity",devin:"Devin",custom:"Custom ACP"};
 const choices = [
-  ["codex","ChatGPT via Codex","Use a signed-in Codex CLI","","codex"],
-  ["acp","Local ACP agent","Cursor · OpenCode · Antigravity · Devin","","opencode"],
-  ["chatgpt", "ChatGPT", "Use an eligible ChatGPT Plus or Pro plan", "", ""],
+  ["chatgpt", "ChatGPT", "Browser sign-in · Plus or Pro", "", ""],
+  ["anthropic", "Claude", "API key · separate Anthropic billing", "", ""],
   ["gemini", "Gemini", "Google AI", "", "gemini-2.5-flash"],
+  ["codex","Codex CLI","Use an installed Codex session","","codex"],
+  ["acp","Local ACP agent","Cursor · OpenCode · Antigravity · Devin","","opencode"],
   ["openai", "OpenAI API", "Separate API billing", "https://api.openai.com/v1", "gpt-4o"],
-  ["anthropic", "Claude", "Anthropic Messages API", "", ""],
   ["openrouter", "OpenRouter", "Hosted vision models", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"],
   ["ollama", "Ollama", "Local server", "http://localhost:11434/v1", "qwen2.5vl:7b"],
   ["lmstudio", "LM Studio", "Local server", "http://localhost:1234/v1", ""],
@@ -175,6 +175,11 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   }
   function usage(){if(isTauriRuntime())void api.manageUsage().catch(e=>report(String(e)))}
 
+  function openChat() {
+    open(rows.find(a=>vendor(a.modelSpec)==="chatgpt") ?? {
+      id:crypto.randomUUID(), name:"ChatGPT", modelSpec:"chatgpt:", apiKey:"", baseUrl:""
+    });
+  }
   function open(a:Account|null) { edit(a); report(""); test(false); }
   function change(patch:Partial<Account>) {
     if (!draft) return;
@@ -243,19 +248,18 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   }
   const matches=(...s:string[])=>s.join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const filtered=rows.filter(a=>matches(a.name,a.modelSpec,providerName(a.modelSpec)));
-  const available=choices.filter(c=>matches(...c));
+  const available=choices.filter(c=>(c[0]!=="codex" || installed.includes("codex")) && matches(...c));
   return <section className="providerPage">
     <div className="eyeline">OpenSkydive / Settings</div>
     <div className="pLine"><h1>Providers</h1>
       <button className="osAction" disabled={busy||pending} onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
     </div>
     {onboarding && <div className="authCard">
-      <strong>Use a subscription on this PC</strong>
-      <p>Choose a signed-in tool to check its connection. Tasks use your provider’s plan limits. You can also choose a local model below.</p>
+      <strong>Connect your AI</strong>
+      <p>Connect ChatGPT in your browser. No separate installation required.</p>
       <div className="pLine flex-wrap">
-        <button className="osAction" disabled={busy||pending}
-          onClick={()=>open({id:crypto.randomUUID(),name:"ChatGPT via Codex",modelSpec:"codex:codex",apiKey:"",baseUrl:""})}>
-          {installed.includes("codex")?"Check ChatGPT sign-in":"Set up Codex"}
+        <button className="osAction" disabled={busy||pending} onClick={openChat}>
+          <MessageCircle size={16}/> Sign in with ChatGPT
         </button>
         {installed.filter(id=>Object.hasOwn(agents,id)).map(id=>{
           const name=agents[id as keyof typeof agents]
@@ -266,14 +270,14 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         })}
       </div>
     </div>}
-    <div className="pBox pLine pDefault">
+    {rows.length>0 && <div className="pBox pLine pDefault">
       <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
       <select aria-label="Default provider" disabled={busy||pending} value={active} onChange={e=>choose(rows.find(a=>a.id===e.target.value)??demo)}>
         {[demo,...rows].map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
       </select>
-    </div>
+    </div>}
     {vendor(selected.modelSpec)==="chatgpt" && <div className="planNote">Using ChatGPT plan · {model(selected.modelSpec)} <button onClick={usage}>Manage usage ↗</button></div>}
-    {isTauriRuntime() && !draft && !rows.some(a=>vendor(a.modelSpec)==="opencode"||a.name.trim().toLowerCase()==="opencode") &&
+    {installed.includes("opencode") && !draft && !rows.some(a=>vendor(a.modelSpec)==="opencode"||a.name.trim().toLowerCase()==="opencode") &&
       <div className="authCard">
         <strong>Try a free text model</strong>
         <p>Requires the native OpenCode CLI. Tests the first available free model and sets it as your default in Dry-Run. Tasks and visible control labels go to the remote model.</p>
@@ -281,21 +285,21 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </div>}
     {message&&!draft&&<p role="status">{message}</p>}
     {onboarding && <button className="finish" onClick={done}>Continue with {selected.name} <ArrowRight size={15}/></button>}
-    <div className="pLine listTitle"><h2>Saved accounts</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
-    <div className="pBox">
+    <div className="pLine listTitle"><h2>{rows.length?"Saved accounts":"Choose a provider"}</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
+    {rows.length>0 && <div className="pBox">
       {!filtered.length && <p className="pEmpty">{rows.length?"No matching accounts.":"Choose a provider below to add your first account."}</p>}
       {filtered.map(a=><button key={a.id} className="pRow" disabled={pending} onClick={()=>open(a)}>
         <Cpu/><span><strong>{a.name}</strong><p>{providerName(a.modelSpec)} · {model(a.modelSpec)}</p></span>
         <small>{active===a.id?"Default":validateAccount(a)?"Setup needed":"Saved"}</small><ChevronRight size={16}/>
       </button>)}
-    </div>
-    <div className="pLine listTitle"><h2>Add an account</h2>{isTauriRuntime()&&<button className="osLink" disabled={scanning} onClick={scan}>{scanning?"Checking this PC…":"Refresh local models"}</button>}</div>
+    </div>}
+    <div className="pLine listTitle">{rows.length>0&&<h2>Add an account</h2>}{isTauriRuntime()&&<button className="osLink" disabled={scanning} onClick={scan}>{scanning?"Checking this PC…":"Refresh local models"}</button>}</div>
     <div className="pBox">
       {available.map(([id,name,hint,url,spec])=>{
-        const i=choices.findIndex(c=>c[0]===id);
-        const Icon = ({codex:Sparkles,acp:Cpu,"claude-cli":Sparkles,opencode:Cpu,chatgpt:Sparkles,gemini:Sparkles,openai:Cpu,anthropic:Sparkles,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
-        return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
-          <Icon style={{color:["var(--color-ink)","#5788ed","#20a889","#e27343","#5391ae","#8494aa","#6383c8","#dd7045","#dd7045","#8494aa"][i]}}/>
+
+        const Icon = ({codex:Terminal,acp:Cpu,"claude-cli":Terminal,opencode:Cpu,chatgpt:MessageCircle,gemini:AudioLines,openai:Cpu,anthropic:MessageCircle,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name:id==="chatgpt"&&rows.some(a=>a.name===name)?"":name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
+          <Icon size={20} strokeWidth={1.65}/>
           <span><strong>{name}</strong><p>{id==="codex"&&installed.includes("codex")?"Codex detected · check sign-in":id==="acp"&&installed.some(a=>Object.hasOwn(agents,a))?"Detected · "+installed.filter(a=>Object.hasOwn(agents,a)).join(", "):local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
         </button>
       })}
@@ -306,13 +310,17 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
       {bridge?<div className="authCard">
         {kind==="codex"?<>
-          <strong>Use your ChatGPT account</strong>
-          <p>Install codex.exe on PATH. We check your ChatGPT sign-in when you return from the browser. Use Test connection to retry. Screenshots go to Codex when you run a task. Codex plan limits apply.</p>
+          <strong>Codex CLI</strong>
+          {!installed.includes("codex") ? <>
+            <p>Codex wasn’t detected. You can connect ChatGPT directly without installing it.</p>
+            <button className="osAction" disabled={pending||busy} onClick={openChat}>Sign in with ChatGPT</button>
+          </> : <>
+          <p>We check your ChatGPT sign-in when you return from the browser. Use Test connection to retry. Screenshots go to Codex when you run a task. Codex plan limits apply.</p>
           <button className="osLink" disabled={pending||busy} onClick={async()=>{
             test(false);
             try{await api.codexLogin();report("Finish ChatGPT sign-in in the browser and test again.")}
             catch(e){report(String(e))}
-          }}>Sign in through Codex ↗</button>
+          }}>Sign in through Codex ↗</button></>}
         </>:<>
           <label>Installed agent<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}>
             {Object.entries(agents).map(([id,name])=><option key={id} value={id}>{name}{installed.includes(id)?" · detected":""}</option>)}
@@ -330,10 +338,10 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         }}>Open Claude Code ↗</button>
         <strong>Automated desktop tasks</strong>
         <p>Set ANTHROPIC_API_KEY in your Windows user environment, then restart OpenSkydive. Testing and tasks incur API usage. The planner receives task text and accessibility labels without screenshots. For vision, choose Claude in Providers.</p>
-      </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>}
+      </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : isChat ? null : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>}
       {(isChat||kind==="openrouter")&&<div className="authCard">
-        <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Use your ChatGPT plan":"Connect OpenRouter"}</strong>
-        <p>{signing?"Finish in your browser within 3 minutes. If File Explorer opens, leave the file closed, cancel and choose manual sign-in.":isChat?"Eligible Plus and Pro users can approve plan usage. Usage limits apply. No automatic API billing.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
+        <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Connect your account":"Connect OpenRouter"}</strong>
+        <p>{signing?"Finish in your browser within 3 minutes. If it doesn’t open, cancel and choose manual browser sign-in.":isChat?"Approve access in your browser, then choose a model here. No CLI or API key needed. Plan limits apply. Tasks can send screenshots to ChatGPT.":"Authorize in your browser or enter your own OpenRouter key below."}</p>
         <div className="pLine">
           {signing?<button className="osLink" onClick={cancel}>Cancel sign-in</button>:
             <button className="osAction" disabled={pending||busy} onClick={()=>connect()}>{ref?"Reconnect":isChat?"Continue with ChatGPT":"Continue with OpenRouter"}</button>}
@@ -348,9 +356,9 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           </div>}
           {isChat&&ref&&<button className="osLink" onClick={usage}>Manage usage ↗</button>}
         </div>
-        {isChat&&!ref&&!signing&&<button className="apiAlternative" onClick={()=>open({...draft,modelSpec:"openai:gpt-4o",name:"OpenAI API",apiKey:"",baseUrl:"https://api.openai.com/v1"})}>Use an OpenAI API key instead · billed separately ↗</button>}
+        {isChat&&!ref&&!signing&&<button className="apiAlternative" onClick={()=>open({...draft,modelSpec:"openai:gpt-4o",name:"OpenAI API",apiKey:"",baseUrl:"https://api.openai.com/v1"})}>Use an OpenAI API key instead · billed separately</button>}
       </div>}
-      <fieldset disabled={pending||busy||signing}>
+      <fieldset hidden={isChat&&!ref&&!message&&!!draft.name&& !rows.some(a=>a.id!==draft.id&&a.name===draft.name)} disabled={pending||busy||signing}>
         <label>Account name<input maxLength={60} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
         {!bridge&&!isChat&&kind!=="opencode"&&kind!=="claude-cli"&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
         {bridge?null:kind==="claude-cli" ? <label>Claude model

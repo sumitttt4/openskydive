@@ -52,3 +52,16 @@ it("can bypass the Windows handler and discard a private link on cancellation",a
   await screen.findByText("Sign-in cancelled.");
   expect(screen.queryByDisplayValue(link)).toBeNull();
 });
+
+it("uses browser sign-in from onboarding without a Codex installation",async()=>{
+  vi.spyOn(runtime.api,"installedAgents").mockResolvedValue([]);
+  const codex=vi.spyOn(runtime.api,"codexLogin");
+  const login=vi.spyOn(runtime.api,"signIn").mockResolvedValue(handle);
+  setup();
+  expect(screen.queryByText("Codex CLI")).toBeNull();
+  click("Sign in with ChatGPT");
+  click("Continue with ChatGPT");
+  await screen.findByText("Plan model");
+  expect(login).toHaveBeenCalledWith("chatgpt",undefined,false,expect.any(Function));
+  expect(codex).not.toHaveBeenCalled();
+});
