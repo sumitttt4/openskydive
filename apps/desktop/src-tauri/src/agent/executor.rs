@@ -76,15 +76,21 @@ pub fn execute_command(
         });
     }
 
+    let check = || -> Result<()> {
+        anyhow::ensure!(allowed(), "Interrupted by user input or a focus change");
+        Ok(())
+    };
+    check()?;
     match cmd {
         AgentCommand::Move { x, y } => {
             let (px, py) = frame.model_to_physical(*x, *y, norm1000);
-            win_input::smooth_move_to(px, py, frame)?;
+            win_input::smooth_move_to(px, py, frame, allowed)?;
         }
         AgentCommand::Click { x, y, button, clicks } => {
             let (px, py) = frame.model_to_physical(*x, *y, norm1000);
-            win_input::smooth_move_to(px, py, frame)?;
+            win_input::smooth_move_to(px, py, frame, allowed)?;
             for i in 0..(*clicks).max(1) {
+                check()?;
                 win_input::mouse_click(*button)?;
                 if i + 1 < *clicks {
                     std::thread::sleep(Duration::from_millis(65));
@@ -93,24 +99,29 @@ pub fn execute_command(
         }
         AgentCommand::DoubleClick { x, y } => {
             let (px, py) = frame.model_to_physical(*x, *y, norm1000);
-            win_input::smooth_move_to(px, py, frame)?;
+            win_input::smooth_move_to(px, py, frame, allowed)?;
+            check()?;
             win_input::mouse_click(MouseBtn::Left)?;
             std::thread::sleep(Duration::from_millis(60));
+            check()?;
             win_input::mouse_click(MouseBtn::Left)?;
         }
         AgentCommand::Drag { x1, y1, x2, y2 } => {
             let (sx, sy) = frame.model_to_physical(*x1, *y1, norm1000);
             let (ex, ey) = frame.model_to_physical(*x2, *y2, norm1000);
-            win_input::smooth_move_to(sx, sy, frame)?;
+            win_input::smooth_move_to(sx, sy, frame, allowed)?;
+            check()?;
             win_input::mouse_down(MouseBtn::Left)?;
             std::thread::sleep(Duration::from_millis(40));
-            win_input::smooth_move_to(ex, ey, frame)?;
+            let moved = win_input::smooth_move_to(ex, ey, frame, allowed);
             std::thread::sleep(Duration::from_millis(40));
             win_input::mouse_up(MouseBtn::Left)?;
+            moved?;
         }
         AgentCommand::Scroll { x, y, dx, dy } => {
             let (px, py) = frame.model_to_physical(*x, *y, norm1000);
-            win_input::smooth_move_to(px, py, frame)?;
+            win_input::smooth_move_to(px, py, frame, allowed)?;
+            check()?;
             win_input::mouse_scroll(*dx, *dy)?;
         }
         AgentCommand::TypeText { text } => {
@@ -203,7 +214,7 @@ mod win_input {
         send_inputs(&[inp])
     }
 
-    pub fn smooth_move_to(tx: i32, ty: i32, frame: &CapturedFrame) -> Result<()> {
+    pub fn smooth_move_to(tx: i32, ty: i32, frame: &CapturedFrame, allowed: &dyn Fn()->bool) -> Result<()> {
         let mut cur = POINT::default();
         let has_cur = unsafe { GetCursorPos(&mut cur).is_ok() };
         if !has_cur {
@@ -211,6 +222,7 @@ mod win_input {
         }
         let steps = 8;
         for i in 1..=steps {
+            anyhow::ensure!(allowed(), "Pointer movement interrupted");
             let t = i as f64 / steps as f64;
             // Ease-out cubic for natural companion glide.
             let ease = 1.0 - (1.0 - t).powi(3);
@@ -468,7 +480,7 @@ mod win_input {
 #[cfg(not(target_os = "windows"))]
 mod win_input {
     use super::*;
-    pub fn smooth_move_to(_tx: i32, _ty: i32, _frame: &CapturedFrame) -> Result<()> { Ok(()) }
+    pub fn smooth_move_to(_tx: i32, _ty: i32, _frame: &CapturedFrame, _: &dyn Fn()->bool) -> Result<()> { Ok(()) }
     pub fn mouse_down(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_up(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_click(_btn: MouseBtn) -> Result<()> { Ok(()) }

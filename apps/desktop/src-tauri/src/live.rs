@@ -17,6 +17,7 @@ pub struct Session {
     recent: Vec<String>,
     continuity: bool,
     arrows_only: bool,
+    local_wake: bool,
 }
 
 pub(crate) fn process(hwnd: isize) -> Result<u32,String> {
@@ -62,7 +63,7 @@ pub fn close(app: &AppHandle, id: Option<&str>) {
 pub fn live_end(app: AppHandle, id: String) { close(&app, Some(&id)); }
 
 #[tauri::command]
-pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share: bool, extra:Vec<isize>, streaming:bool, arrows_only:bool, continuity:bool, look:Option<serde_json::Value>) -> Result<String,String> {
+pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share: bool, extra:Vec<isize>, streaming:bool, local_wake:Option<bool>, arrows_only:bool, continuity:bool, look:Option<serde_json::Value>) -> Result<String,String> {
     if !cfg!(windows) { return Err("Live requires Windows".into()); }
     let live = app.state::<Live>();
     let mut slot = live.0.lock().unwrap();
@@ -70,6 +71,10 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         return Err("Stop the current task or recording first".into());
     }
     let settings = state.storage.get_settings().map_err(|e|e.to_string())?;
+    let local_wake=local_wake.unwrap_or(false);
+    if local_wake && (settings.byok.enabled || streaming || share) {
+        return Err("Wake filtering requires local microphone processing".into());
+    }
     if arrows_only && (share || !extra.is_empty() || continuity) {
         return Err("Rapid arrows requires a single window without sharing".into());
     }
@@ -103,7 +108,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
     }
     let id = uuid::Uuid::new_v4().to_string();
     state.agent_runtime.killswitch.arm_for_live();
-    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![], continuity, arrows_only});
+    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![], continuity, arrows_only, local_wake});
     drop(slot);
     exclude_own_overlays(&app);
     show_capsule_no_focus(&app,&settings);
@@ -190,6 +195,9 @@ pub async fn live_transcribe(app:AppHandle,id:String,hwnd:isize,pcm:String) -> R
         let s = slot.as_ref().ok_or("Session ended")?;
         s.check(&id,&state)?;
         if s.hwnd!=hwnd{return Err("Target changed".into());}
+        if s.local_wake && settings.byok.enabled {
+            return Err("Speech settings changed. End Live and reconnect.".into());
+        }
         settings.language_for(&s.exe)
     };
     let samples = decode_audio(&pcm)?;

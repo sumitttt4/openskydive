@@ -10,7 +10,7 @@ import {LiveOptions,restore} from "./LiveOptions"
 import type {Engine} from "../streamSpeech"
 import {Buddy} from "./Buddy"
 
-export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{reminder?:(text:string)=>boolean;saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
   const [continuity,setContinuity]=useState(false)
   const demo=current.modelSpec.startsWith("demo:")
   const [practice,setPractice]=useState(demo)
@@ -21,6 +21,7 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
   const [look,setLook]=useState(restore)
   const [engine,setEngine]=useState<Engine>("default")
   const [speechKey,setSpeechKey]=useState("")
+  const [idleMinutes,setIdle]=useState(5)
   const [wake,setWake]=useState(false)
   const [natural,setNatural]=useState(false)
   const [tools,setTools]=useState(false)
@@ -28,8 +29,10 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
   const [extra,setExtra]=useState<number[]>([])
   const [readBack,setReadBack]=useState(false)
   const [personality,setPersonality]=useState("Friendly")
-  const [memory,setMemory]=useState(()=>localStorage.getItem("live-preferences")??"")
+  const [memory,setMemory]=useState("")
   const [include,setInclude]=useState(false)
+  const schedule=useRef(reminder)
+  schedule.current=reminder
   const session=useRef<LiveSession|null>(null)
   const [active,setActive]=useState(false)
   const [openai,setOpenai]=useState(false)
@@ -44,13 +47,16 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
   },[hwnd,byok])
   function start(){
     if(!hwnd||session.current)return
+    if(wake&&(share||engine!=="default"||byok)){
+      setMessage("For local wake filtering, turn off cloud sharing and select built-in local speech.");return
+    }
     if(!isTauriRuntime()){setMessage("Open the Windows app to use Live.");return}
     setStats({});saveStats?.({})
     const live=new LiveSession(setMessage,m=>{
       session.current=null
       setActive(false)
       setMessage(m)
-    },{continuity:continuity&&extra.length>0,arrowsOnly:practice,openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
+    },{reminder:text=>schedule.current?.(text)??false,idleMinutes,continuity:continuity&&extra.length>0,arrowsOnly:practice,openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
     session.current=live
     setActive(true)
     setMessage("Connecting microphone…")
@@ -64,6 +70,10 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       {active?<button className="osAction" onClick={()=>session.current?.stop()}><Square size={13}/> End Live</button>:
         <button className="osAction" disabled={!hwnd||busy||(engine==="deepgram"&&!speechKey.trim())||(share&&(!key.trim()||!model.trim()))} onClick={start}>Start Live</button>}
     </div>
+    {active&&<p role="status" className="font-semibold text-orange-500">Microphone on · {share?"Sharing screen and audio":wake?"Local wake filter · say Hey Skydive":"Listening for commands"} · {idleMinutes?"Auto-stop after "+idleMinutes+" min idle":"Manual stop"}</p>}
+    {!active&&<label>End Live after inactivity <select className="bg-canvas" value={idleMinutes} onChange={e=>setIdle(Number(e.target.value))}>
+      {[1,5,15,30,0].map(n=><option key={n} value={n}>{n?n+" minutes":"Manual stop"}</option>)}
+    </select></label>}
     {!active&&!share&&!wake&&!extra.length&&<label className="flex items-center gap-2"><input type="checkbox" disabled={demo} checked={practice} onChange={e=>setPractice(e.target.checked)}/> Rapid arrows · sends arrow keys to the selected window only</label>}
     {practice?<p>Focus your test window. Say “left, down, left, up, left, down, right” as separate words in five seconds. Say “stop” to finish. Check the received order in the target and compare Live timings below. Only the configured recognizer uses the shorter pause.</p>:<p className="text-muted">Focus the selected window. Say “left”, “scroll down”, “go to the top” (Home), “go to the bottom” (End) or “task draft a reply”. Say “instead” followed by a correction. Say “stop” or press Esc twice to end.</p>}
     {!active&&<>
@@ -93,9 +103,9 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
           </select>
         </label>
         {shortId&&<p>Short navigation and typing tasks share screenshots with this model. Other tasks use your active model.</p>}
-        <textarea className="border border-line rounded-lg p-2" maxLength={450} placeholder="Writing preferences saved on this PC" value={memory} onChange={e=>{setMemory(e.target.value);localStorage.setItem("live-preferences",e.target.value)}}/>
+        <textarea className="border border-line rounded-lg p-2" maxLength={450} placeholder="Session preferences · use Assistant to save encrypted notes" value={memory} onChange={e=>{setMemory(e.target.value)}}/>
         <label><input type="checkbox" checked={include} onChange={e=>setInclude(e.target.checked)}/> Include preferences in planner requests and history</label>
-        <button className="text-left" onClick={()=>{setMemory("");setInclude(false);localStorage.removeItem("live-preferences")}}>Forget saved preferences</button>
+        <button className="text-left" onClick={()=>{setMemory("");setInclude(false);localStorage.removeItem("live-preferences")}}>Clear preferences and legacy local copy</button>
         <p>Allow up to four more windows. Live follows focus between tasks. A connected Live model can see all selected windows in one conversation.</p>
         {!!extra.length&&<label><input type="checkbox" checked={continuity} onChange={e=>setContinuity(e.target.checked)}/> Carry the last three task requests across selected windows. These requests go to the next planner and its run history. Previous screenshots are not attached.</label>}
         <div className="max-h-32 overflow-auto">{windows.filter(w=>w.hwnd!==hwnd).map(w=><label key={w.hwnd} className="block truncate"><input type="checkbox" checked={extra.includes(w.hwnd)} disabled={extra.length>=4&&!extra.includes(w.hwnd)} onChange={e=>{setContinuity(false);setExtra(e.target.checked?[...extra,w.hwnd]:extra.filter(h=>h!==w.hwnd))}}/> {w.appExe} · {w.title}</label>)}</div>
@@ -115,7 +125,7 @@ export function LivePanel({hwnd,busy,byok,windows,current,saveStats}:{saveStats?
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" type="password" autoComplete="off" aria-label="Live API key" value={key} onChange={e=>setKey(e.target.value)} placeholder="API key · session only"/>
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" aria-label="Live model" value={model} onChange={e=>setModel(e.target.value)}/>
     </div>}
-    {!practice && <p className="text-muted">Say “stop task” to interrupt a run and keep listening, or “stop” to end Live. In a supported browser, try “next tab”, “previous tab”, “address bar”, “find on page”, “zoom in”, “zoom out” or “reset zoom”.</p>}
+    {!practice && <p className="text-muted">Try “remind me in 5 minutes to stretch”. Say “stop task” to interrupt a run and keep listening, or “stop” to end Live. In a supported browser, try “next tab”, “previous tab”, “address bar”, “find on page”, “zoom in”, “zoom out” or “reset zoom”.</p>}
     <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} {practice?"No planner or screen sharing in this mode.":"Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrows, Page Up, Page Down, Home and End."}</p>
     <details className="rounded-xl border border-line p-3">
       <summary className="cursor-pointer font-medium">Live timings · {stats.action ? stats.action.last+" ms to first AI action" : stats.navigation ? stats.navigation.last+" ms to navigate" : "waiting for input"}</summary>

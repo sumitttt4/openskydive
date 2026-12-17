@@ -1890,6 +1890,8 @@ pub fn run() {
             agent_bridge::codex_login,
             opencode::opencode_models,
             opencode::team_plan,
+            opencode::parallel_plan,
+            opencode::cancel_plan,
             claude_cli::open_claude_terminal,
             get_settings,
             update_settings,

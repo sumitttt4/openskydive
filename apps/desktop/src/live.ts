@@ -92,6 +92,12 @@ export class LiveSession {
   private target=0
   private extraOff?:()=>void
   private proposal?:{goal:string,id:string,target:number,expires:number,approved:boolean}
+  private idle?:ReturnType<typeof setTimeout>
+  private renew(){
+    clearTimeout(this.idle)
+    if(this.opts.idleMinutes&&!this.closed)
+      this.idle=setTimeout(()=>this.stop("Live ended after inactivity"),this.opts.idleMinutes*60000)
+  }
   private reading=false
   constructor(private report:(message:string)=>void,private ended:(message:string)=>void,private opts:Options={},publish:(stats:Stats)=>void=()=>{}) {this.latency=new Latency(publish);if(opts.arrowsOnly)this.gate=new SpeechGate(6)}
 
@@ -133,6 +139,7 @@ export class LiveSession {
   stop(message="Live ended") {
     if(this.closed) return
     this.closed = true
+    clearTimeout(this.idle)
     this.latency.end()
     this.epoch++
     clearTimeout(this.timer)
@@ -166,7 +173,8 @@ export class LiveSession {
       this.unlisten = await listen<string>("live://closed",e=>{if(e.payload===this.id)this.stop()})
       if(this.closed){this.unlisten();return}
       this.target=hwnd
-      this.id = await invoke<string>("live_begin",{hwnd,arrowsOnly:!!this.opts.arrowsOnly,continuity:!!this.opts.continuity,share:!!key,extra:this.opts.extra??[],streaming:!!this.opts.engine&&this.opts.engine!=="default",look:this.opts.look??null})
+      this.renew()
+      this.id = await invoke<string>("live_begin",{hwnd,localWake:!!this.opts.wake,arrowsOnly:!!this.opts.arrowsOnly,continuity:!!this.opts.continuity,share:!!key,extra:this.opts.extra??[],streaming:!!this.opts.engine&&this.opts.engine!=="default",look:this.opts.look??null})
       if(this.closed){await invoke("live_end",{id:this.id});return}
       this.actionOff=await listen<FirstAction>("agent://first-action",e=>{
         if(!this.closed)this.latency.action(e.payload,performance.now())
@@ -268,6 +276,7 @@ export class LiveSession {
     if(level*level>0.00016){
       const now=performance.now()
       if(now-this.lastLoud>200)this.latency.record("onset",20+lag)
+      if(!this.opts.wake&&this.opts.idleMinutes&&now-this.lastLoud>500)this.renew()
       this.lastLoud=now-lag
     }
     if(level>.013&&performance.now()-this.lastMeter>100){
@@ -295,7 +304,16 @@ export class LiveSession {
       const input=approved?raw:route(raw,this.opts)
       if(this.epoch!==epoch){this.latency.count("skipped");return}
       if(!approved && raw.trim())this.latency.record("speech",performance.now()-start)
+      if(!approved && !this.opts.arrowsOnly && /^remind me in /i.test(input)){
+        const ok=this.opts.reminder?.(input)
+        const message=ok?"Reminder set. Keep OpenSkydive running.":"Try Remind me in 5 minutes to stretch, or use Assistant."
+        this.renew()
+        this.report(message)
+        this.signal("listening",message)
+        return
+      }
       const kind=classify(input)
+      if(kind!=="conversation")this.renew()
       if(kind==="stop"){this.stop();return}
       if(kind==="interrupt"){
         if(this.opts.arrowsOnly)return

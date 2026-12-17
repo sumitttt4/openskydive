@@ -143,7 +143,7 @@ mod win_hooks {
         CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
         SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
         MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
-        WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+        WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
     };
 
     const LLMHF_INJECTED_FLAG: u32 = 0x0000_0001;
@@ -184,12 +184,12 @@ mod win_hooks {
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
             let msg = wparam.0 as u32;
-            if msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
+            if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
                 let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
                 let injected = (info.flags & LLMHF_INJECTED_FLAG) != 0;
                 if !injected {
                     if let Some(state) = GLOBAL_STATE.get() {
-                        let is_click = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN;
+                        let is_click = msg != WM_MOUSEMOVE;
                         state.record_physical_mouse(info.pt.x, info.pt.y, is_click);
                     }
                 }

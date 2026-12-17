@@ -221,3 +221,33 @@ mod beta_probes {
         Ok(())
     }
 }
+
+// A planning thread can produce text only. Closing its future also drops the
+// CLI child (kill_on_drop). It never obtains a desktop input session.
+type Plans = std::collections::HashMap<String,tokio::sync::oneshot::Sender<()>>;
+static PLANS: once_cell::sync::Lazy<std::sync::Mutex<Plans>> =
+    once_cell::sync::Lazy::new(Default::default);
+
+#[tauri::command]
+pub fn cancel_plan(window:tauri::WebviewWindow,id:String)->bool {
+    window.label()=="main" && PLANS.lock().ok().and_then(|mut map|map.remove(&id))
+        .is_some_and(|tx|tx.send(()).is_ok())
+}
+
+#[tauri::command]
+pub async fn parallel_plan(window:tauri::WebviewWindow,id:String,model:String,goal:String)->Result<Vec<String>,String>{
+    if window.label()!="main" || uuid::Uuid::parse_str(&id).is_err(){return Err("Invalid planning request".into());}
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    {
+        let mut map=PLANS.lock().map_err(|_|"Planning unavailable")?;
+        if map.len()>=3 || map.contains_key(&id){return Err("Three plans are already running".into());}
+        map.insert(id.clone(),tx);
+    }
+    let result=tokio::select!{
+        biased;
+        _=rx=>Err("Stopped".into()),
+        response=team_plan(model,goal)=>response,
+    };
+    if let Ok(mut map)=PLANS.lock(){map.remove(&id);}
+    result
+}

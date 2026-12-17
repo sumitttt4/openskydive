@@ -10,6 +10,8 @@ export interface Options{
   engine?:Engine
   speechKey?:string
   extra?:number[]
+  reminder?:(text:string)=>boolean
+  idleMinutes?:number
   wake?:boolean
   natural?:boolean
   memory?:string
@@ -21,6 +23,7 @@ export interface Options{
 export function route(text:string,options:Options){
  const phrase=text.trim().replace(/^task[,.:]\s*/i,"task ")
  if(/^((please )?stop|cancel|end live|stop listening)[.!?]*$/i.test(phrase))return "stop"
+ if(/^(stop|pause|cancel) task[.!?]*$/i.test(phrase))return "stop task"
  const woken=/^(hey )?skydive[,.! ]+/i.test(phrase)
  if(options.wake&&!woken)return ""
  const clean=phrase.replace(/^(hey )?skydive[,.! ]+/i,"").trim()
