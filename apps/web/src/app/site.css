@@ -124,3 +124,5 @@ html{background:#f2f1ed;scroll-behavior:smooth}
 .cmdNote{padding:10px 4px 2px;font-size:12.5px;color:#526375;line-height:1.5}
 .releaseBox .cmdBox{margin:16px 0}
 @media(max-width:940px){.cmdBar{margin-inline:auto}}
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
