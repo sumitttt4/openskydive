@@ -42,19 +42,26 @@
 /* WebView2 135+ uses the native keyboard, type-ahead and top-layer positioning. */
 @supports (appearance: base-select) {
   .osDesktop select, .osDesktop select::picker(select) { appearance: base-select; }
-  .osDesktop select { align-items: center; gap: 10px; }
+  .osDesktop main select {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    padding-inline-end: 34px;
+  }
   .osDesktop select::picker-icon {
     content: "";
     width: 8px;
     height: 8px;
-    flex: none;
-    margin: -4px 3px 0 auto;
+    position: absolute;
+    inset-inline-end: 15px;
+    top: 50%;
+    margin-top: -6px;
     border: solid var(--color-muted);
     border-width: 0 1.5px 1.5px 0;
     transform: rotate(45deg);
   }
   .osDesktop select:open { border-color: var(--color-sky-400); outline: none; }
-  .osDesktop select:open::picker-icon { transform: rotate(225deg); margin-top: 4px; }
+  .osDesktop select:open::picker-icon { transform: rotate(225deg); margin-top: -2px; }
   .osDesktop select::picker(select) {
     background: var(--color-surface);
     color: var(--color-ink);
@@ -63,6 +70,9 @@
     border-radius: 14px;
     margin-block: 6px;
     padding: 5px;
+    width: anchor-size(width);
+    min-width: min(210px, 80vw);
+    max-width: calc(100vw - 28px);
     max-height: min(340px, 44vh);
     overflow-y: auto;
     overscroll-behavior: contain;
