@@ -20,6 +20,7 @@ pub struct KillswitchState {
     pub user_interrupted: AtomicBool,
     live_active: AtomicBool,
     last_esc_ms: AtomicU64,
+    motion_start_ms: AtomicU64,
     last_mouse_x: std::sync::atomic::AtomicI32,
     last_mouse_y: std::sync::atomic::AtomicI32,
 }
@@ -32,6 +33,7 @@ impl KillswitchState {
             user_interrupted: AtomicBool::new(false),
             live_active: AtomicBool::new(false),
             last_esc_ms: AtomicU64::new(0),
+            motion_start_ms: AtomicU64::new(0),
             last_mouse_x: std::sync::atomic::AtomicI32::new(i32::MIN),
             last_mouse_y: std::sync::atomic::AtomicI32::new(i32::MIN),
         })
@@ -110,14 +112,21 @@ impl KillswitchState {
             self.user_interrupted.store(true, Ordering::SeqCst);
             return;
         }
+        self.record_motion(x, y, now_ms(), false);
+    }
+
+    // Measure physical movement over a short interval, not the whole run.
+    // A synthetic move changes the origin but must never clear a real pause.
+    fn record_motion(&self, x: i32, y: i32, now: u64, injected: bool) {
         let px = self.last_mouse_x.load(Ordering::Relaxed);
         let py = self.last_mouse_y.load(Ordering::Relaxed);
-        if px == i32::MIN {
+        if injected || px == i32::MIN || now.saturating_sub(self.motion_start_ms.load(Ordering::Relaxed)) > 350 {
+            self.motion_start_ms.store(now, Ordering::Relaxed);
             self.last_mouse_x.store(x, Ordering::Relaxed);
             self.last_mouse_y.store(y, Ordering::Relaxed);
             return;
         }
-        let dist = (x - px).abs() + (y - py).abs();
+        let dist = x.abs_diff(px).saturating_add(y.abs_diff(py));
         if dist >= 36 {
             self.user_interrupted.store(true, Ordering::SeqCst);
         }
@@ -187,10 +196,11 @@ mod win_hooks {
             if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
                 let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
                 let injected = (info.flags & LLMHF_INJECTED_FLAG) != 0;
-                if !injected {
-                    if let Some(state) = GLOBAL_STATE.get() {
-                        let is_click = msg != WM_MOUSEMOVE;
-                        state.record_physical_mouse(info.pt.x, info.pt.y, is_click);
+                if let Some(state) = GLOBAL_STATE.get() {
+                    if injected && msg == WM_MOUSEMOVE {
+                        state.record_motion(info.pt.x, info.pt.y, now_ms(), true);
+                    } else if !injected {
+                        state.record_physical_mouse(info.pt.x, info.pt.y, msg != WM_MOUSEMOVE);
                     }
                 }
             }
@@ -297,6 +307,24 @@ mod tests {
         // Within 850ms -> kill!
         assert!(ks.record_escape_press(2400));
         assert!(ks.is_killed());
+    }
+
+    #[test]
+    fn drift_and_injected_moves_do_not_accumulate() {
+        let ks = KillswitchState::new();
+        ks.armed.store(true, Ordering::SeqCst);
+        for n in 0..10 {
+            ks.record_motion(n*8, 10, n as u64*200, false);
+        }
+        ks.record_motion(900, 600, 1900, true);
+        ks.record_motion(901, 603, 1910, false);
+        assert!(!ks.is_user_interrupted());
+        ks.record_motion(950, 603, 1940, false);
+        ks.record_motion(300, 400, 1960, true);
+        assert!(ks.is_user_interrupted());
+        ks.clear_pause();
+        ks.record_physical_mouse(300, 400, true);
+        assert!(ks.is_user_interrupted());
     }
 
     #[test]

@@ -46,13 +46,6 @@ export function StageOverlay() {
         ? "#A78BFA"
         : "#38BDF8";
 
-  const modeLabel =
-    stage.mode === "guide" ? "GUIDE · YOUR TURN" : stage.mode === "dry_run"
-      ? "DRY-RUN PREVIEW"
-      : stage.mode === "target_app"
-        ? "TARGET APP"
-        : "DRIVING WINDOWS";
-
   const ptr = stage.pointerNorm;
 
   return (
@@ -65,24 +58,11 @@ export function StageOverlay() {
         }}
       />
 
-      {/* Top-right status HUD */}
-      <div className="fixed top-4 right-4 flex items-center gap-2.5 rounded-full bg-[#090B10]/90 px-3.5 py-2 text-white shadow-2xl border border-white/12 backdrop-blur-md">
-        <span
-          className="h-2 w-2 rounded-full animate-pulse"
-          style={{ backgroundColor: modeColor }}
-        />
-        <span className="font-mono text-[10px] font-semibold tracking-wider uppercase" style={{ color: modeColor }}>
-          {modeLabel}
-        </span>
-        {stage.statusText && (
-          <span className={stage.mode === "guide" ? "max-w-[48vw] break-words text-sm text-white" : "max-w-[260px] truncate text-[12px] text-white/85"}>
-            {stage.statusText}
-          </span>
-        )}
-        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
-          Esc x2 stop
-        </span>
-      </div>
+      {stage.mode==="guide" && stage.statusText && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 max-w-[70vw] rounded-xl bg-black/95 px-4 py-3 text-sm text-white shadow-xl">
+          {stage.statusText}
+        </div>
+      )}
 
       {/* Breadcrumb trail SVG */}
       {stage.recentTrail.length > 1 && (
@@ -111,7 +91,7 @@ export function StageOverlay() {
       {/* Animated companion pointer + target reticle */}
       {ptr && (
         <div
-          className="fixed transition-all duration-200 ease-out"
+          className="fixed"
           style={{
             left: `${ptr[0] / 10}%`,
             top: `${ptr[1] / 10}%`,
@@ -119,6 +99,9 @@ export function StageOverlay() {
           }}
         >
           {look&&<div className="absolute" style={{left:ptr[0]>800?-35:45,top:ptr[1]>800?-40:40}}><Buddy look={look} mood="working"/></div>}
+          <svg aria-hidden="true" className="absolute left-1/2 top-1/2 z-10 drop-shadow-lg" width="26" height="32" viewBox="0 0 26 32">
+            <path d="M2 2 L23 17 L14 18 L19 28 L14 30 L9 20 L3 27 Z" fill="#ff7135" stroke="white" strokeWidth="2" strokeLinejoin="round"/>
+          </svg>
           {/* Pulsing outer ring */}
           <div
             className="h-12 w-12 rounded-full animate-ping opacity-35"
@@ -140,7 +123,7 @@ export function StageOverlay() {
 
           {/* Floating companion action pill */}
           {stage.highlightLabel && (
-            <div className="absolute left-7 top-1 whitespace-nowrap rounded-lg bg-[#090B10]/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-xl border border-white/15">
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#090B10]/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-xl border border-white/15">
               <span className="font-mono text-[10px] mr-1.5" style={{ color: modeColor }}>
                 SKYDIVE
               </span>

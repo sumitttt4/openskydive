@@ -90,9 +90,11 @@ export function SkydiveDashboard({
     return ()=>{closed=true;off?.()};
   },[]);
   const [taskInput, updateTask] = useState("");
+  const [voiceDraft,markVoice]=useState(false);
   const draftRef = useRef("");
   const [previousDraft, restore] = useState("");
   function setTaskInput(value:string) {
+    markVoice(false);
     draftRef.current=value;
     updateTask(value);
     restore("");
@@ -103,6 +105,7 @@ export function SkydiveDashboard({
     discardPlan();
     setFollowUp("");share(false);setAttach(false);setIncludeContext(false);setIncludeNote(false);
     setTaskInput(text.trim());
+    markVoice(true);
     if(old!==text.trim()) restore(old);
   }
   const [status, setStatus] = useState<AgentStatusEvent | null>(null);
@@ -277,7 +280,7 @@ export function SkydiveDashboard({
   const [teamRun,setTeamRun]=useState("");
   const generation=useRef(0);
   const supportsTeam=/^(opencode|claude-cli):/.test(settings.agent.modelSpec);
-  const replies=useReplies(status,liveActive||listening||transcribing||starting)
+  const replies=useReplies(status,liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
   const [background,setBackground]=useState(false)
   useEffect(()=>setBackground(false),[settings.agent.mode,targetHwnd])
   const guide = settings.agent.mode === "guide";
@@ -424,9 +427,11 @@ export function SkydiveDashboard({
     },
   };
 
+  const mainPane=useRef<HTMLElement>(null);
   const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
-  const setup = !workspace.onboarded && (!taskInput || revisit) && !template && !isRunning && !liveActive && !listening && !transcribing;
+  const setup = (revisit || (!workspace.onboarded && !taskInput)) && !template && !isRunning && !liveActive && !listening && !transcribing;
+  useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   return (
     <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
       {/* Sidebar */}
@@ -502,7 +507,7 @@ export function SkydiveDashboard({
       </aside>
 
       {/* Main Content */}
-      <main data-page={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
+      <main ref={mainPane} data-page={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
           <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
             <span>{errorBanner}</span>
@@ -532,9 +537,9 @@ export function SkydiveDashboard({
         {tab === "console" && setup && (
           <section className="firstRun" aria-labelledby="welcomeTitle">
             <header>
-              <div className="sunrise" aria-hidden="true"><img src="/mark.svg" alt=""/></div>
+              <span className="setupLabel">Setup guide</span>
               <h1 id="welcomeTitle">Welcome to OpenSkydive</h1>
-              <p>Control Windows by voice or text. You decide when it can act.</p>
+              <p>Choose your AI to get started. You can set up voice anytime.</p>
             </header>
             <div className="setupSteps">
               <button disabled={starting} onClick={()=>setTab("models")}>
@@ -555,8 +560,8 @@ export function SkydiveDashboard({
             </div>
             <footer>
               <div><strong>{demoMode?"Try it without an account":"Try a guided task"}</strong>
-              <p>{demoMode?"Load a sample for review. Preview previews a click without making it.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
-              <button className="osAction" disabled={starting||planning} onClick={async()=>{
+              <p>{demoMode?"Load a sample for review. Preview shows you where a click would land.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
+              <button className="osLink" disabled={starting||planning} onClick={async()=>{
                     if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
                     const offline=settings.agent.modelSpec.startsWith("demo:");
                     setStarting(true);
@@ -566,11 +571,16 @@ export function SkydiveDashboard({
                       setAttach(false);setIncludeContext(false);setIncludeNote(false);setBackground(false);
                       setTaskInput(offline?"Show me a control in the current window":"Where is the search box?");
                       if(!offline)await refreshWindows();
-                      persist({onboarded:true});
+                      setRevisit(false);persist({onboarded:true});
                     }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
                   }}> {demoMode?"Load offline demo":"Try Guide"}</button>
             </footer>
-            <button className="skipSetup" disabled={starting} onClick={()=>persist({onboarded:true})}>Skip to Mission Control</button>
+            <div className="setupFinish">
+              <span>{demoMode?"Offline demo selected":providerName(settings.agent.modelSpec)+" selected"} · {ready?"Speech ready":"Typing available"}</span>
+              <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
+                {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
+              </button>
+            </div>
           </section>
         )}
         {tab === "console" && !setup && (
@@ -585,7 +595,7 @@ export function SkydiveDashboard({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                {!isRunning && <button className="osLink" onClick={()=>{setRevisit(true);persist({onboarded:false})}}>Setup guide</button>}
+                {!isRunning && <button className="osLink" onClick={()=>{setRevisit(true)}}>Setup guide</button>}
                 {isRunning && (
                   <button
                     type="button"
@@ -721,6 +731,10 @@ export function SkydiveDashboard({
               </div>
 
               <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
+                <button type="button" className="replyToggle" aria-pressed={replies.enabled}
+                  disabled={!replies.available&&!replies.enabled} onClick={()=>replies.toggle(!replies.enabled)}>
+                  {replies.available?replies.enabled?"Voice replies on":"Voice replies off":"No local voice"}
+                </button>
                 {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
                   {[
                     ["Open Chrome", "Open Chrome"],
@@ -874,13 +888,15 @@ export function SkydiveDashboard({
                   </div>
                 )}
 
-                {status && (
-                  <div className="mb-3 rounded-lg bg-subtle px-3 py-2 text-[12px] text-ink-soft">
+                {status && status.phase!=="paused" && (
+                  <div role="status" className="replyBody mb-3 rounded-lg bg-subtle px-3 py-2 text-ink">
                     {status.message}
+                    {status.phase==="completed"&&replies.available&&<button className="osLink block" onClick={replies.play} disabled={replies.busy}>Read aloud</button>}
+                    {replies.error&&<p>{replies.error}</p>}
                   </div>
                 )}
 
-                {steps.length === 0 ? (
+                {steps.length === 0 ? status ? null : (
                   <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-muted">
                     <MessageCircle className="h-6 w-6 mb-2 opacity-40" />
                     <p className="text-[13px]">Waiting for a task</p>
@@ -902,7 +918,7 @@ export function SkydiveDashboard({
                             ) : (
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                             )}
-                            <span className="font-medium truncate">{s.label}</span>
+                            <span className="font-medium break-words min-w-0">{s.label}</span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className="rounded bg-surface border border-line px-1.5 py-0.5 text-[10px] font-medium text-muted">
@@ -1035,7 +1051,7 @@ export function SkydiveDashboard({
         {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
           apply={config => saveAgentSettings({...config, mode:"dry_run"})}
           onboarding={!workspace.onboarded}
-          done={() => setTab("console")}
+          done={() => {setRevisit(false);persist({onboarded:true});setTab("console")}}
         />}
 
         {/* TAB 3: VOICE & AUDIO */}

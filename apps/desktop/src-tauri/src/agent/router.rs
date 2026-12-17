@@ -42,6 +42,7 @@ pub enum LocalAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoutedPlan {
+    Capabilities,
     Local(LocalAction),
     NearbyControl {
         control_name: String,
@@ -303,6 +304,16 @@ pub fn normalize_input(raw: &str) -> String {
         .trim()
         .replace(['\u{201C}', '\u{201D}'], "\"")
         .replace(['\u{2018}', '\u{2019}'], "'");
+    // Only repair a greeting or a repeated launch verb for a known, standalone app.
+    static SPOKEN_OPEN: Lazy<Regex> = Lazy::new(|| Regex::new(
+        r"(?i)^(?:(?:hi|hello|hey)[,.! ]+)?(?:please +)?open +(?:my +)?(?:open +)?(?P<app>[a-z]+(?: +[a-z]+){0,2})[.!]*$"
+    ).unwrap());
+    if let Some(caps) = SPOKEN_OPEN.captures(&clean) {
+        let app = &caps["app"];
+        if known_alias(app).is_some() {
+            return format!("Open {app}");
+        }
+    }
     let stripped = POLITE_LEAD_RE.replace(&clean, "");
     let stripped = stripped.trim().trim_end_matches(['.', '!', '?']).trim();
     TRAILING_POLITE_RE.replace(stripped, "").trim().to_string()
@@ -510,6 +521,17 @@ pub fn route_request(raw: &str, mode: AgentMode, sensitive_apps: &[String]) -> R
             plan: RoutedPlan::Blocked {
                 reason: "Skipped because the request says not to perform that action.".into(),
             },
+            normalized_input: norm,
+        };
+    }
+
+    static HELP: Lazy<Regex> = Lazy::new(|| Regex::new(
+        r"(?i)^(?:(?:hi|hey|hello|uh|um)[ ,.?!]+)*(?:what can you do(?: for me)?|how can you help(?: me)?|what are your capabilities)$"
+    ).unwrap());
+    if HELP.is_match(&norm) {
+        return RouteDecision {
+            strategy: ExecutionStrategy::LocalCommand,
+            plan: RoutedPlan::Capabilities,
             normalized_input: norm,
         };
     }
@@ -805,6 +827,23 @@ mod tests {
             "cmd.exe".into(),
             "keepass.exe".into(),
         ]
+    }
+
+    #[test]
+    fn help_is_local_only_for_standalone_questions() {
+        assert_eq!(route_request("Hi, uh what can you do for me?",AgentMode::Drive,&defaults()).plan, RoutedPlan::Capabilities);
+        assert_ne!(route_request("What can you do with this file?",AgentMode::Drive,&defaults()).plan, RoutedPlan::Capabilities);
+    }
+
+    #[test]
+    fn spoken_chrome_restarts_are_local_but_compound_tasks_are_preserved() {
+        for phrase in ["Hi. Open my open Chrome.", "Hi, open my Chrome", "Open open Chrome"] {
+            assert_eq!(route_request(phrase,AgentMode::Drive,&defaults()).plan,
+                route_request("Open Chrome",AgentMode::Drive,&defaults()).plan);
+        }
+        for phrase in ["Hi. Don't open Chrome", "Hi. Open Chrome and search for shoes", "Hi. Open Chrome settings"] {
+            assert_ne!(normalize_input(phrase), "Open Chrome");
+        }
     }
 
     #[test]

@@ -291,9 +291,12 @@ pub fn resolve_in_list(spoken: &str, apps: &[InstalledApplication]) -> AppLookup
 
 /// Resolves a spoken application name using the cached Windows discovery index.
 pub fn resolve_app(spoken: &str) -> AppLookup {
+    // A cold lookup has already scanned the machine. Only refresh an older cache miss.
+    let cached = APP_CACHE.lock().is_ok_and(|cache| cache.refreshed_at
+        .is_some_and(|at| at.elapsed() < CACHE_TTL && !cache.entries.is_empty()));
     let apps = discover_installed_apps(false);
     match resolve_in_list(spoken, &apps) {
-        AppLookup::NotFound => {
+        AppLookup::NotFound if cached => {
             // Retry once with a fresh scan in case the app was just installed.
             let fresh = discover_installed_apps(true);
             resolve_in_list(spoken, &fresh)
@@ -532,6 +535,7 @@ pub async fn launch_or_focus_app(
     let started = Instant::now();
     let expected_exe = app.executable_name.as_deref().unwrap_or("");
 
+    if cancelled() { anyhow::bail!("Stopped before opening the application."); }
     // 1. Check if an instance is already running (visible or minimized).
     if !expected_exe.is_empty() {
         #[cfg(target_os = "windows")]

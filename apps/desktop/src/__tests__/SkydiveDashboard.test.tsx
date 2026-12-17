@@ -92,3 +92,13 @@ it("keeps first launch separate from task execution and remembers dismissal",asy
   await screen.findByLabelText("Task");
   expect(screen.queryByText("Welcome to OpenSkydive")).toBeNull();
 });
+
+it("reopening the guide preserves completion across restart",async()=>{
+  const first=render(<App/>)
+  fireEvent.click(await screen.findByText("Skip to Mission Control"))
+  fireEvent.click(await screen.findByText("Setup guide"))
+  expect(await screen.findByText("Back to Mission Control")).toBeTruthy()
+  first.unmount()
+  render(<App/>)
+  expect(await screen.findByLabelText("Task")).toBeTruthy()
+})

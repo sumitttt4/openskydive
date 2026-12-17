@@ -313,6 +313,7 @@ async fn run_loop(
     let mut recent_mutating: Vec<String> = Vec::new();
     let mut consecutive_unchanged: u32 = 0;
     let mut feedback: Vec<String> = Vec::new();
+    let mut spoken_reply = String::new();
     let mut notes: Vec<String> = Vec::new();
     let mut trail: Vec<(f64, f64)> = Vec::new();
     let mut step_index: u32 = 0;
@@ -363,6 +364,11 @@ async fn run_loop(
         metrics.strategy = format!("{:?}", decision.strategy).to_lowercase();
 
         match decision.plan {
+            RoutedPlan::Capabilities => {
+                final_status = "completed".into();
+                final_summary = "I can open apps, find controls and guide you through a task. Try “Open Chrome” in Control desktop, or choose Preview only to see a plan without clicking.".into();
+                handled_locally = true;
+            }
             RoutedPlan::Blocked { reason } => {
                 final_status = "completed".into();
                 final_summary = reason;
@@ -645,7 +651,9 @@ async fn run_loop(
         None
     };
 
-    'turns: for turn in 1..=max_turns {
+    let mut turn = 0;
+    'turns: while turn < max_turns {
+        turn += 1;
         if handled_locally {
             break;
         }
@@ -658,7 +666,7 @@ async fn run_loop(
         }
 
         // Wait if paused by physical mouse/keyboard touch.
-        while runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
+        if runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
             let _ = app.emit(
                 "agent://status",
                 AgentStatusEvent {
@@ -669,14 +677,16 @@ async fn run_loop(
                     model_spec: req.provider.model_spec.clone(),
                     turn,
                     max_turns,
-                    message: "Paused because you moved the mouse or typed. Click Resume or press Esc twice to stop.".into(),
+                    message: "Paused for your input. Resume when ready, or press Esc twice to stop.".into(),
                     app_exe: last_app_exe.clone(),
                     is_elevated: false,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     confirm: None,
                 },
             );
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            while runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
         }
         if runtime.cancelled() {
             final_status = "killed".into();
@@ -813,7 +823,7 @@ async fn run_loop(
                 phase: "planning".into(),
                 pointer_norm: trail.last().copied(),
                 highlight_label: Some(format!("Planning turn {turn}/{max_turns}...")),
-                status_text: format!("{} - {}", req.provider.model_spec, req.task),
+                status_text: String::new(),
                 recent_trail: trail.clone(),
             },
         );
@@ -899,6 +909,12 @@ async fn run_loop(
         let mut commands_this_turn = 0u32;
 
         loop {
+            if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() && commands_this_turn == 0 {
+                // No action was dispatched. Resume from a fresh observation without losing a turn.
+                turn -= 1;
+                stream_handle.abort();
+                continue 'turns;
+            }
             let chunk = match tokio::time::timeout(std::time::Duration::from_millis(150), rx.recv()).await {
                 Ok(value) => value,
                 Err(_) if !runtime.cancelled() => continue,
@@ -1113,7 +1129,7 @@ async fn run_loop(
                                     phase: if dry_run { "dry_run" } else { "acting" }.into(),
                                     pointer_norm: Some((tx_n, ty_n)),
                                     highlight_label: Some(cmd.short_label()),
-                                    status_text: req.task.clone(),
+                                    status_text: String::new(),
                                     recent_trail: trail.clone(),
                                 },
                             );
@@ -1125,6 +1141,7 @@ async fn run_loop(
                                 notes.push(text.clone());
                             }
                             AgentCommand::Say { text } => {
+                                spoken_reply.clone_from(text);
                                 let _ = app.emit(
                                     "agent://status",
                                     AgentStatusEvent {
@@ -1190,6 +1207,13 @@ async fn run_loop(
                         match exec {
                             Ok(outcome) => {
                                 metrics.execution_ms += outcome.dispatch_ms;
+                                if !outcome.dry_run && matches!(&cmd, AgentCommand::Click { .. } | AgentCommand::DoubleClick { .. }) {
+                                    let _ = app.emit("agent://stage", StageOverlayEvent {
+                                        visible: true, mode: req.mode, phase: "clicked".into(),
+                                        pointer_norm: cmd.target_point(), highlight_label: Some("Clicked".into()),
+                                        status_text: String::new(), recent_trail: trail.clone(),
+                                    });
+                                }
                                 if first_action && cmd.is_mutating() && !dry_run && !outcome.dry_run {
                                     first_action = false;
                                     let _ = app.emit_to("main", "agent://first-action", serde_json::json!({
@@ -1388,6 +1412,11 @@ async fn run_loop(
     metrics.total_ms = elapsed_ms;
     let _ = app.emit("agent://metrics", &metrics);
 
+    // Keep the spoken answer in the timeline and history, even with a generic Done label.
+    if final_status == "completed" && !spoken_reply.trim().is_empty() && !guide && !final_summary.contains(&spoken_reply) {
+        final_summary = format!("{spoken_reply}\n{final_summary}");
+    }
+
     // Persist run history in SQLite.
     let _ = storage.insert_agent_run(&AgentRunRecord {
         id: run_id.clone(),
@@ -1422,7 +1451,9 @@ async fn run_loop(
 
     if background { return; }
     // Keep the final Dry-Run preview visible briefly, then hide the stage overlay.
-    tokio::time::sleep(std::time::Duration::from_millis(if guide { 6500 } else { 1200 })).await;
+    if !handled_locally && !runtime.cancelled() && (guide || dry_run) {
+        tokio::time::sleep(std::time::Duration::from_millis(if guide { 6500 } else { 1200 })).await;
+    }
     if runtime.running.load(Ordering::SeqCst) { return; }
     let _ = app.emit(
         "agent://stage",
