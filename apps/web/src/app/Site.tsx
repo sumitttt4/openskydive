@@ -162,9 +162,9 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
             id: "ps",
             label: beta ? "PowerShell (Beta)" : "PowerShell",
             prompt: "PS>",
-            cmd: `$f="$env:TEMP\\OpenSkydive-setup.exe"; curl.exe -fLo $f "${exeUrl}"; if ($?) { Get-FileHash $f; Start-Process $f }`,
+            cmd: `$f="$env:TEMP\\OpenSkydive-setup.exe"; curl.exe -fLo $f "${exeUrl}"; if ($?) { Get-FileHash $f${beta ? "" : "; Start-Process $f"} }`,
             note: beta
-              ? "Unsigned beta for isolated testing. Prints SHA-256 before launching; respect Windows warnings."
+              ? "Unsigned preview. Compare the printed SHA-256 with the published checksum. Respect Windows warnings."
               : "Downloads the Windows x64 setup EXE, prints its SHA-256 hash, and launches the installer.",
           },
           ...(msi
@@ -173,8 +173,8 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
                   id: "msi",
                   label: "MSI",
                   prompt: "PS>",
-                  cmd: `$f="$env:TEMP\\OpenSkydive.msi"; curl.exe -fLo $f "${msiUrl}"; if ($?) { Get-FileHash $f; msiexec /i $f }`,
-                  note: "Downloads the Windows Installer (.msi), prints its SHA-256 hash, and opens Windows Installer.",
+                  cmd: `$f="$env:TEMP\\OpenSkydive.msi"; curl.exe -fLo $f "${msiUrl}"; if ($?) { Get-FileHash $f${beta ? "" : "; msiexec /i $f"} }`,
+                  note: beta ? "Downloads the unsigned MSI and prints its SHA-256 without launching it." : "Downloads the Windows Installer (.msi), prints its SHA-256 hash, and opens Windows Installer.",
                 },
               ]
             : []),
