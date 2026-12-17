@@ -302,8 +302,32 @@ pub fn resolve_app(spoken: &str) -> AppLookup {
     }
 }
 
-/// Validates that a launch target is safe (no arbitrary shell commands or script files).
+/// Validates that a launch target is safe (never launches shells, script hosts, or system admin binaries).
 pub fn is_safe_launch_target(target: &str) -> bool {
+    const HARD_BLOCKED_EXES: &[&str] = &[
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+        "regedit.exe",
+        "bcdedit.exe",
+        "diskpart.exe",
+        "shutdown.exe",
+        "schtasks.exe",
+        "certutil.exe",
+        "bitsadmin.exe",
+        "msiexec.exe",
+    ];
+    const HARD_BLOCKED_LNK_NAMES: &[&str] = &[
+        "command prompt",
+        "powershell",
+        "registry editor",
+        "windows terminal",
+    ];
     let trimmed = target.trim();
     if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
         return false;
@@ -313,7 +337,16 @@ pub fn is_safe_launch_target(target: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase());
-    matches!(ext.as_deref(), Some("exe" | "lnk"))
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_deref() {
+        Some("exe") => !HARD_BLOCKED_EXES.iter().any(|b| *b == file_name),
+        Some("lnk") => !HARD_BLOCKED_LNK_NAMES.iter().any(|b| file_name.contains(b)),
+        _ => false,
+    }
 }
 
 /// Validates an outbound browser URL (strictly `https://` or `http://`, no credentials).
@@ -980,6 +1013,10 @@ mod tests {
         assert!(is_safe_launch_target("C:\\Program Files\\Google\\Chrome\\chrome.exe"));
         assert!(is_safe_launch_target("C:\\Users\\Me\\Chrome.lnk"));
         assert!(!is_safe_launch_target("cmd.exe /c dir"));
+        assert!(!is_safe_launch_target("C:\\Windows\\System32\\cmd.exe"));
+        assert!(!is_safe_launch_target("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+        assert!(!is_safe_launch_target("C:\\Users\\Me\\Start Menu\\Command Prompt.lnk"));
+        assert!(!is_safe_launch_target("C:\\Users\\Me\\Start Menu\\Windows PowerShell.lnk"));
         assert!(!is_safe_launch_target("C:\\temp\\script.ps1"));
         assert!(!is_safe_launch_target("C:\\temp\\run.bat"));
 

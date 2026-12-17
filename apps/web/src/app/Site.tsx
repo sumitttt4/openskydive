@@ -126,7 +126,7 @@ const groups=[
   ["Product",["Windows download","/download"],["Interactive demo","/#demo"],["Providers","/providers"],["Workflows","/workflows"]],
   ["Learn",["Documentation","/docs"],["Getting started","/docs/getting-started"],["Blog","/blog"],["FAQ","/#faq"]],
   ["Project",["GitHub ↗",repo],["Release notes ↗",repo+"/releases"],["Report an issue ↗",repo+"/issues/new"],["RSS feed","/feed.xml"]],
-  ["Trust",["Privacy","/privacy"],["Security","/security"],["Apache 2.0 ↗",repo+"/blob/main/LICENSE"]]
+  ["Trust",["Privacy","/privacy"],["Terms","/terms"],["Security","/security"],["Apache 2.0 ↗",repo+"/blob/main/LICENSE"]]
 ] as const;
 export function Footer(){
   return <footer>

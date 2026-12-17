@@ -1,6 +1,6 @@
 # Windows security and privacy
 
-Review [what the app accesses](https://openskydive.live/privacy) before connecting an account. In Mission Control, open **Safety & Hooks** to check your current capture scope and speech settings. For a first run use the scripted demo with a blank document.
+Review [what the app accesses](https://openskydive.live/privacy) and the [terms of use](https://openskydive.live/terms) before connecting an account. In Mission Control, open **Safety & privacy** to check your current capture scope and speech settings. For a first run use the scripted demo with a blank document.
 
 ## Report a concern
 
