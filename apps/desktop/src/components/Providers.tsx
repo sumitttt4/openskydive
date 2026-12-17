@@ -1,3 +1,6 @@
+import { providerProblem } from "./providerFeedback";
+import { AlertCircle, CheckCircle2, Info } from "lucide-react";
+
 import { useState, useEffect, useRef } from "react";
 import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, MessageCircle, Terminal, AudioLines, Unplug, X } from "lucide-react";
 import { api, isTauriRuntime } from "../tauriApi";
@@ -85,13 +88,24 @@ export function validateAccount(a:Account) {
   return "";
 }
 
+type Tone = "info" | "success" | "error";
+function Feedback({tone, text}:{tone:Tone; text:string}) {
+  const Icon = tone==="success" ? CheckCircle2 : tone==="error" ? AlertCircle : Info;
+  return <div className="providerFeedback" data-tone={tone} role={tone==="error"?"alert":"status"}>
+    <Icon aria-hidden="true" size={16}/><span>{text}</span>
+  </div>;
+}
+
 type Props = { current:ProviderConfig; busy:boolean; apply:(config:ProviderConfig)=>Promise<void>; done:()=>void; onboarding:boolean };
 export function Providers({current,busy,apply,done,onboarding}:Props) {
   const [{rows,active},setList]=useState(()=>loadAccounts(current));
   const [query,search]=useState("");
   const [draft,edit]=useState<Account|null>(null);
   const [pending,wait]=useState(false);
-  const [message,report]=useState("");
+  const [message,setMessage]=useState("");
+  const [tone,setTone]=useState<Tone>("info");
+  function report(text:string, level:Tone="info"){setMessage(text);setTone(level)}
+  function fail(reason:unknown){report(providerProblem(reason),"error")}
   const [free,setFree]=useState<string[]>([]);
   const [tested,test]=useState(false);
   const [signing,setSigning]=useState(false);
@@ -140,7 +154,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       if(!active)return;
       setModels(items);
       if(!items.length)setCatalogError("No eligible models were returned. Check plan access.");
-    }).catch(err=>{if(active)setCatalogError(String(err))}).finally(()=>{if(active)setFinding(false)});
+    }).catch(err=>{if(active)setCatalogError(providerProblem(err))}).finally(()=>{if(active)setFinding(false)});
     return ()=>{active=false};
   },[ref,isChat,refresh]);
   const [link,setLink]=useState("");
@@ -149,7 +163,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     setLink("");
     if(!draft || !isTauriRuntime()){report("Open the Windows app to sign in. This preview does not connect accounts.");return;}
     if(!draft.name.trim()||rows.some(a=>a.id!==draft.id&&a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){
-      report("Enter a unique account name first.");return;
+      report("Enter a unique account name first.","error");return;
     }
     const n=++attempt.current;
     initial.current=n;setSigning(true);report("");test(false);
@@ -164,16 +178,16 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       setList({rows:next,active});
       localStorage.setItem(key,JSON.stringify({rows:next.map(clean),active}));
       reload(v=>v+1);
-      report(isChat?"Signed in. Choose an available model.":"OpenRouter connected. Save to use this account.");
-    }catch(e){if(n===attempt.current)report(String(e))}
+      report(isChat?"Signed in. Choose a model.":"OpenRouter connected. Save to use this account.","success");
+    }catch(e){if(n===attempt.current)fail(e)}
     finally{if(n===attempt.current){initial.current=null;setLink("");setSigning(false)}}
   }
   async function cancel(){
     ++attempt.current;initial.current=null;setLink("");
-    try{await api.cancelSignIn();report("Sign-in cancelled.")}catch(err){report(String(err))}
+    try{await api.cancelSignIn();report("Sign-in cancelled.")}catch(err){fail(err)}
     finally{setSigning(false)}
   }
-  function usage(){if(isTauriRuntime())void api.manageUsage().catch(e=>report(String(e)))}
+  function usage(){if(isTauriRuntime())void api.manageUsage().catch(e=>fail(e))}
 
   function openChat() {
     open(rows.find(a=>vendor(a.modelSpec)==="chatgpt") ?? {
@@ -199,7 +213,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       open(null);
       localStorage.setItem(key,JSON.stringify({rows:next.map(clean),active:selection.id}));
       for(const a of removed) await api.forgetSignIn(a.apiKey);
-    } catch(e) { report(String(e)); } finally { wait(false); }
+    } catch(e) { fail(e); } finally { wait(false); }
   }
   const selected=rows.find(a=>a.id===active) ?? demo;
   function choose(a:Account) {
@@ -209,23 +223,23 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   async function check() {
     if(!draft) return;
     const error=validateAccount(draft);
-    if(error){report(error);return;}
-    wait(true);
+    if(error){report(error,"error");return;}
+    wait(true);test(false);report("Checking connection…");
     try {
       const {modelSpec,baseUrl,apiKey}=draft;
-      const result=await api.agentTestProvider({modelSpec,baseUrl,apiKey});
-      report(isTauriRuntime()?result:"Browser preview only. Use the Windows app to test the connection.");
+      await api.agentTestProvider({modelSpec,baseUrl,apiKey});
+      report(isTauriRuntime()?"Connected successfully":"Browser preview only. Use the Windows app to test the connection.",isTauriRuntime()?"success":"info");
       test(isTauriRuntime());
-    } catch(e){report(String(e));test(false)} finally{wait(false)}
+    } catch(e){fail(e);test(false)} finally{wait(false)}
   }
   useEffect(()=>{
     if(kind!=="codex" || !isTauriRuntime() || !installed.includes("codex")) return;
     let active=true;
     const refresh=async()=>{
       try {
-        const result=await api.agentTestProvider({modelSpec:"codex:codex",baseUrl:"",apiKey:""});
-        if(active){report(result);test(true)}
-      } catch(e){if(active){test(false);report(String(e))}}
+        await api.agentTestProvider({modelSpec:"codex:codex",baseUrl:"",apiKey:""});
+        if(active){report("Connected successfully","success");test(true)}
+      } catch(e){if(active){test(false);fail(e)}}
     };
     void refresh();
     window.addEventListener("focus",refresh);
@@ -243,15 +257,15 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       report("Testing "+id+"…");
       await api.agentTestProvider({modelSpec:account.modelSpec,apiKey:"",baseUrl:""});
       await commit([...rows,account],account);
-    }catch(e){report(String(e))}
+    }catch(e){fail(e)}
     finally{wait(false)}
   }
   const matches=(...s:string[])=>s.join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const filtered=rows.filter(a=>matches(a.name,a.modelSpec,providerName(a.modelSpec)));
   const available=choices.filter(c=>(c[0]!=="codex" || installed.includes("codex")) && matches(...c));
   return <section className="providerPage">
-    <div className="eyeline">OpenSkydive / Settings</div>
-    <div className="pLine"><h1>Providers</h1>
+
+    <div className="pLine"><div><h1>Providers</h1><p>Choose the AI for voice and typed tasks.</p></div>
       <button className="osAction" disabled={busy||pending} onClick={()=>open({id:crypto.randomUUID(),name:"",modelSpec:"openai-compatible:",baseUrl:"",apiKey:""})}><Plus size={15}/> Add provider</button>
     </div>
     {onboarding && <div className="authCard">
@@ -283,7 +297,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         <p>Requires the native OpenCode CLI. Tests the first available free model and sets it as your default in Dry-Run. Tasks and visible control labels go to the remote model.</p>
         <button className="osLink" disabled={busy||pending||signing} onClick={quickOpenCode}>Set up OpenCode Free</button>
       </div>}
-    {message&&!draft&&<p role="status">{message}</p>}
+    {message&&!draft&&<Feedback text={message} tone={tone}/>}
     {onboarding && <button className="finish" onClick={done}>Continue with {selected.name} <ArrowRight size={15}/></button>}
     <div className="pLine listTitle"><h2>{rows.length?"Saved accounts":"Choose a provider"}</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
     {rows.length>0 && <div className="pBox">
@@ -319,7 +333,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           <button className="osLink" disabled={pending||busy} onClick={async()=>{
             test(false);
             try{await api.codexLogin();report("Finish ChatGPT sign-in in the browser and test again.")}
-            catch(e){report(String(e))}
+            catch(e){fail(e)}
           }}>Sign in through Codex ↗</button></>}
         </>:<>
           <label>Installed agent<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}>
@@ -334,7 +348,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         <p>Install the native claude.exe on PATH. Sign in inside Claude Code to use it directly. This opens a separate terminal and does not connect your subscription to desktop automation.</p>
         <button className="osLink" disabled={busy||pending} onClick={async()=>{
           try {await api.openClaudeTerminal();report("Terminal launched. Sign in there if prompted.")}
-          catch(e){report(String(e))}
+          catch(e){fail(e)}
         }}>Open Claude Code ↗</button>
         <strong>Automated desktop tasks</strong>
         <p>Set ANTHROPIC_API_KEY in your Windows user environment, then restart OpenSkydive. Testing and tasks incur API usage. The planner receives task text and accessibility labels without screenshots. For vision, choose Claude in Providers.</p>
@@ -358,7 +372,8 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         </div>
         {isChat&&!ref&&!signing&&<button className="apiAlternative" onClick={()=>open({...draft,modelSpec:"openai:gpt-4o",name:"OpenAI API",apiKey:"",baseUrl:"https://api.openai.com/v1"})}>Use an OpenAI API key instead · billed separately</button>}
       </div>}
-      <fieldset hidden={isChat&&!ref&&!message&&!!draft.name&& !rows.some(a=>a.id!==draft.id&&a.name===draft.name)} disabled={pending||busy||signing}>
+      {message&&!(isChat&&catalogError&&tone==="success")&&<Feedback text={message} tone={tone}/>}
+      <fieldset hidden={isChat&&!ref&&!!draft.name&& !rows.some(a=>a.id!==draft.id&&a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())} disabled={pending||busy||signing}>
         <label>Account name<input maxLength={60} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
         {!bridge&&!isChat&&kind!=="opencode"&&kind!=="claude-cli"&&(!fixed(vendor(draft.modelSpec))||vendor(draft.modelSpec)==="openai") && <label>Server URL<input placeholder="https://example.com/v1" value={draft.baseUrl} onChange={e=>change({baseUrl:e.target.value.trim()})}/></label>}
         {bridge?null:kind==="claude-cli" ? <label>Claude model
@@ -372,7 +387,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
               const ids=await api.openCodeModels();
               setFree(ids);
               change({modelSpec:"opencode:"+(ids.includes(model(draft.modelSpec))?model(draft.modelSpec):ids[0] || "")});
-            } catch(e){setFree([]); report(String(e));} finally {wait(false)}
+            } catch(e){setFree([]); fail(e);} finally {wait(false)}
           }}>{free.length?"Refresh free models":"Connect OpenCode"}</button>
           <label>Free model<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"opencode:"+e.target.value})}>
             {!free.includes(model(draft.modelSpec))&&<option value={model(draft.modelSpec)}>{model(draft.modelSpec)||"Connect to discover models"}</option>}
@@ -382,7 +397,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         </> : isChat ? ref && <>
           <div className="pLine modelLine"><strong>Models</strong><button className="osLink" disabled={finding} onClick={()=>reload(n=>n+1)}>Refresh</button></div>
           {finding&&<p>Loading models…</p>}
-          {catalogError&&<p role="alert">{catalogError}</p>}
+          {catalogError&&<Feedback tone="error" text={catalogError}/>}
           {models.length>0&&<>
             <input aria-label="Search models" type="search" placeholder="Search models" value={filter} onChange={e=>setFilter(e.target.value)}/>
             <div className="modelChoice">{models.filter(m=>(m.label+" "+m.id).toLowerCase().includes(filter.toLowerCase())).map(m=>
@@ -399,13 +414,13 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           {!fixed(kind)&&<p>Choose a model that accepts images and streams Chat Completions. Model discovery alone can't verify vision support.</p>}
         </>}
         {ref&&<p>Credentials are encrypted on this PC. Removing the account deletes local credentials. Revoke remote access in your provider settings.</p>}
-        {message&&<p role="status" className={tested?"ok":""}>{message}</p>}
+
         <div className="pLine">
           <button className="osLink" onClick={check}>{tested?<Check size={14}/>:null}{kind==="claude-cli"?"Test connection · API billing":"Test connection"}</button>
           <button className="osAction" disabled={((bridge||kind==="opencode"||kind==="claude-cli")&&!tested)||isChat&&(!ref||!models.some(m=>m.id===model(draft.modelSpec)))} onClick={()=>{
             const error=validateAccount(draft);
-            if(error){report(error);return;}
-            if(rows.some(a=>a.id!==draft.id && a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){report("Choose a unique account name.");return;}
+            if(error){report(error,"error");return;}
+            if(rows.some(a=>a.id!==draft.id && a.name.trim().toLowerCase()===draft.name.trim().toLowerCase())){report("Choose a unique account name.","error");return;}
             void commit([...rows.filter(a=>a.id!==draft.id),draft],draft);
           }}>Save as default</button>
         </div>

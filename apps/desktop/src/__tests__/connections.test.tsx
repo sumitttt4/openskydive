@@ -65,3 +65,13 @@ it("uses browser sign-in from onboarding without a Codex installation",async()=>
   expect(login).toHaveBeenCalledWith("chatgpt",undefined,false,expect.any(Function));
   expect(codex).not.toHaveBeenCalled();
 });
+
+it("keeps provider error payloads out of the dialog",async()=>{
+  setup();
+  vi.spyOn(runtime.api,"signIn").mockRejectedValue(new Error("HTTP 429 <html>private url and internal details</html>"));
+  click("ChatGPT");click("Continue with ChatGPT");
+  const alert=await screen.findByRole("alert",{hidden:true});
+  expect(alert.textContent).toContain("Usage limit");
+  expect(document.body.textContent).not.toContain("internal details");
+  expect(screen.getByText("Continue with ChatGPT")).toBeTruthy();
+});

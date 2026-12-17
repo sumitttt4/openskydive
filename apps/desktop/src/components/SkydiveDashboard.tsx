@@ -10,7 +10,7 @@ import {LivePanel} from "./LivePanel"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  LayoutDashboard,
+  LayoutDashboard, ScanEye, Compass, MousePointer2, ChevronDown, Search,
   AlertTriangle,
   AppWindow,
   Camera,
@@ -51,6 +51,8 @@ type TabId = "assistant" | "diagnostics" | "console" | "models" | "voice" | "saf
 
 import { Providers, providerName } from "./Providers";
 import "./providers.css";
+import "./pickers.css";
+import "./workspace.css";
 
 interface Props {
   settings: AppSettings;
@@ -145,6 +147,7 @@ export function SkydiveDashboard({
       await api.startManualRecording();
     }catch(e){setErrorBanner(String(e))}
   }
+  const [downloadIssue, setDownloadIssue] = useState<{id:string;reason:string}|null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
 
@@ -366,26 +369,26 @@ export function SkydiveDashboard({
     onSettingsChanged(saved);
   };
 
-  const modeMeta: Record<AgentMode, { label: string; desc: string; dot: string }> = {
+  const modeMeta: Record<AgentMode, { label: string; desc: string; icon: typeof AppWindow }> = {
     dry_run: {
       label: "Dry-Run",
-      desc: "Plans & draws live screen overlays; clicks nothing",
-      dot: "bg-amber-400",
+      desc: "Preview without clicking",
+      icon: ScanEye,
     },
     guide: {
       label: "Guide",
-      desc: "Shows one step in a selected window. You click and type.",
-      dot: "bg-teal-400",
+      desc: "Get a hint, then act",
+      icon: Compass,
     },
     drive: {
       label: "Drive",
-      desc: "Live Windows mouse & keyboard with safety gate",
-      dot: "bg-sky-400",
+      desc: "Control the desktop",
+      icon: MousePointer2,
     },
     target_app: {
       label: "Target App",
-      desc: "Controls one window. Input stops when focus changes.",
-      dot: "bg-violet-400",
+      desc: "Control one window",
+      icon: AppWindow,
     },
   };
 
@@ -422,7 +425,7 @@ export function SkydiveDashboard({
             </button>
           </div>
 
-          <input type="search" aria-label="Search settings" className="settingsFilter" value={settingsFilter} onChange={e=>filterSettings(e.target.value)} placeholder="Search settings…"/>
+          <div className="navSearch"><Search aria-hidden="true" size={15}/><input type="search" aria-label="Search settings" className="settingsFilter" value={settingsFilter} onChange={e=>filterSettings(e.target.value)} placeholder="Search settings…"/></div>
           <nav className="space-y-1">
             {(
               [
@@ -466,7 +469,7 @@ export function SkydiveDashboard({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 overflow-y-auto p-6">
+      <main data-page={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
           <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
             <span>{errorBanner}</span>
@@ -538,17 +541,18 @@ export function SkydiveDashboard({
           </section>
         )}
         {tab === "console" && !setup && (
-          <div className="max-w-5xl mx-auto space-y-5">
+          <div className="mission max-w-5xl mx-auto space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-[26px] leading-tight">
                   Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  Speak or type a task. Start with a preview.
+                  Choose how much control to give OpenSkydive.
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {!isRunning && <button className="osLink" onClick={()=>{setRevisit(true);persist({onboarded:false})}}>Setup guide</button>}
                 {isRunning && (
                   <button
                     type="button"
@@ -573,7 +577,7 @@ export function SkydiveDashboard({
               }}>{taskInput?"Replace draft":"Load draft"} in Dry-Run</button>
               <button className="osLink" onClick={()=>offer(null)}>Dismiss</button>
             </section>}
-            <button className="text-xs text-muted hover:text-ink" onClick={()=>{setRevisit(true);persist({onboarded:false})}}>Setup guide</button>
+
 
             {/* Mode Switcher */}
             <div className="modePicker" role="group" aria-label="Control mode">
@@ -586,14 +590,14 @@ export function SkydiveDashboard({
                     type="button"
                     disabled={isRunning || starting || (settings.agent.modelSpec.split(":")[0] === "demo" && m !== "dry_run" && m !== "target_app")}
                     onClick={() => saveAgentSettings({ mode: m })}
-                    className={`text-left rounded-xl border p-3.5 transition-all ${
+                    className={`text-left rounded-xl border p-3.5 transition-colors ${
                       active
                         ? "border-sky-400/60 bg-sky-500/8 shadow-sm"
                         : "border-line bg-surface hover:border-line-strong"
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <span className="modeIndicator" />
+                      <info.icon size={17} aria-hidden="true"/>
                       <span className="text-[13px] font-semibold">{info.label}</span>
                     </div>
                     <p className="text-[11px] text-muted mt-1 leading-snug">{info.desc}</p>
@@ -603,22 +607,24 @@ export function SkydiveDashboard({
             </div>
 
             {/* Both window modes use isolated capture. */}
-            {scoped && <p className="text-xs text-muted">Only the selected window is captured. Its contents may go to your provider. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
+            {scoped && <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider may receive this window’s contents. Changing focus stops input. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
             {scoped && (
-              <div className="rounded-xl border border-line bg-surface p-3 flex items-center gap-3">
-                <AppWindow className="h-4 w-4 text-violet-400 shrink-0" />
+              <div className="windowPicker">
+                <div className="pickerField">
+                <AppWindow aria-hidden="true" size={17} />
                 <select aria-label="Target window" disabled={starting||isRunning}
                   value={targetHwnd ?? ""}
                   onChange={(e) => setTargetHwnd(e.target.value ? Number(e.target.value) : null)}
-                  className="flex-1 min-w-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-ink"
+                  className="w-full"
                 >
                   <option value="">Select a window</option>
                   {windows.map((w) => (
                     <option key={w.hwnd} value={w.hwnd}>
-                      {w.title || w.appExe} · {w.appExe}
+                      {w.title && w.title !== w.appExe ? w.title + " · " + w.appExe : w.appExe}
                     </option>
                   ))}
                 </select>
+                </div>
                 <button
                   type="button"
                   onClick={refreshWindows}
@@ -630,29 +636,14 @@ export function SkydiveDashboard({
               </div>
             )}
 
-            {settings.agent.mode==="target_app" && <LivePanel reminder={text=>{
-              const r=parseReminder(text,Date.now());
-              if(!r||!assistant.ready||assistant.problem||assistant.book.reminders.length>=50)return false;
-              assistant.replace(r.id,r);return true
-            }} key={settings.agent.modelSpec} saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
             {guide && <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={background} disabled={!selectedWindow?.pid || starting || isRunning}
                 onChange={e=>setBackground(e.target.checked)}/>
               Background hint · stay here and get a written step without moving the pointer
             </label>}
             {!scoped && !settings.agent.modelSpec.startsWith("demo:") &&
-              <p className="text-xs text-muted">This mode shares a full monitor with your provider. Close private windows first. Choose Guide or Target App to share just one window.</p>}
+              <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full monitor. Close private windows or select Target App to share one window.</p>}
             {/* Command Bar */}
-            <div className="text-[13px] text-muted px-2" role="status">
-              {settings.agent.modelSpec.startsWith("demo:") ?
-                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
-                guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
-                settings.agent.mode==="dry_run" ? "Preview only. Choose Target App or Drive to perform actions." :
-                "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Listening… Click Stop recording when finished. Esc cancels.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Speech recognition runs on this PC."):"Set up your microphone to use voice."}</p>
-              {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
-              {status?.phase==="error" && <p role="alert">{status.message}</p>}
-            </div>
             <div className="flex items-center gap-3 text-xs text-muted empty:hidden">
               {localReminder ? "Local reminder · no AI request" : guide ? null : supportsTeam ? <>
                 <button className="rounded-lg border border-line px-3 py-2 aria-pressed:bg-subtle aria-pressed:text-ink" disabled={starting||isRunning}
@@ -668,7 +659,7 @@ export function SkydiveDashboard({
                 if(teamMode){if(!plan.length)void requestPlan();return}
                 void handleRunTask();
               }}
-              className="rounded-2xl border border-line bg-surface p-3 shadow-sm space-y-3"
+              className="taskComposer rounded-2xl border border-line bg-surface p-3 shadow-sm space-y-3"
             >
               {followUp && <div className="space-y-2 text-xs text-muted">
                 <strong>Continue from a previous result</strong>
@@ -676,7 +667,7 @@ export function SkydiveDashboard({
                 <label><input type="checkbox" checked={sharePrevious} onChange={e=>share(e.target.checked)}/> Include this text with the next request and in its history</label>
                 <button type="button" className="underline ml-2" onClick={()=>setFollowUp("")}>Remove</button>
               </div>}
-              <div className="flex items-center gap-2">
+              <div className="taskLine">
                 <input
                   type="text"
                   aria-label="Task" value={taskInput}
@@ -704,29 +695,29 @@ export function SkydiveDashboard({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
-                <div className="flex flex-wrap gap-1.5">
+              <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
+                {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
                   {[
-                    "Inspect this window and click the search bar",
-                    "Open Notepad and draft a quick meeting checklist",
-                    "Switch to the browser and open GitHub",
-                  ].map((sample) => (
+                    ["Find search", "Inspect this window and click the search bar"],
+                    ["Draft a checklist", "Open Notepad and draft a quick meeting checklist"],
+                    ["Open GitHub", "Switch to the browser and open GitHub"],
+                  ].map(([label, sample]) => (
                     <button
-                      key={sample}
+                      key={sample} title={sample}
                       type="button"
                       onClick={() => {setFollowUp(""); setTaskInput(sample)}}
                       className="rounded-md bg-subtle hover:bg-line/60 px-2 py-1 text-[11px] text-ink-soft transition-colors"
                     >
-                      {sample}
+                      {label}
                     </button>
                   ))}
-                </div>
+                </div>}
                 <button
                   type="button"
                   onClick={() => setTab("models")}
-                  className="font-mono text-sky-400 hover:underline"
+                  className="providerSwitch"
                 >
-                  {demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
+                  <Cpu size={14}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}<ChevronDown size={13}/>
                 </button>
               </div>
               <div className="flex flex-wrap gap-4 text-xs text-muted">
@@ -750,46 +741,27 @@ export function SkydiveDashboard({
                 {workflowNote.trim()&&<label><input type="checkbox" checked={includeNote} onChange={e=>setIncludeNote(e.target.checked)}/> Include these notes in this run and its history</label>}
               </div>}
             </form>
+            <div className="taskHelp" role="status">
+              {settings.agent.modelSpec.startsWith("demo:") ?
+                <>{scoped?"Rapid arrows only. Switch to Dry-Run for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
+                guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
+                settings.agent.mode==="dry_run" ? "Preview only. No clicks or typing." :
+                "Keep your target window in focus during the task."}
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Listening… Click Stop recording when finished. Esc cancels.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
+              {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
+              {status?.phase==="error" && <p role="alert">{status.message}</p>}
+            </div>
+            {settings.agent.mode==="target_app" && <LivePanel speechReady={!!ready} setupSpeech={()=>setTab("voice")} reminder={text=>{
+              const r=parseReminder(text,Date.now());
+              if(!r||!assistant.ready||assistant.problem||assistant.book.reminders.length>=50)return false;
+              assistant.replace(r.id,r);return true
+            }} key={settings.agent.modelSpec} saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
             {teamMode && <TeamPlan steps={plan} edit={setPlan} discard={discardPlan}
               planning={planning} busy={liveActive||starting||isRunning||listening||transcribing}
               target={scoped && selectedWindow ? selectedWindow.appExe+" · "+selectedWindow.title : ""}
               result={teamRun && status?.runId===teamRun ? status.message : ""}
               approve={()=>void handleRunTask(true)}/>}
 
-
-            <details className="rounded-2xl border border-line p-4 text-sm">
-              <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
-              <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
-              {[workspace.saved, starters].map((items, group) => (
-                <section key={group}>
-                  <h3 className="text-xs text-muted mt-4">{group ? "Community starters" : "My tasks"}</h3>
-                  {items.map(task => <div key={task} className="flex gap-4 py-2 border-b border-line">
-                    <button className="flex-1 text-left break-all" onClick={() => { setFollowUp(""); setTaskInput(task); setIncludeContext(false); setAttach(false); }}>{task}</button>
-                    {!group && <button className="text-muted" onClick={() => persist({ saved: workspace.saved.filter(t => t !== task) })}>Remove</button>}
-                  </div>)}
-                </section>
-              ))}
-              <div className="flex gap-4 flex-wrap mt-4 text-sky-400">
-                <a download="workflows.json" href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(workspace.saved, null, 2))}>Export saved tasks</a>
-                <label>Import JSON <input className="max-w-52" type="file" accept=".json" onChange={async e => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  try {
-                    if (file.size > 500000) throw new Error("File exceeds 500 KB.");
-                    saveTasks(parseWorkflows(await file.text()));
-                  } catch (err) { setErrorBanner(String(err)); }
-                }} /></label>
-              </div>
-            </details>
-            <details className="rounded-2xl border border-line p-4 text-sm">
-              <summary className="cursor-pointer font-medium">Personal preferences</summary>
-              <p className="my-3 text-muted">Saved locally. Use the checkbox above to share these notes with your model for one typed task. Keep secrets out.</p>
-              <textarea aria-label="Personal preferences" rows={3} maxLength={800} placeholder="Prefer concise replies. Use British spelling."
-                className="w-full rounded-lg bg-subtle p-3 select-text" value={workspace.context}
-                onChange={e => { setIncludeContext(false); persist({ context: e.target.value }); }} />
-              <button className="text-xs underline" onClick={() => { setIncludeContext(false); persist({ context: "" }); }}>Clear preferences</button>
-            </details>
 
             {/* Interactive Safety Confirmation Banner */}
             {status?.phase === "awaiting_confirm" && status.confirm && (
@@ -855,11 +827,11 @@ export function SkydiveDashboard({
             )}
 
             {/* Two-column Workspace: Action Stream + Live Screen/UIA Inspector */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="runPanels grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Action Timeline */}
-              <div className="lg:col-span-7 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[340px]">
+              <div className="lg:col-span-7 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
                 <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-[13px] font-semibold">Live Action Stream</h2>
+                  <h2 className="text-[13px] font-semibold">Action timeline</h2>
                   {status && (
                     <span className="font-mono text-[11px] text-muted">
                       {status.phase.toUpperCase()} - {(status.elapsedMs / 1000).toFixed(1)}s
@@ -885,9 +857,9 @@ export function SkydiveDashboard({
                 {steps.length === 0 ? (
                   <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-muted">
                     <MessageCircle className="h-6 w-6 mb-2 opacity-40" />
-                    <p className="text-[13px]">No actions streamed yet.</p>
+                    <p className="text-[13px]">Waiting for a task</p>
                     <p className="text-[11px] mt-1 max-w-xs">
-                      Run a task in Dry-Run first to see OpenSkydive's live companion overlay without clicking anything.
+                      Steps will appear here as your task runs.
                     </p>
                   </div>
                 ) : (
@@ -928,9 +900,9 @@ export function SkydiveDashboard({
               </div>
 
               {/* Windows Vision & UIA Inspector */}
-              <div className="lg:col-span-5 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[340px]">
+              <div className="lg:col-span-5 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
                 <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-[13px] font-semibold">Screen & Windows UIA</h2>
+                  <h2 className="text-[13px] font-semibold">Screen preview</h2>
                   <button
                     type="button"
                     onClick={handleCapturePreview}
@@ -995,6 +967,42 @@ export function SkydiveDashboard({
                 )}
               </div>
             </div>
+            <div className="taskLibrary">
+            <details className="rounded-2xl border border-line p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
+              <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
+              {[workspace.saved, starters].map((items, group) => (
+                <section key={group}>
+                  <h3 className="text-xs text-muted mt-4">{group ? "Community starters" : "My tasks"}</h3>
+                  {items.map(task => <div key={task} className="flex gap-4 py-2 border-b border-line">
+                    <button className="flex-1 text-left break-all" onClick={() => { setFollowUp(""); setTaskInput(task); setIncludeContext(false); setAttach(false); }}>{task}</button>
+                    {!group && <button className="text-muted" onClick={() => persist({ saved: workspace.saved.filter(t => t !== task) })}>Remove</button>}
+                  </div>)}
+                </section>
+              ))}
+              <div className="flex gap-4 flex-wrap mt-4 text-sky-400">
+                <a download="workflows.json" href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(workspace.saved, null, 2))}>Export saved tasks</a>
+                <label>Import JSON <input className="max-w-52" type="file" accept=".json" onChange={async e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  try {
+                    if (file.size > 500000) throw new Error("File exceeds 500 KB.");
+                    saveTasks(parseWorkflows(await file.text()));
+                  } catch (err) { setErrorBanner(String(err)); }
+                }} /></label>
+              </div>
+            </details>
+            <details className="rounded-2xl border border-line p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Personal preferences</summary>
+              <p className="my-3 text-muted">Saved locally. Use the checkbox above to share these notes with your model for one typed task. Keep secrets out.</p>
+              <textarea aria-label="Personal preferences" rows={3} maxLength={800} placeholder="Prefer concise replies. Use British spelling."
+                className="w-full rounded-lg bg-subtle p-3 select-text" value={workspace.context}
+                onChange={e => { setIncludeContext(false); persist({ context: e.target.value }); }} />
+              <button className="text-xs underline" onClick={() => { setIncludeContext(false); persist({ context: "" }); }}>Clear preferences</button>
+            </details>
+
+            </div>
           </div>
         )}
 
@@ -1007,7 +1015,7 @@ export function SkydiveDashboard({
         {/* TAB 3: VOICE & AUDIO */}
         {tab === "voice" && (
           <div className="max-w-4xl mx-auto space-y-5">
-            <div>
+            <div className="voiceIntro">
               <h1 className="font-display text-[26px]">Voice & hotkey</h1>
               <p className="text-[13px] text-muted mt-0.5">
                 {ready?"Speech is ready.":localSpeech?.installed?"Speech engine missing. Check your installation.":"Download a speech model below and select Use."} {settings.byok.enabled?"Your speech provider receives microphone clips.":"Speech recognition runs locally."}
@@ -1027,7 +1035,7 @@ export function SkydiveDashboard({
               <p className="text-xs text-muted">{replies.available?"Uses an installed voice. Press Esc in this window to silence it. Live has its own voice settings.":"No local voice detected. Install a Windows speech voice to enable replies."}</p>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-[13px] font-semibold">Route Voice Hotkey to OpenSkydive Agent</div>
+                  <div className="text-[13px] font-semibold">Use the shortcut for desktop tasks</div>
                   <div className="text-[12px] text-muted">
                     When enabled, speaking via {settings.shortcut} launches an OpenSkydive screen task instead of pasting dictated text.
                   </div>
@@ -1042,8 +1050,10 @@ export function SkydiveDashboard({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-line">
                 <label className="block space-y-1.5">
-                  <span className="text-[12px] font-medium">Windows Microphone (WASAPI)</span>
-                  <select
+                  <span className="text-[12px] font-medium">Microphone</span>
+                  <span className="pickerField">
+                    <Mic size={17} aria-hidden="true"/>
+                  <select aria-label="Microphone"
                     value={settings.inputDevice}
                     onChange={async (e) => {
                       const saved = await api.updateSettings({
@@ -1054,22 +1064,23 @@ export function SkydiveDashboard({
                     }}
                     className="w-full rounded-lg border border-line bg-subtle px-3 py-2 text-[12px]"
                   >
-                    <option value="default">System Default Microphone</option>
+                    <option value="default">System default</option>
                     {devices.map((d) => (
                       <option key={d.name} value={d.name}>
                         {d.name}
                       </option>
                     ))}
                   </select>
+                  </span>
                 </label>
 
                 <label className="block space-y-1.5">
-                  <span className="text-[12px] font-medium">Global Shortcut</span>
+                  <span className="text-[12px] font-medium">Global shortcut</span>
                   <input
                     type="text"
                     value={shortcut}
                     onChange={e=>setShortcut(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-[12px] select-text"
+                    className="block w-full h-10 rounded-[10px] border border-line bg-subtle px-3 text-[13px] select-text"
                   />
                   <button type="button" className="osLink" disabled={!shortcut.trim()||shortcut===settings.shortcut} onClick={async()=>{
                     try {onSettingsChanged(await api.updateSettings({...settings,shortcut:shortcut.trim()}))}
@@ -1080,7 +1091,7 @@ export function SkydiveDashboard({
             </div>
 
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-              <h2 className="text-[13px] font-semibold">Offline Local Speech Models</h2>
+              <h2 className="text-[13px] font-semibold">Offline speech models</h2>
               <div className="space-y-2.5">
                 {models.map((m) => (
                   <div
@@ -1095,6 +1106,7 @@ export function SkydiveDashboard({
                         </span>
                       </div>
                       <p className="text-[11px] text-muted mt-0.5">{m.description}</p>
+                      {!m.installed && downloadIssue?.id===m.id && <p role="alert" className="downloadIssue">{downloadIssue.reason}</p>}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {m.installed ? (
@@ -1123,7 +1135,7 @@ export function SkydiveDashboard({
                               onModelsChanged(next);
                             }}
                             className="p-1.5 rounded-lg border border-line text-muted hover:text-red-400"
-                            title="Delete model files"
+                            disabled={!!downloadingId || liveActive || listening || transcribing} title="Delete model files"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1131,21 +1143,27 @@ export function SkydiveDashboard({
                       ) : (
                         <button
                           type="button"
-                          disabled={downloadingId === m.id}
+                          disabled={!!downloadingId}
                           onClick={async () => {
-                            setDownloadingId(m.id);
+                            setDownloadIssue(null);setDownloadingId(m.id);
                             try {
-                              await api.downloadModel(m.id);
+                              const installed=await api.downloadModel(m.id);
+                              if(!installed.installed)throw Error("Incomplete speech files");
                               onModelsChanged(await api.listModels());
                             } catch(e) {
-                              setErrorBanner("Speech download failed. "+String(e));
+                              const detail = String(e);
+                              const reason = /os error 2\b|could not save|temporary speech/i.test(detail)
+                                ? "Windows couldn’t save the speech files. Check available space and folder access, then retry."
+                                : /operation is in progress/i.test(detail) ? "Another speech download is running. Retry when it finishes."
+                                : "Download incomplete. Check your internet connection and disk space, then retry.";
+                              setDownloadIssue({id:m.id,reason});
                             } finally {
                               setDownloadingId(null);
                             }
                           }}
                           className="rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 px-3 py-1.5 text-[12px] font-semibold"
                         >
-                          {downloadingId === m.id ? "Downloading..." : "Download"}
+                          {downloadingId === m.id ? "Downloading…" : downloadIssue?.id===m.id?"Retry":"Download"}
                         </button>
                       )}
                     </div>
@@ -1304,7 +1322,7 @@ export function SkydiveDashboard({
               <div>
                 <h1 className="font-display text-[26px]">Run History</h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  Local SQLite audit log of every OpenSkydive task.
+                  Review tasks and screenshots saved on this PC.
                 </p>
               </div>
               {(runs.length > 0 || snapshots.length > 0) && (
@@ -1359,7 +1377,7 @@ export function SkydiveDashboard({
                         </details>
                       ))}
                       <div className="text-[11px] font-mono text-faint mt-1.5">
-                        {r.modelSpec} - {r.stepsCount} step(s) - {(r.durationMs / 1000).toFixed(1)}s -{" "}
+                        {r.modelSpec.startsWith("demo:")?"Offline demo":r.modelSpec} · {r.stepsCount} step(s) - {(r.durationMs / 1000).toFixed(1)}s -{" "}
                         {r.appExe || "desktop"}
                       </div>
                     </div>

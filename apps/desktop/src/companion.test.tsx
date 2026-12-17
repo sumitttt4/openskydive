@@ -61,7 +61,7 @@ it("uses a single socket per focused window and discards late transcripts",()=>{
  stream.close()
 })
 it("offers six characters, persists selection and hides the character",()=>{
- render(<LivePanel hwnd={1} windows={[]} busy={false} byok={false} current={{modelSpec:"ollama:test",apiKey:"",baseUrl:""}}/>)
+ render(<LivePanel speechReady setupSpeech={()=>{}} hwnd={1} windows={[]} busy={false} byok={false} current={{modelSpec:"ollama:test",apiKey:"",baseUrl:""}}/>)
  fireEvent.click(screen.getByText(/Companion ·/))
  for(const name of skins)fireEvent.click(screen.getByText(name))
  expect(JSON.parse(localStorage.getItem("live-look")!).skin).toBe(5)
@@ -79,4 +79,12 @@ it("keeps conversational corrections opt-in and respects the wake phrase",()=>{
   expect(route("Actually, make it shorter",{natural:true,wake:true})).toBe("")
   expect(route("Actually, make it shorter",{})).toBe("Actually, make it shorter")
   expect(route("Actually, send it",{natural:true})).toBe("Actually, send it")
+})
+
+it("requires a local speech model before opening the microphone in default mode",()=>{
+ const setupSpeech=vi.fn()
+ render(<LivePanel speechReady={false} setupSpeech={setupSpeech} hwnd={1} windows={[]} busy={false} byok={false} current={{modelSpec:"demo:scripted",apiKey:"",baseUrl:""}}/>)
+ expect((screen.getByText("Start Live") as HTMLButtonElement).disabled).toBe(true)
+ fireEvent.click(screen.getByText("Set up speech"))
+ expect(setupSpeech).toHaveBeenCalledOnce()
 })

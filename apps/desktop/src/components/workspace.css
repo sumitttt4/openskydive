@@ -1,0 +1,136 @@
+/* Shared app layout */
+.osDesktop {
+  --panel-radius: 16px;
+  --inset: clamp(16px, 1.7vw, 24px);
+  --focus: var(--color-sky-400);
+  --color-ink-soft: var(--color-muted);
+  --panel-edge: inset 0 1px 0 #ffffff05;
+}
+.dark .osDesktop {
+  --color-surface: #101010;
+  --color-subtle: #1a1a1a;
+  --color-line: #2b2b2b;
+  --color-line-strong: #424242;
+  --color-muted: #bcbcbc;
+  --color-success: #70d7ac;
+  --color-danger: #ffa49d;
+}
+.osDesktop main {padding:clamp(22px,3.2vw,52px);scrollbar-gutter:stable}
+.osDesktop main > :is(section,div):not(.firstRun),.osDesktop main > div > .max-w-4xl {max-width:976px;margin-inline:auto}
+.osDesktop main :is(h1,h2,h3,strong,summary) {text-wrap:balance}
+.osDesktop main h1 {font-size:clamp(25px,2.35vw,32px);letter-spacing:-.045em;margin:0 0 6px}
+.osDesktop main h1 + p {color:var(--color-muted);font-size:14px;line-height:1.55;margin-top:0}
+.osDesktop main h2 {font-size:16px;font-weight:700;letter-spacing:-.025em}
+.osDesktop main p {text-wrap:pretty;overflow-wrap:anywhere}
+.osDesktop main :is(fieldset,.flex > div,.grid > div,section,textarea,input) {min-width:0}
+.osDesktop main :is(input,textarea) {max-width:100%}
+.osDesktop main input[type=checkbox] {width:16px;height:16px;flex:none;vertical-align:-3px;margin-right:4px;cursor:pointer}
+.osDesktop main label {line-height:1.55}
+.osDesktop :focus-visible {outline:2px solid var(--focus);outline-offset:3px}
+.osDesktop button {transition:background-color 140ms,border-color 140ms,color 140ms}
+.osDesktop button:disabled {cursor:not-allowed}
+.osDesktop main .osAction,.osDesktop main .osLink {min-height:38px;font-weight:550;justify-content:center}
+.osDesktop main .osLink {border-color:var(--color-line);background:var(--color-subtle)}
+.osDesktop .navSearch {position:relative;margin:24px 0 18px}
+.navSearch svg {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--color-faint);pointer-events:none}
+.osDesktop .settingsFilter {padding:9px 8px 9px 35px;margin:0;background:var(--color-surface)}
+.osDesktop nav button {gap:12px;letter-spacing:-.012em;min-height:42px}
+.osDesktop nav button svg {stroke-width:1.7;width:17px;height:17px}
+.osDesktop nav button[aria-current] {box-shadow:var(--panel-edge);font-weight:600}
+.osDesktop main details > summary {display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;font-weight:570;list-style:none}
+.osDesktop summary::after {content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 4px 0 auto;flex:none;color:var(--color-muted)}
+.osDesktop details[open]>summary::after {transform:rotate(225deg);margin-top:3px}
+.osDesktop details[open]>summary {margin-bottom:12px}
+
+/* Task and active run */
+.osDesktop .mission {display:flex;flex-direction:column;gap:16px}
+.osDesktop .mission > * {margin-block:0}
+.osDesktop .mission > :first-child {margin-bottom:8px}
+.osDesktop .modePicker {gap:10px}
+.osDesktop .modePicker button {padding:15px;min-height:76px}
+.osDesktop .modePicker button[aria-pressed=true] {background:color-mix(in srgb,var(--focus) 7%,var(--color-surface));border-color:var(--focus);opacity:1}
+.modePicker button[aria-pressed=true] svg {color:var(--focus)}
+.osDesktop .modePicker p {margin:6px 0 0}
+.osDesktop .scopeNote,.osDesktop .taskHelp {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;line-height:1.55;color:var(--color-muted)}
+.osDesktop .scopeNote {display:grid;grid-template-columns:16px 1fr}
+.osDesktop .taskComposer {padding:16px;border-radius:18px;background:var(--color-surface);box-shadow:var(--panel-edge)}
+.taskLine {display:flex;gap:8px;align-items:center}
+.osDesktop .taskLine input {font-size:16px;min-height:44px}
+.osDesktop .taskLine input:focus-visible {outline:0}
+.osDesktop .taskComposer:has(.taskLine input:focus) {border-color:var(--focus);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 12%, transparent)}
+.taskLine button {display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:9px 14px;font-size:13px;border-radius:10px}
+.osDesktop .taskLine [type=submit],.osDesktop main button.bg-sky-500 {background:#ff793e;color:#150801;font-weight:650}
+.taskComposer .providerSwitch {display:flex;align-items:center;gap:7px;color:var(--color-ink);font-size:12px;font-weight:550}
+.taskComposer .providerSwitch svg:first-child {color:var(--focus)}
+.osDesktop .taskComposer .flex-wrap button {min-height:29px;font-size:12px}
+.osDesktop .taskComposer .flex-wrap .bg-subtle {border-radius:8px;color:var(--color-muted);padding-inline:10px}
+.osDesktop .taskComposer>.flex-wrap:last-child {align-items:center}
+.osDesktop .taskHelp:empty {display:none}
+.osDesktop .runPanels>div {min-height:210px;padding:18px;box-shadow:var(--panel-edge)}
+.osDesktop .runPanels h2 {font-size:15px}
+.taskLibrary {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.taskLibrary details {min-width:0;height:fit-content;border-radius:12px}
+.taskLibrary details[open] {grid-column:1/-1}
+.osDesktop main .runPanels .text-muted p {font-size:13px;line-height:1.5}
+
+/* Live voice */
+.liveVoice {border:1px solid var(--color-line);border-radius:var(--panel-radius);background:var(--color-surface);padding:var(--inset);display:grid;grid-template-columns:minmax(0,1fr);gap:14px;font-size:13px;line-height:1.6}
+.liveVoice strong {font:700 17px var(--font-heading)}
+.liveVoice>div:first-child {padding-bottom:14px;border-bottom:1px solid var(--color-line)}
+.liveFields {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}
+.liveVoice label:has(select) {display:grid;gap:6px;font-size:13px;font-weight:550}
+.liveVoice select {width:100%;min-width:0}
+.liveVoice>details {padding:12px 14px;border:1px solid var(--color-line);border-radius:10px;overflow:auto}
+.liveVoice details p {color:var(--color-muted);margin-top:8px}
+.liveVoice>[role=status] {font-weight:530}
+.liveVoice .speechSetup {display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.osDesktop .liveVoice .osAction {min-width:102px}
+
+/* Settings, accounts and feedback */
+.osDesktop .providerDialog {width:min(480px,94vw);padding:24px;border-radius:18px;box-shadow:0 24px 85px #0005}
+.osDesktop .providerDialog h2 {font-size:22px}
+.providerDialog .pLine {gap:10px}
+.providerDialog fieldset > .pLine:last-of-type {margin-top:20px}
+.providerDialog .authCard strong {font-size:15px}
+.osDesktop .providerFeedback,.osDesktop .downloadIssue {display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;padding:12px;border-radius:10px;background:var(--color-subtle);color:var(--color-ink);font-size:13px;line-height:1.5;overflow-wrap:anywhere;user-select:text}
+.providerFeedback svg {flex:none;margin-top:2px;color:var(--color-muted)}
+.providerFeedback[data-tone=success] svg {color:var(--color-success)}
+.providerFeedback[data-tone=error] svg {color:var(--color-danger)}
+.osDesktop .downloadIssue {border-left:3px solid var(--focus)}
+.osDesktop .providerPage .pRow {gap:14px;padding:16px 20px}
+.osDesktop .providerPage .pRow strong {font-size:14px}
+.osDesktop main:is([data-page=voice],[data-page=assistant],[data-page=safety],[data-page=history],[data-page=diagnostics]) :is(section,div).border.bg-surface {padding:var(--inset);border-radius:var(--panel-radius);box-shadow:var(--panel-edge)}
+.osDesktop main[data-page=assistant] fieldset {display:grid;gap:16px;margin-top:22px}
+.osDesktop main[data-page=assistant] fieldset section {margin:0}
+.osDesktop main[data-page=assistant] fieldset :is(input:not([type=checkbox]),textarea) {padding:11px 12px;border-radius:10px}
+.osDesktop main[data-page=safety] section p {color:var(--color-muted);line-height:1.65}
+.osDesktop main[data-page=safety] section strong {color:var(--color-ink)}
+.osDesktop .voiceIntro {display:grid;gap:8px;line-height:1.6}
+.osDesktop .voiceIntro h1 {margin:0}
+.voiceIntro button {justify-self:start}
+.osDesktop .voiceIntro p.text-xs {color:var(--color-muted)}
+.osDesktop main[data-page=voice] .grid>label {display:grid;align-content:start;gap:7px}
+.osDesktop main[data-page=voice] .grid>label>* {margin:0}
+.osDesktop main[data-page=voice] .grid>label button {justify-self:start}
+.osDesktop main[data-page=diagnostics] header {margin-bottom:24px}
+.osDesktop main[data-page=history] article {overflow-wrap:anywhere}
+@media(hover:hover) and (pointer:fine){
+  .osDesktop main .osLink:hover,.osDesktop .pRow:hover,.osDesktop .windowPicker button:hover {background:color-mix(in srgb,var(--color-ink) 8%,var(--color-surface))}
+  .osDesktop .taskLine button[type=submit]:enabled:hover {background:#ff915f}
+}
+@media(max-width:940px){
+  .taskLine {flex-wrap:wrap}
+  .osDesktop .taskLine input {flex-basis:100%}
+  .taskLine button:last-child {margin-left:auto}
+  .liveFields,.taskLibrary {grid-template-columns:1fr}
+  .osDesktop main[data-page=safety] .grid {grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){
+  .osDesktop button,.osDesktop select::picker(select){transition:none}
+}
+.osDesktop .composerActions {min-height:40px}
+.osDesktop .composerActions .providerSwitch {margin-left:auto}
+.osDesktop main :is(button,summary,label,article) {overflow-wrap:anywhere}
+.osDesktop .taskHelp p:empty {display:none}
+.osDesktop input[type=search] {font-family:var(--font-sans)}
+@media(max-width:1100px){.osDesktop .composerActions .providerSwitch {margin-left:0}}

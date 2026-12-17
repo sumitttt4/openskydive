@@ -43,8 +43,6 @@
 .providerDialog fieldset p{font-size:12px;margin-top:12px}
 .providerDialog p svg{display:inline}
 .providerDialog fieldset .pLine{margin-top:20px}
-.providerDialog [role=status],.providerPage [role=alert]{color:var(--color-danger)}
-.providerDialog .ok{color:var(--color-success)}
 .welcomePanel{background:linear-gradient(175deg,#1047a4,#063d91 40%,#1167a6 85%,#338cc4);color:white;position:relative;isolation:isolate;overflow:hidden;border-radius:22px;padding:30px 32px}
 .welcomePanel:before{content:"";position:absolute;inset:0;z-index:-1;opacity:.15;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='f'%3E%3CfeTurbulence baseFrequency='.8' numOctaves='3'/%3E%3C/filter%3E%3Cpath filter='url(%23f)' d='M0 0h180v180H0z'/%3E%3C/svg%3E")}
 .welcomePanel:after{content:"";position:absolute;z-index:-1;right:-25px;top:0;width:230px;height:230px;background:url(/mark.svg) center/contain no-repeat;filter:brightness(0) invert(1);opacity:.09;transform:rotate(-14deg)}

@@ -1053,12 +1053,16 @@ fn list_models(app: AppHandle, state: State<'_, AppState>) -> Vec<ModelDescripto
     models
 }
 
+// Diagnostics and Voice settings can both modify the same files.
+static MODEL_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tauri::command]
 async fn download_model(
     app: AppHandle,
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<ModelDescriptor, String> {
+    let _guard = MODEL_WRITE.try_lock().map_err(|_| "Another speech model operation is in progress. Try again shortly.")?;
     let catalog = list_model_catalog(&state.models_dir);
     let descriptor = catalog
         .into_iter()
@@ -1082,6 +1086,7 @@ async fn download_model(
 
 #[tauri::command]
 fn delete_model(state: State<'_, AppState>, model_id: String) -> Result<Vec<ModelDescriptor>, String> {
+    let _guard = MODEL_WRITE.try_lock().map_err(|_| "Another speech model operation is in progress. Try again shortly.")?;
     let catalog = list_model_catalog(&state.models_dir);
     if let Some(item) = catalog.into_iter().find(|m| m.id == model_id) {
         delete_model_files(&state.models_dir, &item);

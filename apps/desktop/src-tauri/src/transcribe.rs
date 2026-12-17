@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -489,7 +489,7 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
     for item in &mut catalog {
         item.installed = model_artifacts(item)
             .iter()
-            .all(|(rel, _)| models_dir.join(rel).exists());
+            .all(|(rel, _)| valid_model_file(&models_dir.join(rel)));
     }
 
     catalog
@@ -555,6 +555,10 @@ pub fn parse_sherpa_output(stdout: &str, stderr: &str) -> Option<String> {
 /// Streams every artifact of a model to disk while emitting aggregated progress callbacks.
 /// Files already present are skipped, and partial downloads go to `.part` files so an
 /// interrupted download never looks "installed".
+fn valid_model_file(path: &Path) -> bool {
+    path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 pub async fn download_model_file<F>(
     models_dir: &Path,
     descriptor: &ModelDescriptor,
@@ -584,7 +588,7 @@ where
     for (rel, url) in &artifacts {
         let dest = models_dir.join(rel);
         last_dest = dest.clone();
-        if dest.exists() {
+        if valid_model_file(&dest) {
             continue;
         }
         if let Some(parent) = dest.parent() {
@@ -598,8 +602,13 @@ where
             .error_for_status()
             .map_err(|e| anyhow!("Download failed for {rel}: {e}"))?;
 
-        let tmp_path = PathBuf::from(format!("{}.part", dest.display()));
-        let mut file = tokio::fs::File::create(&tmp_path).await?;
+        let expected = response.content_length();
+        let parent = dest.parent().context("Missing model directory")?;
+        let (handle, staged) = tempfile::Builder::new()
+            .prefix("speech-").suffix(".part").tempfile_in(parent)
+            .context("Could not create a temporary speech file")?.into_parts();
+        let mut file = tokio::fs::File::from_std(handle);
+        let before = downloaded;
         let mut stream = response.bytes_stream();
 
         while let Some(chunk) = stream.next().await {
@@ -618,7 +627,12 @@ where
 
         file.flush().await?;
         drop(file);
-        tokio::fs::rename(&tmp_path, &dest).await?;
+        let received = downloaded - before;
+        if received == 0 || expected.is_some_and(|len| len != received) {
+            return Err(anyhow!("Incomplete speech file. Retry the download."));
+        }
+        staged.persist(&dest).map_err(|e| e.error)
+            .with_context(|| format!("Could not save {rel}. Retry the download."))?;
     }
 
     on_progress(DownloadProgressEvent {
@@ -635,6 +649,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_or_partial_speech_files_are_not_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let model = list_model_catalog(dir).into_iter().find(|m| m.id != "parakeet-tdt-v3").unwrap();
+        let dest = dir.join(&model.file_name);
+        std::fs::write(&dest, b"").unwrap();
+        std::fs::write(dest.with_extension("part"), b"unfinished").unwrap();
+        assert!(!list_model_catalog(dir).iter().find(|m| m.id == model.id).unwrap().installed);
+    }
 
     #[test]
     fn parakeet_requires_all_transducer_files() {

@@ -10,7 +10,7 @@ import {LiveOptions,restore} from "./LiveOptions"
 import type {Engine} from "../streamSpeech"
 import {Buddy} from "./Buddy"
 
-export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{reminder?:(text:string)=>boolean;saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+export function LivePanel({speechReady,setupSpeech,reminder,hwnd,busy,byok,windows,current,saveStats}:{speechReady:boolean;setupSpeech:()=>void;reminder?:(text:string)=>boolean;saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
   const [continuity,setContinuity]=useState(false)
   const demo=current.modelSpec.startsWith("demo:")
   const [practice,setPractice]=useState(demo)
@@ -45,8 +45,10 @@ export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{r
     window.addEventListener("pagehide",stop)
     return ()=>{window.removeEventListener("pagehide",stop);stop()}
   },[hwnd,byok])
+  const needsModel=engine==="default"&&!speechReady&&!share
+  const [connected,setConnected]=useState(false)
   function start(){
-    if(!hwnd||session.current)return
+    if(needsModel||!hwnd||session.current)return
     if(wake&&(share||engine!=="default"||byok)){
       setMessage("For local wake filtering, turn off cloud sharing and select built-in local speech.");return
     }
@@ -54,40 +56,42 @@ export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{r
     setStats({});saveStats?.({})
     const live=new LiveSession(setMessage,m=>{
       session.current=null
+      setConnected(false)
       setActive(false)
       setMessage(m)
     },{reminder:text=>schedule.current?.(text)??false,idleMinutes,continuity:continuity&&extra.length>0,arrowsOnly:practice,openai,shortModel:choices.find(a=>a.id===shortId),look,engine,speechKey,extra,wake,natural:natural&&!tools,memory:include?memory:"",personality,readBack,tools:share&&tools&&!wake,proposal:setProposal},next=>{setStats(next);saveStats?.(next)})
     session.current=live
     setActive(true)
     setMessage("Connecting microphone…")
-    void live.start(hwnd,share?key.trim():"",model.trim())
+    void live.start(hwnd,share?key.trim():"",model.trim()).then(()=>{if(session.current===live)setConnected(true)})
     setKey("");setSpeechKey("")
   }
-  return <section className="rounded-2xl border border-line bg-surface p-4 space-y-3 text-[12px]">
+  return <section className="liveVoice">
     <div className="flex items-center gap-3">
       {look.skin!==-1?<Buddy look={look} mood={active?"listening":"idle"}/>:<Radio size={19} className={active?"text-orange-500":"text-sky-500"}/>}
       <strong className="text-[14px] flex-1">Live voice</strong>
       {active?<button className="osAction" onClick={()=>session.current?.stop()}><Square size={13}/> End Live</button>:
-        <button className="osAction" disabled={!hwnd||busy||(engine==="deepgram"&&!speechKey.trim())||(share&&(!key.trim()||!model.trim()))} onClick={start}>Start Live</button>}
+        <button className="osAction" disabled={needsModel||!hwnd||busy||(engine==="deepgram"&&!speechKey.trim())||(share&&(!key.trim()||!model.trim()))} onClick={start}>Start Live</button>}
     </div>
-    {active&&<p role="status" className="font-semibold text-orange-500">Microphone on · {share?"Sharing screen and audio":wake?"Local wake filter · say Hey Skydive":"Listening for commands"} · {idleMinutes?"Auto-stop after "+idleMinutes+" min idle":"Manual stop"}</p>}
-    {!active&&<label>End Live after inactivity <select className="bg-canvas" value={idleMinutes} onChange={e=>setIdle(Number(e.target.value))}>
-      {[1,5,15,30,0].map(n=><option key={n} value={n}>{n?n+" minutes":"Manual stop"}</option>)}
-    </select></label>}
-    {!active&&!share&&!wake&&!extra.length&&<label className="flex items-center gap-2"><input type="checkbox" disabled={demo} checked={practice} onChange={e=>setPractice(e.target.checked)}/> Rapid arrows · sends arrow keys to the selected window only</label>}
-    {practice?<p>Focus your test window. Say “left, down, left, up, left, down, right” as separate words in five seconds. Say “stop” to finish. Check the received order in the target and compare Live timings below. Only the configured recognizer uses the shorter pause.</p>:<p className="text-muted">Focus the selected window. Say “left”, “scroll down”, “go to the top” (Home), “go to the bottom” (End) or “task draft a reply”. Say “instead” followed by a correction. Say “stop” or press Esc twice to end.</p>}
-    {!active&&<>
-      <LiveOptions look={look} change={v=>{
-        setLook(v)
-        try{localStorage.setItem("live-look",JSON.stringify(v))}catch{setMessage("Could not save appearance.")}
-      }}/>
-      <label className="flex items-center gap-3">Speech
+    {!active&&needsModel&&<div className="speechSetup"><span>Choose an installed speech model to use local voice.</span><button className="osLink" onClick={setupSpeech}>Set up speech</button></div>}
+    {connected&&<p role="status" className="font-semibold text-orange-500">Microphone on · {share?"Sharing screen and audio":wake?"Local wake filter · say Hey Skydive":"Live session"} · {idleMinutes?"Auto-stop after "+idleMinutes+" min idle":"Manual stop"}</p>}
+    {!active&&<div className="liveFields">
+      <label>Speech recognition
         <select className="bg-surface border border-line rounded-lg p-2" value={engine} onChange={e=>setEngine(e.target.value as Engine)}>
           <option value="default">Configured recognizer</option>
           <option value="vosk">Vosk · local streaming</option>
           <option value="deepgram">Deepgram · cloud streaming</option>
         </select>
       </label>
+      <label>Stop after inactivity <select className="bg-canvas" value={idleMinutes} onChange={e=>setIdle(Number(e.target.value))}>
+      {[1,5,15,30,0].map(n=><option key={n} value={n}>{n===1?"1 minute":n?n+" minutes":"Manual stop"}</option>)}
+    </select></label></div>}
+    {!active&&!share&&!wake&&!extra.length&&<label className="flex items-center gap-2"><input type="checkbox" disabled={demo} checked={practice} onChange={e=>setPractice(e.target.checked)}/> Rapid arrows · sends arrow keys to the selected window only</label>}
+    {!active&&<>
+      <LiveOptions look={look} change={v=>{
+        setLook(v)
+        try{localStorage.setItem("live-look",JSON.stringify(v))}catch{setMessage("Could not save appearance.")}
+      }}/>
       {engine==="vosk"&&<p>Requires a trusted Vosk server on 127.0.0.1 port 2700. It receives microphone audio and returns commands.</p>}
       {engine==="deepgram"&&<input className="border border-line rounded-lg p-2 w-full" type="password" autoComplete="off" placeholder="Deepgram key · session only" value={speechKey} onChange={e=>setSpeechKey(e.target.value)}/>}
       {!practice&&<details><summary className="cursor-pointer">Voice, memory and additional windows</summary>
@@ -125,9 +129,13 @@ export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{r
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" type="password" autoComplete="off" aria-label="Live API key" value={key} onChange={e=>setKey(e.target.value)} placeholder="API key · session only"/>
       <input className="min-w-0 flex-1 rounded-lg border border-line p-2" aria-label="Live model" value={model} onChange={e=>setModel(e.target.value)}/>
     </div>}
+    {active&&<p>Say “stop” or press Esc twice to end Live.</p>}
+    <details><summary>Voice commands and examples</summary>
+    {practice?<p>Focus your test window. Say “left, down, left, up, left, down, right” as separate words in five seconds. Say “stop” to finish. Check the received order in the target and compare Live timings below. Only the configured recognizer uses the shorter pause.</p>:<p className="text-muted">Focus the selected window. Say “left”, “scroll down”, “go to the top” (Home), “go to the bottom” (End) or “task draft a reply”. Say “instead” followed by a correction. Say “stop” or press Esc twice to end.</p>}
     {!practice && <p className="text-muted">Try “remind me in 5 minutes to stretch”. Say “stop task” to interrupt a run and keep listening, or “stop” to end Live. In a supported browser, try “next tab”, “previous tab”, “address bar”, “find on page”, “zoom in”, “zoom out” or “reset zoom”.</p>}
+    </details>
     <p className="text-muted">{engine==="deepgram"?"Deepgram receives continuous audio while focused.":engine==="vosk"?"Streaming to local Vosk.":byok?"Your speech provider receives each voice clip.":"Speech recognition runs locally."} {practice?"No planner or screen sharing in this mode.":"Tasks share screenshots with your selected planner and save requests in history. Navigation uses arrows, Page Up, Page Down, Home and End."}</p>
-    <details className="rounded-xl border border-line p-3">
+    <details className="liveTiming">
       <summary className="cursor-pointer font-medium">Live timings · {stats.action ? stats.action.last+" ms to first AI action" : stats.navigation ? stats.navigation.last+" ms to navigate" : "waiting for input"}</summary>
       <p>{totals(stats)}</p>
       <p>Collect 20 navigation and 20 AI inputs separately. Check the actual result in the window after each attempt. A missed command may produce no timing sample.</p>
@@ -142,6 +150,6 @@ export function LivePanel({reminder,hwnd,busy,byok,windows,current,saveStats}:{r
       </table>
       <p className="text-muted">Last 50 samples per stage in this Live session. Mic timing estimates frame buffering and delivery. AI timing includes approvals and counts successful input only. Task submission, previews and read-only replies do not count as actions.</p>
     </details>
-    <div role="status" className="break-words">{message||(!hwnd?"Select a window above.":"Ready · microphone off")}</div>
+    <div role="status" className="break-words">{message||(!hwnd?"Select a window above.":needsModel?"Microphone off":"Ready · microphone off")}</div>
   </section>
 }

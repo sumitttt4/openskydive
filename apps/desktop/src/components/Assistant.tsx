@@ -64,7 +64,7 @@ export function AssistantPanel({a,model,scope,draft,load}:{a:Assistant,model:str
  <p role="status">{message}</p>
  {book.reminders.map(r=><div className="flex justify-between" key={r.id}>{r.title} · {new Date(r.due).toLocaleString()} {r.daily?" · daily":""}<button onClick={()=>a.replace(r.id)}>Remove</button></div>)}
  </section>
- {!a.paused&&<section className={card}><h2 className="text-lg">Preferences · {model}</h2>
+ {!a.paused&&<section className={card}><h2 className="text-lg">Preferences · {model.startsWith("demo:")?"Offline demo":model}</h2>
  <p>Saved automatically for this model and endpoint. Only shared when you add them to a draft and run it. They can then appear in Run History.</p>
  <textarea className={field} placeholder="I prefer short replies" maxLength={450} value={note} onChange={e=>{const value=e.target.value;set(b=>({...b,notes:{...b.notes,[scope]:value}}))}}/>
  <div className="flex gap-4"><button className="osAction" disabled={!note.trim()} onClick={()=>load("Writing preferences only: "+JSON.stringify(note)+"\n"+draft)}>Add to draft</button>
