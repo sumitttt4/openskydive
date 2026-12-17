@@ -46,7 +46,7 @@ header nav{gap:clamp(16px,2vw,32px)}
 #faq details[open] summary:after{content:"−"}
 #faq p{padding:0 24px 22px 0}
 #faq a{margin-top:26px;color:#104999}
-footer:before{background:radial-gradient(ellipse at 12% -55%,#80bad9,transparent 54%),linear-gradient(161deg,#104eae,#083984 52%,#041c49)}
+footer:before{background:radial-gradient(ellipse at 12% -55%,#3773ad,transparent 54%),linear-gradient(161deg,#104eae,#083984 52%,#041c49)}
 .footerGrid{grid-template-columns:1.75fr repeat(4,1fr);gap:24px;padding-bottom:30px}
 .footDownload{border-color:#fff5;margin-top:22px}
 .wordmark{font-weight:600;letter-spacing:-.078em;font-size:min(15.25vw,203px);line-height:1.25;text-align:center;background:linear-gradient(#fff3,#fff0 95%);background-clip:text;color:transparent;user-select:none}

@@ -116,11 +116,12 @@ details[open] .expand{transform:rotate(45deg)}
 .library textarea{border-radius:12px;border:1px solid #cdd2d6;background:#fff;padding:16px;width:100%;font:inherit;resize:vertical}
 .library .links{margin:12px 0 24px}
 .empty{padding:30px 0}
-footer{position:relative;border:0;padding:70px 0 28px;color:white}
+/* Keep the full-width gradient above the page background and behind footer content. */
+footer{position:relative;isolation:isolate;border:0;padding:70px 0 28px;color:white}
 footer:before{content:"";position:absolute;inset:0 calc(50% - 50vw);background:linear-gradient(163deg,#104ba8,#072a68);z-index:-1}
 body{overflow-x:clip}
 .footerGrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:36px;padding-bottom:56px}
-footer p,footer small,.baseline{color:#ccddf7}
+footer p,footer small,.baseline{color:#e3edff}
 footer p{margin-top:14px;font-size:14px}
 footer small{margin-bottom:18px}
 footer a{margin-top:11px}
