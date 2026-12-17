@@ -48,7 +48,7 @@ import { starters, historyKey, keepRecent, parseWorkflows, readSnapshots, readWo
 
 type TabId = "assistant" | "diagnostics" | "console" | "models" | "voice" | "safety" | "history";
 
-import { Providers } from "./Providers";
+import { Providers, providerName } from "./Providers";
 import "./providers.css";
 
 interface Props {
@@ -75,7 +75,7 @@ export function SkydiveDashboard({
     const take=async()=>{
       const id=await api.takeTemplate().catch(()=>null);
       if(id&&Object.hasOwn(templates,id)){
-        offer(templates[id as keyof typeof templates]);setTab("console");
+        offer(templates[id as keyof typeof templates]);setRevisit(false);setTab("console");
       }
     };
     listenEvent("workflow://pending",()=>void take()).then(fn=>{
@@ -131,7 +131,7 @@ export function SkydiveDashboard({
     listenEvent<null>("assistant://open",()=>setTab("assistant")).then(subscribe).catch(unavailable);
     listenEvent<string>("dictation://draft",text=>{
       setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
-      setTab("console");
+      setRevisit(false);setTab("console");
     }).then(subscribe).catch(unavailable);
     return ()=>{closed=true;off.forEach(fn=>fn())};
   },[]);
@@ -147,6 +147,7 @@ export function SkydiveDashboard({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
 
+  const [revisit, setRevisit] = useState(false);
   const [workspace, setWorkspace] = useState(readWorkspace);
   const [snapshots, setSnapshots] = useState(readSnapshots);
   const [attach, setAttach] = useState(false);
@@ -387,6 +388,8 @@ export function SkydiveDashboard({
     },
   };
 
+  const demoMode = settings.agent.modelSpec.startsWith("demo:");
+  const setup = !workspace.onboarded && (!taskInput || revisit) && !template && !isRunning && !liveActive && !listening && !transcribing;
   return (
     <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
       {/* Sidebar */}
@@ -451,33 +454,14 @@ export function SkydiveDashboard({
           </nav>
         </div>
 
-        {/* Bottom safety & hotkey card */}
-        <div className="rounded-xl border border-line bg-subtle/60 p-3 space-y-2">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-muted">Killswitch</span>
-            <span className="font-mono text-emerald-400 font-medium">Esc x2</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-muted">Voice Command</span>
-            <span className="font-mono text-ink font-medium">{settings.shortcut}</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-muted">Active Model</span>
-            <span
-              className="font-mono text-sky-400 truncate max-w-[115px]"
-              title={settings.agent.modelSpec}
-            >
-              {settings.agent.modelSpec}
-            </span>
-          </div>
-        </div>
-        <Standby available={tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
+        <div className="mt-auto space-y-3">
+                <Standby available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
           draft={text=>{
-            setTab("console");
+            setRevisit(false);setTab("console");
             setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
             setErrorBanner(text?"Standby ended. Review the spoken draft before running.":"Standby ended. Speak or type a task.");
           }}/>
-        <UpdateNotice enabled={settings.checkForUpdates}/>
+        <UpdateNotice enabled={settings.checkForUpdates}/></div>
       </aside>
 
       {/* Main Content */}
@@ -507,7 +491,52 @@ export function SkydiveDashboard({
         {tab==="diagnostics"&&<Diagnostics settings={settings} models={models} stats={sessionStats}
           busy={isRunning||starting||listening||transcribing||!!downloadingId} update={onSettingsChanged} refresh={onModelsChanged} go={setTab}/>}
         {/* TAB 1: MISSION CONTROL */}
-        {tab === "console" && (
+        {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}
+        {tab === "console" && setup && (
+          <section className="firstRun" aria-labelledby="welcomeTitle">
+            <header>
+              <div className="sunrise" aria-hidden="true"><img src="/mark.svg" alt=""/></div>
+              <h1 id="welcomeTitle">Welcome to OpenSkydive</h1>
+              <p>Control Windows by voice or text. You decide when it can act.</p>
+            </header>
+            <div className="setupSteps">
+              <button disabled={starting} onClick={()=>setTab("models")}>
+                <Cpu/><span><strong>{demoMode?"Choose your AI":providerName(settings.agent.modelSpec)+" selected"}</strong>
+                <small>{demoMode?"Sign in with ChatGPT, add an API key or use a local model.":"Change the provider for voice and typed tasks."}</small></span>
+                <b>{demoMode?"Connect":"Change"}</b>
+              </button>
+              <button disabled={starting} onClick={()=>setTab(ready?"diagnostics":"voice")}>
+                <Mic/><span><strong>{ready?"Check your microphone":"Set up voice"}</strong>
+                <small>{ready?"Test speech before using "+settings.shortcut+".":"Optional. Download a speech model or keep typing."}</small></span>
+                <b>{ready?"Test":"Set up"}</b>
+              </button>
+              <button disabled={starting} onClick={()=>setTab("safety")}>
+                <Shield/><span><strong>Review privacy and controls</strong>
+                <small>Hosted AI can receive screen images and task text, even in Dry-Run.</small></span>
+                <b>Review</b>
+              </button>
+            </div>
+            <footer>
+              <div><strong>{demoMode?"Try it without an account":"Try a guided task"}</strong>
+              <p>{demoMode?"Load a sample for review. Dry-Run previews a click without making it.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
+              <button className="osAction" disabled={starting||planning} onClick={async()=>{
+                    if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
+                    const offline=settings.agent.modelSpec.startsWith("demo:");
+                    setStarting(true);
+                    try {
+                      await saveAgentSettings({mode:offline?"dry_run":"guide"});
+                      discardPlan();setTeam(false);setFollowUp("");share(false);setTargetHwnd(null);
+                      setAttach(false);setIncludeContext(false);setIncludeNote(false);setBackground(false);
+                      setTaskInput(offline?"Show me a control in the current window":"Where is the search box?");
+                      if(!offline)await refreshWindows();
+                      persist({onboarded:true});
+                    }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
+                  }}> {demoMode?"Load offline demo":"Try Guide"}</button>
+            </footer>
+            <button className="skipSetup" disabled={starting} onClick={()=>persist({onboarded:true})}>Skip to Mission Control</button>
+          </section>
+        )}
+        {tab === "console" && !setup && (
           <div className="max-w-5xl mx-auto space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -543,34 +572,7 @@ export function SkydiveDashboard({
               }}>{taskInput?"Replace draft":"Load draft"} in Dry-Run</button>
               <button className="osLink" onClick={()=>offer(null)}>Dismiss</button>
             </section>}
-            {!workspace.onboarded ? (
-              <section className="welcomePanel">
-                <div className="eyeline">Getting started</div>
-                <h2>{settings.agent.modelSpec.startsWith("demo:") ? <>Try an offline task</> : <>Get a hint in Notepad</>}</h2>
-                <p>{settings.agent.modelSpec.startsWith("demo:")
-                  ? "Load a sample, then choose Dry-Run to preview a click. No account or microphone required."
-                  : "Open a blank Notepad window. Load the Guide example, select Notepad and choose Show me. You control the mouse."}</p>
-                <div className="welcomeActions">
-                  <button className="osAction" disabled={starting||isRunning||liveActive||listening||transcribing||planning} onClick={async()=>{
-                    if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
-                    const offline=settings.agent.modelSpec.startsWith("demo:");
-                    setStarting(true);
-                    try {
-                      await saveAgentSettings({mode:offline?"dry_run":"guide"});
-                      discardPlan();setTeam(false);setFollowUp("");share(false);setTargetHwnd(null);
-                      setAttach(false);setIncludeContext(false);setIncludeNote(false);setBackground(false);
-                      setTaskInput(offline?"Show me a control in the current window":"Where is the search box?");
-                      if(!offline)await refreshWindows();
-                      persist({onboarded:true});
-                    }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
-                  }}>{settings.agent.modelSpec.startsWith("demo:")?"Load offline demo":"Try Guide"}</button>
-                  <button className="osLink" disabled={starting||isRunning} onClick={()=>setTab("models")}><Cpu size={15}/> Choose a provider</button>
-                  <button className="osLink" onClick={()=>setTab(ready?"diagnostics":"voice")}><Mic size={15}/> {ready?"Test microphone":"Set up voice"}</button>
-                  <button className="skip" onClick={()=>persist({onboarded:true})}>Dismiss</button>
-                </div>
-                <p className="setupDisclosure">Hosted AI can receive screenshots and task text even in Dry-Run. <button className="underline" onClick={()=>setTab("safety")}>What OpenSkydive can access</button></p>
-              </section>
-            ) : <button className="text-xs underline text-muted" onClick={()=>persist({onboarded:false})}>Setup guide</button>}
+            <button className="text-xs text-muted hover:text-ink" onClick={()=>{setRevisit(true);persist({onboarded:false})}}>Setup guide</button>
 
             {/* Mode Switcher */}
             <div className="modePicker" role="group" aria-label="Control mode">
@@ -723,7 +725,7 @@ export function SkydiveDashboard({
                   onClick={() => setTab("models")}
                   className="font-mono text-sky-400 hover:underline"
                 >
-                  {settings.agent.modelSpec}
+                  {demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
                 </button>
               </div>
               <div className="flex flex-wrap gap-4 text-xs text-muted">
@@ -998,7 +1000,7 @@ export function SkydiveDashboard({
         {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
           apply={config => saveAgentSettings({...config, mode:"dry_run"})}
           onboarding={!workspace.onboarded}
-          done={() => { if(ready) persist({ onboarded:true }); setTab(ready?"console":"voice"); }}
+          done={() => setTab("console")}
         />}
 
         {/* TAB 3: VOICE & AUDIO */}
@@ -1010,7 +1012,7 @@ export function SkydiveDashboard({
                 {ready?"Speech is ready.":localSpeech?.installed?"Speech engine missing. Check your installation.":"Download a speech model below and select Use."} {settings.byok.enabled?"Your speech provider receives microphone clips.":"Speech recognition runs locally."}
               </p>
               <p className="text-sm">{shortcutHelp} {settings.agent.voiceToAgent ? scoped?"Review the draft and select a target before running.":"The shortcut starts a task immediately in the selected mode. Use Speak in Mission Control to review first.":"The shortcut pastes dictation into the focused app."}</p>
-              <button className="osLink" onClick={()=>setTab("console")}>Back to Mission Control</button>
+              {workspace.onboarded && <button className="osLink" onClick={()=>setTab("console")}>Back to Mission Control</button>}
               <p className="text-xs">If no audio is detected, check Windows Settings → Privacy &amp; security → Microphone → Desktop app access.
               </p>
             </div>
@@ -1346,7 +1348,7 @@ export function SkydiveDashboard({
                       <p className="text-[12px] text-muted mt-1">{r.summary}</p>
                       {r.summary && <button className="osLink" disabled={isRunning||starting} onClick={()=>{
                         setTaskInput("");setFollowUp(r.summary.slice(0,800));share(false);
-                        setAttach(false);setIncludeContext(false);setIncludeNote(false);setTab("console");
+                        setAttach(false);setIncludeContext(false);setIncludeNote(false);setRevisit(false);setTab("console");
                       }}>Ask a follow-up →</button>}
                       {snapshots.filter(item => item.id === r.id).map(item => (
                         <details key={item.id} className="mt-2 text-xs">
@@ -1366,7 +1368,7 @@ export function SkydiveDashboard({
                         setIncludeContext(false);
                         setAttach(false);
                         setFollowUp("");setTaskInput(r.task);
-                        setTab("console");
+                        setRevisit(false);setTab("console");
                       }}
                       className="shrink-0 rounded-lg border border-line bg-subtle hover:bg-line/50 px-3 py-1.5 text-[12px] font-medium"
                     >

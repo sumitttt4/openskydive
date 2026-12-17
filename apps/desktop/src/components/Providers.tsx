@@ -27,7 +27,7 @@ const session = new Map<string, string>();
 const vendor = (spec:string) => spec.split(":")[0].toLowerCase();
 const model = (spec:string) => spec.slice(spec.indexOf(":")+1);
 const fixed = (id:string) => ["gemini","openai","anthropic","openrouter"].includes(id);
-const providerName = (spec:string) => choices.find(c=>c[0]===vendor(spec))?.[1] ?? vendor(spec);
+export const providerName = (spec:string) => choices.find(c=>c[0]===vendor(spec))?.[1] ?? vendor(spec);
 const reference = (value:string) => /^oauth:[0-9a-f-]{36}$/.test(value);
 type Model = {id:string;label:string};
 const clean = (a: Account) => ({id:a.id, name:a.name, modelSpec:a.modelSpec, baseUrl:a.baseUrl,connection:reference(a.apiKey)?a.apiKey:undefined});

@@ -7,6 +7,7 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 describe("OpenSkydive Windows Desktop UI", () => {
   it("renders Mission Control in Dry-Run mode by default and switches tabs", async () => {
     render(<App />);
+    fireEvent.click(await screen.findByText("Skip to Mission Control"));
 
     await waitFor(() => {
       expect(screen.getByRole("heading", {name:"Mission Control"})).toBeTruthy();
@@ -41,6 +42,7 @@ describe("OpenSkydive Windows Desktop UI", () => {
 
   it("can capture a Windows Screen + UIA snapshot in preview mode", async () => {
     render(<App />);
+    fireEvent.click(await screen.findByText("Skip to Mission Control"));
 
     await waitFor(() => {
       expect(screen.getByText("Snapshot")).toBeTruthy();
@@ -67,9 +69,26 @@ it("loads the first-run example for review without running it",async()=>{
 
 it("labels reminders as local and does not start a desktop run",async()=>{
   render(<App/>);
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
   fireEvent.change(await screen.findByLabelText("Task"),{target:{value:"remind me in 5 minutes to stretch"}});
   expect(screen.getByText(/Local reminder · no AI request/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Set local reminder"}));
   expect(await screen.findByText(/stretch ·/)).toBeTruthy();
   expect(screen.queryByText("Stop (Esc x2)")).toBeNull();
+});
+
+it("keeps first launch separate from task execution and remembers dismissal",async()=>{
+  const view=render(<App/>);
+  await screen.findByText("Welcome to OpenSkydive");
+  expect(screen.queryByLabelText("Task")).toBeNull();
+  expect(screen.queryByText("demo:scripted")).toBeNull();
+  expect(screen.queryByText("Killswitch")).toBeNull();
+  fireEvent.click(screen.getByText("Choose your AI"));
+  fireEvent.click(await screen.findByText("Back to setup"));
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
+  await screen.findByLabelText("Task");
+  view.unmount();
+  render(<App/>);
+  await screen.findByLabelText("Task");
+  expect(screen.queryByText("Welcome to OpenSkydive")).toBeNull();
 });

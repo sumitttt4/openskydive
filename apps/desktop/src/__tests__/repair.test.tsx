@@ -45,6 +45,7 @@ it("records and stops a draft without executing the transcript",async()=>{
   const stop=vi.spyOn(runtime.api,"stopManualRecording").mockResolvedValue(undefined);
   const run=vi.spyOn(runtime.api,"agentStartRun");
   render(<App/>);
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
   fireEvent.click(await screen.findByText("Speak"));
   expect(start).toHaveBeenCalledOnce();
   act(()=>events.get("dictation://status")?.({phase:"listening"}));

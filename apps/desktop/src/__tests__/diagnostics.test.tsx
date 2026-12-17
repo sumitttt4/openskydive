@@ -59,6 +59,7 @@ it("never attaches a previous result without permission",async()=>{
  vi.spyOn(runtime.api,"agentListRuns").mockResolvedValue([{id:"old",task:"Old request",summary:"Private old response",mode:"dry_run",status:"completed",durationMs:50,stepsCount:1,modelSpec:"demo:scripted",createdAt:"2026-12-16",appExe:"test"}])
  const start=vi.spyOn(runtime.api,"agentStartRun").mockResolvedValue("new")
  render(<App/>)
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
  fireEvent.click(await screen.findByText("Run History"))
  fireEvent.click(await screen.findByText("Ask a follow-up →"))
  fireEvent.change(screen.getByLabelText("Task"),{target:{value:"New request"}})

@@ -70,6 +70,7 @@ export function Standby({available,draft}:{available:boolean,draft:(s:string)=>v
      setHint("Mic on · local only · 15 min max")
    }catch{if(!closed){end();setHint("Could not open microphone.")}}
  }
+ if(!on && !available && !hint)return null
  return <div className="text-xs space-y-1">
    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title="Use local speech, then say Hey Skydive followed by a task. Opens a draft only." onClick={()=>on?session.current?.():void start()}>{on?"Stop standby mic":"Hey Skydive · standby"}</button>
    {hint&&<p role="status">{hint}</p>}

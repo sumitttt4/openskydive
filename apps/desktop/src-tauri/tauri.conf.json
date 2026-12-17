@@ -91,10 +91,14 @@
         "installMode": "currentUser",
         "installerHooks": "./workflows.nsh",
         "compression": "zlib",
+        "sidebarImage": "icons/setup.bmp",
+        "headerImage": "icons/header.bmp",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       },
       "wix": {
+        "bannerPath": "icons/banner.bmp",
+        "dialogImagePath": "icons/welcome.bmp",
         "language": "en-US"
       }
     },
