@@ -32,7 +32,7 @@ export default function Home() {
         <div className="intro">
           <small><i/>Open source for Windows</small>
           <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Speak or type a task on Windows. See the proposed clicks and keystrokes in Dry-Run, or use Guide in the beta to point out the next step while you stay in control.</p>
+          <p>Speak or type a Windows task. Preview the clicks, ask for a hint, or let OpenSkydive work in a window you choose.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             <a href="/workflows">Explore tasks →</a>
@@ -69,6 +69,13 @@ export default function Home() {
           <article><ScanEye/><h3>Preview the steps</h3><p>The agent reads screenshots and Windows controls. Dry-Run shows proposed actions without moving your mouse or typing.</p></article>
           <article><ShieldCheck/><h3>Take control</h3><p>Drive can click and type. Some sensitive actions prompt for approval. Press <kbd>Esc</kbd> twice quickly to stop a run.</p></article>
         </div>
+      </section>
+      <section className="previewNews">
+        <div><small>Windows · 0.3 testing preview</small>
+          <h2>“Hey Skydive, remind me in five minutes to stretch.”</h2>
+          <p>Draft tasks by voice, set local reminders and review up to three AI plans side by side. Add Windows Hello when approving flagged actions.</p>
+        </div>
+        <a href="/windows-03">Explore the preview →</a>
       </section>
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>

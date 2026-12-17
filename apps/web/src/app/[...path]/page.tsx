@@ -42,7 +42,7 @@ export default async function Page({params}:Props){
   const {title,intro,sections,category}=lookup(route);
   const story=route.startsWith("blog/");
   const workflow=route.startsWith("workflows/");
-  const related=workflow?["workflows","docs/getting-started"]:route==="docs"?["docs/getting-started","download","providers","workflows","privacy","security"]:route==="download"?["privacy","security","docs/getting-started"]:route==="privacy"?["security","providers","download"]:route==="security"?["privacy","providers","download"]:story?["workflows","providers","download","blog"]:["docs/getting-started","providers","download"].filter(r=>r!==route);
+  const related=workflow?["workflows","docs/getting-started"]:route==="docs"?["docs/getting-started","windows-03","download","providers","workflows","privacy","security"]:route==="download"?["windows-03","privacy","security","docs/getting-started"]:route==="privacy"?["security","providers","download"]:route==="security"?["privacy","providers","download"]:story?["workflows","providers","download","blog"]:["docs/getting-started","providers","download"].filter(r=>r!==route);
   if(route==="workflows")return <div className="workflowPage"><WorkflowLibrary standalone/></div>;
   return <div className={"inner "+(story?"story":"")}>
     <small><i/>{workflow?<a href="/workflows">← Workflow library</a>:story?<a href="/blog">Blog / {category}</a>:category}</small>

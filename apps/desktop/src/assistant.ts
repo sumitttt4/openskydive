@@ -47,9 +47,11 @@ export function useBook(){
      .then(()=>warn("")).catch(()=>warn("Changes could not be saved. Check Windows Credential Manager."))
  },[book,ready])
  useEffect(()=>{
-   const timer=setInterval(()=>tick(Date.now()),1000)
-   return ()=>clearInterval(timer)
- },[])
+   const next=Math.min(...book.reminders.map(r=>r.due))
+   if(!Number.isFinite(next)||next<=now)return
+   const timer=setTimeout(()=>tick(Date.now()),Math.min(60000,Math.max(0,next-Date.now())))
+   return ()=>clearTimeout(timer)
+ },[book.reminders,now])
  useEffect(()=>{
    if(!ready||paused||!book.record)return
    let alive=true

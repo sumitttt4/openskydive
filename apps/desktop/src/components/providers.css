@@ -64,3 +64,5 @@
 .modelChoice button,.providerDialog select{width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:9px;font-size:13px}
 .providerDialog select{margin-top:6px;background:var(--color-subtle)}
 .modelChoice button:hover,.modelChoice button[aria-pressed=true]{background:var(--color-subtle);color:var(--accent)}
+
+.welcomePanel .setupDisclosure{border-top:1px solid #ffffff35;margin-top:20px;padding-top:14px;max-width:none;font-size:12px}

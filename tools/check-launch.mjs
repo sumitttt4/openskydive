@@ -54,3 +54,6 @@ for (const topic of ["Dry-Run", "Windows Credential Manager", "Clear History", "
 }
 assert(site("download.html").includes('href="/privacy"'));
 assert(site("_headers").includes("microphone=()"));
+assert(site("index.html").includes('href="/windows-03"'));
+assert(site("windows-03.html").includes("Windows Hello"));
+assert(privacy.includes("Assistant data in 0.3"));

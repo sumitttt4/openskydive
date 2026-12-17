@@ -1,6 +1,6 @@
 # OpenSkydive for Windows
 
-[Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
+[0.3 test guide](WINDOWS-03.md) · [Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
 
 Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
 
@@ -27,6 +27,17 @@ Speak or type what you want on Windows. OpenSkydive streams your screen and Wind
   - **Drive Mode & Target-App Mode**: live Windows `SendInput` execution or window-scoped capture.
   - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
   - **Emergency stop**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to request a stop. Move your mouse or press a key to auto-pause Drive mode.
+
+## Windows 0.3 testing preview
+
+Start with **Load offline demo** and choose **Dry-Run**. For a local reminder, type “Remind me in five minutes to stretch” and choose **Set local reminder**. Keep the dashboard running.
+
+- **Standby** listens locally for up to 15 minutes and prepares a draft. It requires a local speech model. The system tray can end standby and Live.
+- **Assistant** saves encrypted preferences and reminders and offers an optional 500-event activity log. Review drafts before sharing. Run History is separate.
+- **Parallel plans** can prepare three requests through supported CLI agents. Review results individually. Only one task controls desktop input.
+- **Safety & Hooks** offers Windows Hello for flagged actions. Stay present and test with sample data.
+
+See [download availability](https://openskydive.live/download) for published installers. Development builds can differ from public releases.
 
 ## Windows beta
 

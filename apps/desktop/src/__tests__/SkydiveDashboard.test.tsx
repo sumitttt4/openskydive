@@ -54,3 +54,22 @@ describe("OpenSkydive Windows Desktop UI", () => {
   });
 });
 
+
+it("loads the first-run example for review without running it",async()=>{
+  render(<App/>);
+  const button=await screen.findByRole("button",{name:"Load offline demo"});
+  fireEvent.click(button);
+  await screen.findByDisplayValue("Show me a control in the current window");
+  expect(screen.getByText("Show setup guide")).toBeTruthy();
+  fireEvent.click(screen.getByText("Show setup guide"));
+  expect(screen.getByText("Load offline demo")).toBeTruthy();
+});
+
+it("labels reminders as local and does not start a desktop run",async()=>{
+  render(<App/>);
+  fireEvent.change(await screen.findByLabelText("Task"),{target:{value:"remind me in 5 minutes to stretch"}});
+  expect(screen.getByText(/Local reminder · no AI request/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Set local reminder"}));
+  expect(await screen.findByText(/stretch ·/)).toBeTruthy();
+  expect(screen.queryByText("Stop (Esc x2)")).toBeNull();
+});

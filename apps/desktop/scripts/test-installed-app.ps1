@@ -27,11 +27,12 @@ $handler = (Get-Item 'HKCU:\Software\Classes\openskydive\shell\open\command').Ge
 if ($handler -ne ('"' + $exe + '" "%1"')) { throw 'Incorrect workflow protocol handler' }
 $env:OPENSKYDIVE_SMOKE = [guid]::NewGuid().ToString()
 $marker = Join-Path ([IO.Path]::GetTempPath()) "openskydive-$env:OPENSKYDIVE_SMOKE.ready"
+$startup = [Diagnostics.Stopwatch]::StartNew()
 $first = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
 try {
   $deadline = (Get-Date).AddSeconds(60)
   do {
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 100
     $first.Refresh()
     if ($first.HasExited) { throw "App exited early with code $($first.ExitCode)" }
     $ready = (Test-Path $marker) -and ((Get-Content $marker -Raw) -eq "$($first.Id)")
@@ -41,6 +42,8 @@ try {
     if (Test-Path $catalog) { Write-Host "Models with a runtime: $(Get-Content $catalog)" }
     else { Write-Host "No model catalog signal" }
     throw "No dashboard readiness signal. Title $($first.MainWindowTitle), responding $($first.Responding)" }
+  $startup.Stop()
+  Write-Host "Installed launch to dashboard readiness (100 ms polling): $($startup.ElapsedMilliseconds) ms"
   Write-Host "Mission Control loaded settings and found a bundled runtime."
   $second = Start-Process -FilePath $exe -ArgumentList 'openskydive://workflows/launch-checklist' -WorkingDirectory $dir -PassThru
   if (!$second.WaitForExit(20000)) { throw "Second launch kept running" }

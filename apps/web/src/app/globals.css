@@ -176,3 +176,9 @@ footer .brand{margin-top:0}
   .hero .sky{padding-top:0}
   .intro .links{margin-top:24px}
 }
+
+.previewNews{border-top:1px solid #cececa;display:flex;gap:24px;justify-content:space-between;align-items:center;padding-block:52px;flex-wrap:wrap}
+.previewNews div{max-width:680px}
+.previewNews h2{font-size:clamp(26px,3.2vw,42px);margin:14px 0;line-height:1.1}
+.previewNews p{line-height:1.55;max-width:58ch}
+.previewNews a{color:#124ba8;font-weight:600;white-space:nowrap}
