@@ -92,6 +92,16 @@ footer:before{background:radial-gradient(ellipse at 12% -55%,#80bad9,transparent
 .macContact a{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;font-weight:600}
 .macContact span{color:#e3edff;font-size:14px;line-height:1.4;overflow-wrap:anywhere;user-select:all}
 
+/* Sleek daylight scrollbar (removes clunky Windows classic white track and arrow buttons) */
+html{background:#f2f1ed;scroll-behavior:smooth}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+::-webkit-scrollbar-track{background:#f2f1ed}
+::-webkit-scrollbar-thumb{background:#c2c4c0;border-radius:999px;border:2px solid #f2f1ed}
+::-webkit-scrollbar-thumb:hover{background:#8b95a2}
+::-webkit-scrollbar-corner{background:#f2f1ed}
+@supports(-moz-appearance:none){html{scrollbar-width:thin;scrollbar-color:#c2c4c0 #f2f1ed}}
+
 /* Install via PowerShell / CLI command blocks - matched to daylight paper & cobalt palette */
 .hero>div,#install>div{min-width:0}
 .cmdBar{margin-top:16px;display:flex;align-items:center;gap:10px;width:100%;max-width:460px;padding:6px 6px 6px 14px;border-radius:12px;background:#ffffffb8;border:1px solid #d4d6d6;box-shadow:0 4px 14px #1a273a0d}
@@ -110,7 +120,7 @@ footer:before{background:radial-gradient(ellipse at 12% -55%,#80bad9,transparent
 .cmdBody{padding:12px}
 .cmdBody pre{margin:0;padding:12px 14px;border-radius:10px;background:#fff;border:1px solid #e6e8ea;font:450 12.5px/1.6 var(--font-mono),monospace;color:#18222d;white-space:pre-wrap;overflow-wrap:anywhere}
 .cmdBody code{background:transparent;padding:0;color:inherit;font:inherit;white-space:inherit}
-.cmdPrompt{color:#104999;user-select:none;font-weight:700;font:700 12px/1 var(--font-mono),monospace;flex:none}
+.cmdPrompt{color:#104999;user-select:none;font:700 12px/1 var(--font-mono),monospace;flex:none}
 .cmdNote{padding:10px 4px 2px;font-size:12.5px;color:#526375;line-height:1.5}
 .releaseBox .cmdBox{margin:16px 0}
 @media(max-width:940px){.cmdBar{margin-inline:auto}}
