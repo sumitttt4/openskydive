@@ -10,6 +10,7 @@ import {LivePanel} from "./LivePanel"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  LayoutDashboard,
   AlertTriangle,
   AppWindow,
   Camera,
@@ -395,8 +396,8 @@ export function SkydiveDashboard({
       {/* Sidebar */}
       <aside className="w-[228px] shrink-0 border-r border-line bg-surface flex flex-col justify-between p-4">
         <div>
-          <div className="flex items-center justify-between mb-6 px-1">
-            <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-between mb-5">
+            <div className="flex items-center gap-2">
               <img alt="" width="32" height="32" src="/mark.svg"/>
               <div>
                 <div className="brandName leading-none">
@@ -410,13 +411,13 @@ export function SkydiveDashboard({
             <button
               type="button"
               onClick={toggleTheme}
-              title="Toggle theme"
-              className="p-1.5 rounded-md text-muted hover:text-ink hover:bg-subtle transition-colors"
+              title={settings.appTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="grid size-8 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink hover:bg-subtle transition-colors"
             >
               {settings.appTheme === "dark" ? (
-                <Sun className="h-3.5 w-3.5" />
+                <Sun size={17} aria-hidden="true" />
               ) : (
-                <Moon className="h-3.5 w-3.5" />
+                <Moon size={17} aria-hidden="true" />
               )}
             </button>
           </div>
@@ -425,7 +426,7 @@ export function SkydiveDashboard({
           <nav className="space-y-1">
             {(
               [
-                ["console", "Mission Control", Activity],
+                ["console", "Mission Control", LayoutDashboard],
                 ["assistant","Assistant",MessageCircle],
                 ["models", "Providers", Cpu],
                 ["voice", "Voice & Hotkey", Mic],
