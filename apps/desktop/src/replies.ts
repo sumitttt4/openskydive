@@ -1,3 +1,5 @@
+import {invoke} from "@tauri-apps/api/core"
+import {isTauriRuntime} from "./tauriApi"
 import {useEffect, useRef, useState} from "react"
 import type {AgentStatusEvent} from "./types"
 
@@ -13,7 +15,16 @@ export function localVoice(voices: SpeechSynthesisVoice[], language: string) {
 export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask=false) {
   const [preference,setPreference]=useState(()=>localStorage.getItem("os.localReplies"))
   const enabled=preference===null?voiceTask:preference==="yes"
-  const [available,setAvailable]=useState(false)
+  const native=isTauriRuntime()
+  const [available,setAvailable]=useState(native)
+  const nativeActive=useRef(false)
+  function stop(){
+    synth?.cancel()
+    if(nativeActive.current){
+      nativeActive.current=false
+      void invoke("speak_local_reply",{text:""}).catch(()=>{})
+    }
+  }
   const [error,setError]=useState("")
   const last=useRef("")
   const synth=window.speechSynthesis
@@ -21,20 +32,27 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
   const completed=status?.phase==="completed"
   const message=status?.message.trim()??""
   useEffect(()=>{
-    if(!synth)return
-    const update=()=>setAvailable(!!localVoice(synth.getVoices(),navigator.language))
+    const update=()=>setAvailable(native||!!(synth&&localVoice(synth.getVoices(),navigator.language)))
     update()
-    synth.addEventListener("voiceschanged",update)
-    const key=(e:KeyboardEvent)=>{if(e.key==="Escape")synth.cancel()}
+    synth?.addEventListener("voiceschanged",update)
+    const key=(e:KeyboardEvent)=>{if(e.key==="Escape")stop()}
     window.addEventListener("keydown",key)
-    return ()=>{synth.removeEventListener("voiceschanged",update);window.removeEventListener("keydown",key);synth.cancel()}
+    return ()=>{synth?.removeEventListener("voiceschanged",update);window.removeEventListener("keydown",key);stop()}
   },[synth])
   function play(){
-    if(!synth||busy||!completed||!message)return
-    const voice=localVoice(synth.getVoices(),navigator.language)
-    if(!voice)return
-    synth.cancel()
+    if(busy||!completed||!message)return
+    const voice=synth&&localVoice(synth.getVoices(),navigator.language)
+    stop()
     setError("")
+    if(!voice){
+      if(native){
+        nativeActive.current=true
+        void invoke("speak_local_reply",{text:message.slice(0,500)}).catch(()=>{
+          if(nativeActive.current)setError("Couldn’t play this reply. Check Windows speech voices and audio output.")
+        })
+      }
+      return
+    }
     const line=new SpeechSynthesisUtterance(message.slice(0,500))
     line.voice=voice
     line.lang=voice.lang
@@ -45,7 +63,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
   }
   useEffect(()=>{
     setError("")
-    synth?.cancel()
+    stop()
   },[id,busy,synth])
   useEffect(()=>{
     if(!id||!completed||last.current===id)return
@@ -54,7 +72,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     if(enabled)play()
   },[id,completed,enabled,available,busy,message])
   return {enabled,available,play,error,busy,toggle:(value:boolean)=>{
-    if(!value)synth?.cancel()
+    if(!value)stop()
     setPreference(value?"yes":"no")
     localStorage.setItem("os.localReplies",value?"yes":"no")
   }}

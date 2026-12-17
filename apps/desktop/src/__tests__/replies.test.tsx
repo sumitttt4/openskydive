@@ -20,3 +20,14 @@ it("speaks a fast voice result once after startup, respects mute and allows repl
   act(()=>result.current.play())
   expect(speak).toHaveBeenCalledTimes(2)
 })
+
+it("uses installed Windows speech if WebView has no local voice, and stops on Escape",async()=>{
+  const invoke=vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal("__TAURI_INTERNALS__",{invoke})
+  vi.stubGlobal("speechSynthesis",undefined)
+  const {unmount}=renderHook(()=>useReplies({runId:"local",phase:"completed",message:"Ready"} as AgentStatusEvent,false,true))
+  expect(invoke.mock.calls[0]?.slice(0,2)).toEqual(["speak_local_reply",{text:"Ready"}])
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))
+  expect(invoke.mock.calls[1]?.slice(0,2)).toEqual(["speak_local_reply",{text:""}])
+  unmount()
+})

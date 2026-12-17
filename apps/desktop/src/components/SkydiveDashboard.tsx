@@ -280,7 +280,8 @@ export function SkydiveDashboard({
   const [teamRun,setTeamRun]=useState("");
   const generation=useRef(0);
   const supportsTeam=/^(opencode|claude-cli):/.test(settings.agent.modelSpec);
-  const replies=useReplies(status,liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
+  const [standby,setStandby]=useState(false);
+  const replies=useReplies(status,standby||liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
   const [background,setBackground]=useState(false)
   useEffect(()=>setBackground(false),[settings.agent.mode,targetHwnd])
   const guide = settings.agent.mode === "guide";
@@ -497,11 +498,11 @@ export function SkydiveDashboard({
         </div>
 
         <div className="mt-auto space-y-3">
-                <Standby available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
+                <Standby device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
           draft={text=>{
             setRevisit(false);setTab("console");
             receiveVoice(text);
-            setErrorBanner(text?"Standby ended. Review the spoken draft before running.":"Standby ended. Speak or type a task.");
+            setErrorBanner(null);
           }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/></div>
       </aside>

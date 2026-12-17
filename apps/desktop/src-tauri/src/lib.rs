@@ -10,6 +10,7 @@ pub mod formatting;
 pub mod injector;
 pub mod meeting;
 pub mod sounds;
+mod local_reply;
 pub mod storage;
 pub mod transcribe;
 
@@ -1873,6 +1874,17 @@ async fn provider_catalog(provider: String, id: String) -> Result<Vec<connection
     connections::catalog(&provider, &id).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
+fn speak_local_reply(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    if window.label() != "main" || text.len() > 2048 || text.contains('\0') {
+        return Err("Invalid speech request".into());
+    }
+    #[cfg(windows)]
+    return local_reply::speak(&text);
+    #[cfg(not(windows))]
+    Err("Windows speech unavailable".into())
+}
+
+#[tauri::command]
 fn gemini_key_page() -> Result<(), String> {
     connections::gemini_key_page().map_err(|e| e.to_string())
 }
@@ -2148,6 +2160,7 @@ pub fn run() {
             provider_forget,
             provider_catalog,
             gemini_key_page,
+            speak_local_reply,
             chatgpt_usage,
             agent_test_provider,
             agent_list_runs,

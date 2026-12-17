@@ -164,3 +164,13 @@
 .osDesktop .replyBody {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:14px}
 .osDesktop .replyBody button {display:block;margin-top:6px}
 @media(max-width:760px){.osDesktop .firstRun footer{align-items:flex-start;flex-direction:column}.osDesktop .setupSteps button{padding:14px;gap:10px}}
+.osDesktop .standbyPanel {display:grid;gap:8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.osDesktop .standbyPanel button {width:100%}
+.osDesktop .standbyPanel button[aria-pressed=true] {color:var(--focus);border-color:var(--focus)}
+.standbyPanel small {color:var(--color-muted);font-size:12px}
+@media(max-height:680px){
+  .osDesktop .firstRun {margin:0 auto}
+  .osDesktop .setupSteps button,.osDesktop .firstRun footer {padding:12px}
+  .osDesktop .firstRun header {margin-bottom:14px}
+  .osDesktop .firstRun footer {gap:8px;margin:12px 0}
+}
