@@ -269,8 +269,8 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("agent_resume_run");
   },
 
-  async agentConfirmStep(approved: boolean): Promise<boolean> {
-    if (isTauriRuntime()) return tauriInvoke("agent_confirm_step", { approved });
+  async agentConfirmStep(approved: boolean, runId:string, stepIndex:number, hello:boolean): Promise<boolean> {
+    if (isTauriRuntime()) return tauriInvoke("agent_confirm_step", { approved, runId, stepIndex, hello });
     return true;
   },
 

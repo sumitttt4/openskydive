@@ -50,6 +50,7 @@ pub fn execute_command(
     frame: &CapturedFrame,
     mode: AgentMode,
     norm1000: bool,
+    allowed: &dyn Fn() -> bool,
 ) -> Result<ExecutionOutcome> {
     let t0 = std::time::Instant::now();
     let dry_run = mode.read_only();
@@ -113,7 +114,7 @@ pub fn execute_command(
             win_input::mouse_scroll(*dx, *dy)?;
         }
         AgentCommand::TypeText { text } => {
-            win_input::type_unicode(text)?;
+            win_input::type_unicode(text, allowed)?;
         }
         AgentCommand::Press { keys } => {
             win_input::press_combo(keys)?;
@@ -297,8 +298,19 @@ mod win_input {
         Ok(())
     }
 
-    pub fn type_unicode(text: &str) -> Result<()> {
-        for ch in text.chars() {
+    pub fn type_unicode(text: &str, allowed: &dyn Fn() -> bool) -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
+        let focus = || {
+            let mut info = GUITHREADINFO::default();
+            info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            unsafe { GetGUIThreadInfo(0, &mut info) }.ok()?;
+            (!info.hwndFocus.0.is_null()).then_some(info.hwndFocus)
+        };
+        let initial = focus();
+        for (count,ch) in text.chars().enumerate() {
+            if initial.is_none() || !allowed() || focus()!=initial {
+                return Err(anyhow!("Typing interrupted after {count} characters sent. Review before continuing."));
+            }
             if ch == '\n' {
                 press_vk(VK_RETURN)?;
                 continue;
@@ -461,7 +473,7 @@ mod win_input {
     pub fn mouse_up(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_click(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_scroll(_dx: i32, _dy: i32) -> Result<()> { Ok(()) }
-    pub fn type_unicode(_text: &str) -> Result<()> { Ok(()) }
+    pub fn type_unicode(_text: &str, _allowed: &dyn Fn() -> bool) -> Result<()> { Ok(()) }
     pub fn press_combo(_keys: &[String]) -> Result<()> { Ok(()) }
 }
 

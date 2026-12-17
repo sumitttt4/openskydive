@@ -93,7 +93,7 @@ pub struct AgentRuntime {
     pub killswitch: Arc<KillswitchState>,
     pub running: AtomicBool,
     pub superseded: AtomicBool,
-    pub pending_confirm: Mutex<Option<oneshot::Sender<bool>>>,
+    pub pending_confirm: Mutex<Option<(String, u32, oneshot::Sender<bool>)>>,
     pub active_run_id: Mutex<Option<String>>,
 }
 
@@ -115,17 +115,23 @@ impl AgentRuntime {
     pub fn stop_active(&self) {
         self.killswitch.trigger_kill();
         if let Ok(mut slot) = self.pending_confirm.lock() {
-            if let Some(tx) = slot.take() {
+            if let Some((_, _, tx)) = slot.take() {
                 let _ = tx.send(false);
             }
         }
     }
 
     pub fn resolve_confirm(&self, approved: bool) -> bool {
+        !approved && self.answer_step("", 0, false)
+    }
+
+    pub fn answer_step(&self, run: &str, step: u32, approved: bool) -> bool {
+        if approved && run.is_empty() { return false; }
         if let Ok(mut slot) = self.pending_confirm.lock() {
-            if let Some(tx) = slot.take() {
-                let _ = tx.send(approved);
-                return true;
+            if !run.is_empty() && !matches!(slot.as_ref(), Some((r,s,_)) if r==run && *s==step) { return false; }
+            if let Some((_, _, tx)) = slot.take() {
+                if !tx.is_closed() { return tx.send(approved).is_ok(); }
+                return false;
             }
         }
         false
@@ -597,7 +603,7 @@ async fn run_loop(
                         if verdict.action == SafetyAction::Confirm && !dry_run {
                             let (c_tx, c_rx) = oneshot::channel::<bool>();
                             if let Ok(mut slot) = runtime.pending_confirm.lock() {
-                                *slot = Some(c_tx);
+                                *slot = Some((run_id.clone(), step_index, c_tx));
                             }
 
                             let prompt = ConfirmPromptPayload {
@@ -636,7 +642,7 @@ async fn run_loop(
                             .unwrap_or(false);
 
                             if let Ok(mut slot) = runtime.pending_confirm.lock() {
-                                *slot = None;
+                                if matches!(slot.as_ref(), Some((r,s,_)) if r==&run_id && *s==step_index) { *slot = None; }
                             }
                             if !approved || runtime.cancelled() {
                                 feedback.push(format!("User declined '{}'", raw));
@@ -777,7 +783,7 @@ async fn run_loop(
                             }
                             last_dispatch = Some((cmd.clone(), frame.jpeg_base64.clone()));
                         }
-                        let exec = execute_command(&cmd, &frame, req.mode, true);
+                        let exec = execute_command(&cmd, &frame, req.mode, true, &|| !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() && foreground_hwnd()==inspection.hwnd);
                         match exec {
                             Ok(outcome) => {
                                 if first_action && cmd.is_mutating() && !dry_run && !outcome.dry_run {
@@ -1052,3 +1058,15 @@ mod recovery_tests {
     }
 }
 
+
+#[test]
+fn confirmation_applies_once_to_exact_step() {
+    let runtime=AgentRuntime::new();
+    let (tx,mut rx)=oneshot::channel();
+    *runtime.pending_confirm.lock().unwrap()=Some(("one".into(),3,tx));
+    assert!(!runtime.answer_step("two",3,true));
+    assert!(!runtime.answer_step("one",2,true));
+    assert!(runtime.answer_step("one",3,true));
+    assert!(!runtime.answer_step("one",3,true));
+    assert_eq!(rx.try_recv(),Ok(true));
+}

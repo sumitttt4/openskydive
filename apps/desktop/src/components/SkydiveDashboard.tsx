@@ -82,6 +82,14 @@ export function SkydiveDashboard({
   },[]);
   const [taskInput, setTaskInput] = useState("");
   const [status, setStatus] = useState<AgentStatusEvent | null>(null);
+  const [hello,setHello]=useState(()=>localStorage.getItem("hello-confirm")==="1");
+  function answer(approved:boolean){
+    const c=status?.confirm;
+    if(!c)return;
+    void api.agentConfirmStep(approved,c.runId,c.stepIndex,hello).then(ok=>{
+      if(!ok)setErrorBanner("This approval expired. Review the current step.");
+    }).catch(e=>setErrorBanner(String(e)));
+  }
   const [steps, setSteps] = useState<AgentStepEvent[]>([]);
   const [windows, setWindows] = useState<WindowTargetInfo[]>([]);
   const [targetHwnd, setTargetHwnd] = useState<number | null>(null);
@@ -779,14 +787,14 @@ export function SkydiveDashboard({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => api.agentConfirmStep(false)}
+                    onClick={() => answer(false)}
                     className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-medium hover:bg-subtle"
                   >
                     Deny
                   </button>
                   <button
                     type="button"
-                    onClick={() => api.agentConfirmStep(true)}
+                    onClick={() => answer(true)}
                     className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-1.5 text-[12px] font-semibold"
                   >
                     Approve and return to the target within 8 seconds
@@ -1139,6 +1147,7 @@ export function SkydiveDashboard({
               <p><strong>Audio · </strong>{settings.byok.enabled ? "Your speech API can receive audio clips." : "Speech recognition runs locally."} Your AI may still receive the transcript. Live listens between tasks. Meeting capture can include PC audio.</p>
               <p><strong>Input and files · </strong>Shortcuts and pause controls monitor input. Drive can click, type and access files through apps. Pasting may leave text in clipboard history.</p>
               <p><strong>Storage · </strong>Settings containing manual keys are encrypted. Saved screenshots are unencrypted on this PC. Clearing runs and screenshots leaves separate transcripts, exports and provider records intact.</p>
+              <label className="block"><input type="checkbox" checked={hello} onChange={e=>{localStorage.setItem("hello-confirm",e.target.checked?"1":"0");setHello(e.target.checked)}}/> Ask Windows Hello before approving a flagged action (PIN or biometric)</label>
               <button type="button" className="osLink" onClick={()=>setTab("history")}>Review Run History</button>
             </section>
 

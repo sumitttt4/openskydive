@@ -1615,8 +1615,50 @@ fn agent_resume_run(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn agent_confirm_step(state: State<'_, AppState>, approved: bool) -> bool {
-    state.agent_runtime.resolve_confirm(approved)
+async fn agent_confirm_step(window: tauri::WebviewWindow, state: State<'_, AppState>, approved: bool, run_id:String, step_index:u32, hello:bool) -> Result<bool,String> {
+    if window.label()!="main" || run_id.is_empty() { return Ok(false); }
+    if approved && hello {
+        #[cfg(not(windows))]
+        return Err("Windows Hello unavailable".into());
+        #[cfg(windows)]
+        {
+            let hwnd = window.hwnd().map_err(|e|e.to_string())?.0 as isize;
+            let ok=tauri::async_runtime::spawn_blocking(move || verify_user(hwnd))
+                .await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+            if !ok { return Err("Windows verification cancelled or unavailable. Action not approved.".into()); }
+        }
+    }
+    Ok(state.agent_runtime.answer_step(&run_id,step_index,approved))
+}
+
+#[cfg(windows)]
+fn verify_user(hwnd:isize)->windows::core::Result<bool>{
+    use windows::{core::{factory,HSTRING},Foundation::IAsyncOperation,
+        Security::Credentials::UI::{UserConsentVerifier,UserConsentVerificationResult},
+        Win32::{Foundation::HWND,System::WinRT::IUserConsentVerifierInterop}};
+    let verifier=factory::<UserConsentVerifier,IUserConsentVerifierInterop>()?;
+    let op:IAsyncOperation<UserConsentVerificationResult>=unsafe {
+        verifier.RequestVerificationForWindowAsync(HWND(hwnd as _), &HSTRING::from("Approve the reviewed OpenSkydive action once"))?
+    };
+    Ok(op.get()? == UserConsentVerificationResult::Verified)
+}
+
+#[tauri::command]
+fn assistant_store(window:tauri::WebviewWindow, state:State<'_,AppState>, data:Option<String>)->Result<String,String>{
+    if window.label()!="main" {return Err("Dashboard only".into());}
+    let path=state.models_dir.with_file_name("assistant-v1.enc");
+    if let Some(value)=data {
+        if value.len()>524288 {return Err("Clear older activity before saving.".into());}
+        let sealed=connections::seal_settings(&value).map_err(|e|e.to_string())?;
+        let temp=path.with_extension("tmp");
+        std::fs::write(&temp,sealed).and_then(|_|std::fs::rename(temp,path)).map_err(|e|e.to_string())?;
+        return Ok(String::new());
+    }
+    match std::fs::read_to_string(path) {
+        Ok(blob)=>connections::unlock_settings(&blob).map_err(|e|e.to_string()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(String::new()),
+        Err(e)=>Err(e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1892,6 +1934,7 @@ pub fn run() {
             agent_stop_run,
             agent_resume_run,
             agent_confirm_step,
+            assistant_store,
             agent_list_windows,
             agent_capture_preview,
             provider_sign_in,
