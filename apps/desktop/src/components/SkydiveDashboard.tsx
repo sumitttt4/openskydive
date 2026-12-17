@@ -1105,6 +1105,29 @@ export function SkydiveDashboard({
                     catch(e){setErrorBanner(String(e))}
                   }}>Save shortcut</button>
                 </label>
+
+                <label className="block space-y-1.5 md:col-span-2">
+                  <span className="text-[12px] font-medium">Speech language</span>
+                  <select
+                    aria-label="Speech language"
+                    value={settings.language}
+                    onChange={async (e) => {
+                      const saved = await api.updateSettings({
+                        ...settings,
+                        language: e.target.value,
+                      });
+                      onSettingsChanged(saved);
+                    }}
+                    className="w-full rounded-lg border border-line bg-subtle px-3 py-2 text-[12px]"
+                  >
+                    <option value="en">English (including Indian English)</option>
+                    <option value="auto">Auto-detect (multilingual / Hinglish with Whisper)</option>
+                    <option value="hi">Hindi (requires Whisper Large v3 Turbo)</option>
+                  </select>
+                  <span className="block text-[11px] text-muted">
+                    Use Whisper Large v3 Turbo with Auto-detect or Hindi for Hinglish and Hindi commands. Parakeet TDT v3 is optimized for fast English and European languages.
+                  </span>
+                </label>
               </div>
             </div>
 
@@ -1168,6 +1191,28 @@ export function SkydiveDashboard({
                             className="rounded-lg border border-line bg-surface hover:bg-subtle px-2.5 py-1.5 text-[12px] font-medium"
                           >
                             {testingModelId === m.id ? "Testing…" : "Test"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!testingModelId || !!downloadingId || liveActive || listening || transcribing}
+                            onClick={async () => {
+                              setDownloadIssue(null); setModelTestNotice(null); setDownloadingId(m.id);
+                              try {
+                                const repaired = await api.repairModel(m.id);
+                                if (!repaired.installed) throw Error("Incomplete speech files");
+                                onModelsChanged(await api.listModels());
+                                setModelTestNotice({ id: m.id, ok: true, text: "Speech model files repaired and verified." });
+                              } catch (e) {
+                                setModelTestNotice({ id: m.id, ok: false, text: String(e) });
+                              } finally {
+                                setDownloadingId(null);
+                                setDownloadProgress(null);
+                              }
+                            }}
+                            className="rounded-lg border border-line bg-surface hover:bg-subtle px-2.5 py-1.5 text-[12px] font-medium"
+                            title="Re-download and verify model files"
+                          >
+                            Repair
                           </button>
                           <button
                             type="button"

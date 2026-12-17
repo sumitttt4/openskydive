@@ -10,7 +10,8 @@ pub struct Session {
     id: String,
     hwnd: isize,
     pid: u32,
-    allowed: Vec<(isize,u32,String)>,
+    start_time: u64,
+    allowed: Vec<(isize, u32, u64, String)>,
     exe: String,
     gate: Option<FrameGate>,
     share: bool,
@@ -38,7 +39,10 @@ impl Session {
         if self.id != id || state.agent_runtime.killswitch.is_killed() {
             return Err("Session stopped".into());
         }
-        if foreground_hwnd() != self.hwnd || process(self.hwnd)? != self.pid {
+        if foreground_hwnd() != self.hwnd
+            || process(self.hwnd)? != self.pid
+            || !agent::capture::verify_window_identity(self.hwnd, self.pid, self.start_time)
+        {
             return Err("Focus the selected window".into());
         }
         Ok(())
@@ -82,13 +86,14 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         return Err("Choose Target App and a vision provider".into());
     }
     if !streaming && !settings.byok.enabled && !catalog_with_runtimes(&state).iter()
-        .any(|m|m.id == settings.active_model_id && m.installed && m.runtime_ready) {
-        return Err("Install the selected speech model and its runtime before starting Live".into());
+        .any(|m| m.installed && m.runtime_ready) {
+        return Err("Install a local speech model and its runtime before starting Live".into());
     }
     let windows = list_visible_windows();
     let win = windows.iter().find(|w|w.hwnd == hwnd && hwnd != 0)
         .ok_or("Refresh the window list")?;
     let pid = process(hwnd)?;
+    let start_time = agent::uia::process_start_time(pid);
     if win.app_exe.is_empty() || win.app_exe.eq_ignore_ascii_case("unknown") {
         return Err("Could not identify the selected app".into());
     }
@@ -96,7 +101,7 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
         return Err("Live is disabled for sensitive apps".into());
     }
     if extra.len()>4 {return Err("Choose up to four additional windows".into());}
-    let mut allowed=vec![(hwnd,pid,win.app_exe.clone())];
+    let mut allowed=vec![(hwnd,pid,start_time,win.app_exe.clone())];
 
     for handle in extra {
         let target=windows.iter().find(|w|w.hwnd==handle).ok_or("Refresh the window list")?;
@@ -104,11 +109,12 @@ pub fn live_begin(app: AppHandle, state: State<'_, AppState>, hwnd: isize, share
             || settings.agent.sensitive_apps.iter().any(|name|name.eq_ignore_ascii_case(&target.app_exe)){
             return Err("Remove sensitive or unidentified windows".into());
         }
-        allowed.push((handle,process(handle)?,target.app_exe.clone()));
+        let ep = process(handle)?;
+        allowed.push((handle, ep, agent::uia::process_start_time(ep), target.app_exe.clone()));
     }
     let id = uuid::Uuid::new_v4().to_string();
     state.agent_runtime.killswitch.arm_for_live();
-    *slot = Some(Session {id:id.clone(), hwnd, pid, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![], continuity, arrows_only, local_wake});
+    *slot = Some(Session {id:id.clone(), hwnd, pid, start_time, allowed, exe:win.app_exe.clone(), share, gate:Some(FrameGate::new()), recent:vec![], continuity, arrows_only, local_wake});
     drop(slot);
     exclude_own_overlays(&app);
     show_capsule_no_focus(&app,&settings);
@@ -137,9 +143,12 @@ pub fn live_focus(live: State<'_,Live>, state: State<'_,AppState>, id:String) ->
     let active=foreground_hwnd();
     if active!=s.hwnd {
         if state.agent_runtime.running.load(SeqCst){return Ok(0);}
-        let Some((_,pid,exe))=s.allowed.iter().find(|item|item.0==active) else{return Ok(0)};
-        if process(active)?!=*pid{return Err("Window changed".into());}
+        let Some((_,pid,start_time,exe))=s.allowed.iter().find(|item|item.0==active) else{return Ok(0)};
+        if process(active)?!=*pid || !agent::capture::verify_window_identity(active, *pid, *start_time) {
+            return Err("Window changed".into());
+        }
         s.pid=*pid;
+        s.start_time=*start_time;
         s.exe=exe.clone();
         s.hwnd=active;
         if !s.continuity { s.recent.clear(); }
@@ -217,8 +226,12 @@ pub async fn live_prepare(app:AppHandle,id:String,hwnd:isize)->Result<(),String>
         if s.hwnd!=hwnd || s.arrows_only || state.agent_runtime.running.load(SeqCst){return Ok(())}
     }
     let a=state.storage.get_settings().map_err(|e|e.to_string())?.agent;
-    if a.mode==AgentMode::TargetApp && a.model_spec=="codex:codex" {
-        crate::agent_bridge::prepare("codex").await;
+    if a.mode==AgentMode::TargetApp {
+        if a.model_spec=="codex:codex" {
+            crate::agent_bridge::prepare("codex").await;
+        } else if let Some(acp_id) = a.model_spec.strip_prefix("acp:") {
+            crate::agent_bridge::prepare(acp_id).await;
+        }
     }
     Ok(())
 }
@@ -253,6 +266,7 @@ pub async fn live_interrupt(app:AppHandle,id:String) -> Result<(),String> {
         if !runtime.running.load(SeqCst) {return Ok(());}
         runtime.superseded.store(true,SeqCst);
         runtime.resolve_confirm(false);
+        agent::executor::release_all_modifiers_and_buttons();
     }
     for _ in 0..100 {
         if !runtime.running.load(SeqCst) {return Ok(());}
@@ -367,6 +381,7 @@ pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:St
         return Err("Standby requires idle local speech".into());
     }
     let samples=decode_audio(&pcm)?;
-    let out=build_engine(&state,&settings).transcribe(&samples,"en").await.map_err(|e|e.to_string())?;
+    let lang = if settings.language.trim().is_empty() { "en" } else { settings.language.as_str() };
+    let out=build_engine(&state,&settings).transcribe(&samples, lang).await.map_err(|e|e.to_string())?;
     Ok(out.text)
 }

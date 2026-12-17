@@ -191,6 +191,12 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("cancel_model_download");
   },
 
+  async repairModel(modelId: string): Promise<ModelDescriptor> {
+    if (isTauriRuntime()) return tauriInvoke("repair_model", { modelId });
+    previewModels = previewModels.map((m) => (m.id === modelId ? { ...m, installed: true } : m));
+    return previewModels.find((m) => m.id === modelId)!;
+  },
+
   async testSpeechModel(modelId: string): Promise<number> {
     if (isTauriRuntime()) return tauriInvoke("test_speech_model", { modelId });
     return 42;

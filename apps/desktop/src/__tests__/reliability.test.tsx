@@ -49,10 +49,15 @@ describe("Voice model self-test and Home starters", () => {
     fireEvent.click(screen.getByText("Open Chrome"));
     expect((screen.getByLabelText("Task") as HTMLInputElement).value).toBe("Open Chrome");
 
-    // Switch to Voice & Hotkey tab and verify installed local model exposes Test button
+    // Switch to Voice & Hotkey tab and verify installed local model exposes Test, Repair, and Speech language selector
     fireEvent.click(screen.getByText("Voice & Hotkey"));
+    expect((screen.getByLabelText("Speech language") as HTMLSelectElement).value).toBe("en");
     const testBtn = await screen.findByRole("button", { name: "Test" });
     fireEvent.click(testBtn);
     expect(await screen.findByText(/Speech model self-test passed/)).toBeTruthy();
+
+    const repairBtn = screen.getByRole("button", { name: "Repair" });
+    fireEvent.click(repairBtn);
+    expect(await screen.findByText(/Speech model files repaired and verified/)).toBeTruthy();
   });
 });

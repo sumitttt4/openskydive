@@ -83,7 +83,7 @@ impl AudioCaptureHandle {
         let (result_tx, result_rx) = std::sync::mpsc::channel::<Result<CapturedAudio>>();
 
         std::thread::Builder::new()
-            .name("betterwispr-audio-capture".to_string())
+            .name("openskydive-audio-capture".to_string())
             .spawn(move || {
                 let recorder = match AudioRecorder::start(device_name.as_deref(), on_rms) {
                     Ok(rec) => {
@@ -143,8 +143,11 @@ impl AudioRecorder {
                 }
             }
         }
-        host.default_input_device()
-            .ok_or_else(|| anyhow!("No default microphone input device found"))
+        host.default_input_device().ok_or_else(|| {
+            anyhow!(
+                "No microphone input device detected. Connect a microphone or allow microphone access in Windows Settings -> Privacy & security -> Microphone."
+            )
+        })
     }
 
     pub fn start<F>(device_name: Option<&str>, on_rms: F) -> Result<Self>
@@ -411,6 +414,13 @@ mod tests {
         let samples = vec![0.1f32; 48_000];
         let out = resample_to_16k(&samples, 48_000).expect("resample should succeed");
         assert!((out.len() as isize - 16_000).abs() <= 32);
+    }
+
+    #[test]
+    fn resamples_44100_to_16k_length() {
+        let samples = vec![0.1f32; 44_100];
+        let out = resample_to_16k(&samples, 44_100).expect("44.1k resample should succeed");
+        assert!((out.len() as isize - 16_000).abs() <= 48);
     }
 
     #[test]

@@ -45,7 +45,7 @@ impl MeetingCaptureHandle {
         let (result_tx, result_rx) = std::sync::mpsc::channel::<Result<CapturedMeetingAudio>>();
 
         std::thread::Builder::new()
-            .name("betterwispr-meeting-capture".to_string())
+            .name("openskydive-meeting-capture".to_string())
             .spawn(move || {
                 let session = match DualStreamSession::start(mic_device_name.as_deref()) {
                     Ok(s) => {

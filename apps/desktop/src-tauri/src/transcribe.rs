@@ -26,6 +26,10 @@ pub struct ModelDescriptor {
     /// Whether the speech runtime this model needs was found (bundled or user-provided).
     #[serde(default)]
     pub runtime_ready: bool,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -461,6 +465,8 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
             file_name: "parakeet-tdt-v3/encoder.int8.onnx".into(),
             installed: false,
             runtime_ready: false,
+            version: "0.6b-v3-int8".into(),
+            expected_sha256: None,
         },
         ModelDescriptor {
             id: "whisper-large-v3-turbo".into(),
@@ -476,6 +482,8 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
             file_name: "whisper-large-v3-turbo.bin".into(),
             installed: false,
             runtime_ready: false,
+            version: "large-v3-turbo-q5_0".into(),
+            expected_sha256: None,
         },
         ModelDescriptor {
             id: "whisper-small-en".into(),
@@ -491,6 +499,8 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
             file_name: "whisper-small-en.bin".into(),
             installed: false,
             runtime_ready: false,
+            version: "small.en-q5_1".into(),
+            expected_sha256: None,
         },
     ];
 
@@ -623,6 +633,57 @@ pub fn is_trusted_model_host(url: &str) -> bool {
         || h.ends_with(".amazonaws.com")
 }
 
+/// Verifies available disk space on the target drive before starting a large download.
+pub fn check_free_disk_space(dir: &Path, required_bytes: u64) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free_caller = 0u64;
+        let mut total = 0u64;
+        let mut total_free = 0u64;
+        if unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(wide.as_ptr()),
+                Some(&mut free_caller),
+                Some(&mut total),
+                Some(&mut total_free),
+            )
+        }
+        .is_ok()
+        {
+            // Keep 128 MB safety headroom in addition to model size.
+            let needed = required_bytes.saturating_add(128 * 1024 * 1024);
+            if free_caller < needed {
+                let need_mb = needed / (1024 * 1024);
+                let avail_mb = free_caller / (1024 * 1024);
+                anyhow::bail!(
+                    "Not enough free disk space in {}. Need about {need_mb} MB free, but only {avail_mb} MB is available.",
+                    dir.display()
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (dir, required_bytes);
+    Ok(())
+}
+
+/// Verifies a computed SHA-256 hex digest against an optional pinned expected digest.
+pub fn verify_sha256(computed_hex: &str, expected: Option<&str>) -> Result<()> {
+    if let Some(exp) = expected.map(str::trim).filter(|s| !s.is_empty()) {
+        if !computed_hex.eq_ignore_ascii_case(exp) {
+            anyhow::bail!(
+                "Downloaded speech model failed checksum verification (corrupted or tampered file). Retry the download."
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Persists a staged download file with retry backoff for Windows antivirus scanners
 /// and falls back to explicit copy+remove if rename hits a transient OS error.
 async fn activate_staged_file(staged_path: &Path, dest: &Path, rel: &str) -> Result<()> {
@@ -699,6 +760,7 @@ where
             models_dir.display()
         )
     })?;
+    check_free_disk_space(models_dir, estimated_total)?;
     cleanup_stale_parts(models_dir);
 
     let client = reqwest::Client::builder()
@@ -788,6 +850,8 @@ where
 
         let before = downloaded;
         let mut head_sample: Vec<u8> = Vec::with_capacity(64);
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
         let mut stream = response.bytes_stream();
 
         while let Some(chunk) = stream.next().await {
@@ -815,6 +879,7 @@ where
                 let take = (64 - head_sample.len()).min(bytes.len());
                 head_sample.extend_from_slice(&bytes[..take]);
             }
+            hasher.update(&bytes);
             if let Err(e) = file.write_all(&bytes).await {
                 drop(file);
                 let _ = tokio::fs::remove_file(&staged_path).await;
@@ -852,7 +917,15 @@ where
             percent: 99.0,
             status: "validating".into(),
         });
-        if let Err(e) = validate_artifact_header(rel, &head_sample, received) {
+        let digest = format!("{:x}", hasher.finalize());
+        let expected_hash = if artifacts.len() == 1 {
+            descriptor.expected_sha256.as_deref()
+        } else {
+            None
+        };
+        if let Err(e) = validate_artifact_header(rel, &head_sample, received)
+            .and_then(|()| verify_sha256(&digest, expected_hash))
+        {
             let _ = tokio::fs::remove_file(&staged_path).await;
             return Err(e);
         }
@@ -953,5 +1026,12 @@ mod tests {
         assert!(is_trusted_model_host("https://cdn-lfs.hf.co/repos/foo"));
         assert!(!is_trusted_model_host("http://huggingface.co/foo"));
         assert!(!is_trusted_model_host("https://evil.example.com/model.bin"));
+    }
+
+    #[test]
+    fn rejects_mismatched_sha256_checksum() {
+        assert!(verify_sha256("abcdef1234", Some("ABCDEF1234")).is_ok());
+        assert!(verify_sha256("abcdef1234", None).is_ok());
+        assert!(verify_sha256("abcdef1234", Some("0000000000")).is_err());
     }
 }

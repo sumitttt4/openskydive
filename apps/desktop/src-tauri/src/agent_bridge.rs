@@ -307,14 +307,25 @@ impl Server {
 
 // Startup only. No transcript, screenshot, account query or inference.
 pub async fn prepare(id: &str) {
+    if !AGENTS.iter().any(|a| a.0 == id) {
+        return;
+    }
     let Ok(mut slot) = WARM.try_lock() else {
         return;
     };
-    if slot.is_some() {
+    if slot.as_ref().is_some_and(|s| s.id == id) {
         return;
     }
     if let Ok(Ok(server)) = timeout(Duration::from_secs(3), Server::start(id)).await {
         *slot = Some(server);
+    }
+}
+
+/// Drops any warm Codex/ACP child process immediately (with `kill_on_drop(true)`)
+/// so application exit never leaves zombie background agents running.
+pub fn shutdown_sync() {
+    if let Ok(mut slot) = WARM.try_lock() {
+        *slot = None;
     }
 }
 

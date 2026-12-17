@@ -912,7 +912,9 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
             }
         }
     })
-    .map_err(|e| format!("Failed to register global shortcut '{shortcut_str}': {e}"))?;
+    .map_err(|e| format!(
+        "Shortcut '{shortcut_str}' is already in use by another Windows app (such as PowerToys Run). Try Ctrl+Shift+Space or Alt+Shift+Space instead. ({e})"
+    ))?;
 
     if !paste_last.is_empty() && !paste_last.eq_ignore_ascii_case(shortcut_str) {
         gs.on_shortcut(paste_last, |app_handle, _shortcut, event| {
@@ -1125,6 +1127,41 @@ async fn download_model(
 #[tauri::command]
 fn cancel_model_download(state: State<'_, AppState>) {
     state.model_download_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn repair_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<ModelDescriptor, String> {
+    let _guard = MODEL_WRITE
+        .try_lock()
+        .map_err(|_| "Another speech model operation is in progress. Try again shortly.")?;
+    state.model_download_cancel.store(false, Ordering::SeqCst);
+    let catalog = list_model_catalog(&state.models_dir);
+    let descriptor = catalog
+        .into_iter()
+        .find(|m| m.id == model_id)
+        .ok_or_else(|| format!("Unknown model id: {model_id}"))?;
+    delete_model_files(&state.models_dir, &descriptor);
+
+    let app_emit = app.clone();
+    download_model_file(
+        &state.models_dir,
+        &descriptor,
+        &state.model_download_cancel,
+        move |ev| {
+            let _ = app_emit.emit("models://download-progress", ev);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    catalog_with_runtimes(&state)
+        .into_iter()
+        .find(|m| m.id == model_id)
+        .ok_or_else(|| "Model missing after repair".to_string())
 }
 
 #[tauri::command]
@@ -1949,6 +1986,10 @@ pub fn run() {
                         set_shortcuts_paused_internal(app_handle, now_paused);
                     }
                     "quit" => {
+                        live::close(app_handle, None);
+                        app_handle.state::<AppState>().agent_runtime.stop_active();
+                        agent_bridge::shutdown_sync();
+                        agent::executor::release_all_modifiers_and_buttons();
                         app_handle.exit(0);
                     }
                     _ => {}
@@ -1999,6 +2040,7 @@ pub fn run() {
             list_models,
             download_model,
             cancel_model_download,
+            repair_model,
             test_speech_model,
             delete_model,
             list_input_devices,
