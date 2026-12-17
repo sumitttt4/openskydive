@@ -221,6 +221,7 @@ impl Server {
         prompt: Option<&str>,
         jpeg: Option<&str>,
         scope: &str,
+        selection: Option<&str>,
     ) -> Result<String> {
         if self.id != "codex" {
             if !self.conversation.reusable(scope) {
@@ -234,6 +235,15 @@ impl Server {
                     .as_str()
                     .context("Sign into the agent and enable ACP")?;
                 ensure!(!sid.is_empty(), "Empty ACP session");
+                if let Some(model) = selection {
+                    let (config, models) = model_options(&s);
+                    ensure!(models.iter().any(|m|m.id==model), "This model is unavailable. Refresh Antigravity models.");
+                    if let Some(config_id) = config {
+                        self.rpc("session/set_config_option",json!({"sessionId":sid,"configId":config_id,"value":model})).await?;
+                    } else {
+                        self.rpc("session/set_model",json!({"sessionId":sid,"modelId":model})).await?;
+                    }
+                }
                 self.conversation = Conversation {
                     scope: scope.into(),
                     id: sid.into(),
@@ -243,6 +253,7 @@ impl Server {
             let sid = self.conversation.id.clone();
             self.conversation.turns += 1;
             let Some(text) = prompt else {
+                if let Some(model)=selection {return Ok(format!("Agent accepted {model}."));}
                 return Ok("ACP session opened. Uses the agent’s default model and billing.".into());
             };
             let response = self
@@ -335,6 +346,11 @@ pub async fn ask(
     jpeg: Option<&str>,
     scope: &str,
 ) -> Result<String> {
+    let (id, selection) = match id.split_once('/') {
+        Some(("antigravity", model)) if !model.is_empty() => ("antigravity",Some(model)),
+        _ => (id,None),
+    };
+    let scope=if scope.is_empty(){String::new()}else{format!("{scope}:{selection:?}")};
     ensure!(AGENTS.iter().any(|a| a.0 == id), "Unknown agent");
     let mut slot = timeout(Duration::from_secs(4), WARM.lock())
         .await
@@ -359,7 +375,7 @@ pub async fn ask(
                 }
                 _ => Server::start(id).await?,
             };
-            let response = server.request(prompt, jpeg, scope).await?;
+            let response = server.request(prompt, jpeg, &scope, selection).await?;
             if server.sequence < 60 {
                 *slot = Some(server);
             }
@@ -425,9 +441,46 @@ pub fn codex_login(window: tauri::WebviewWindow) -> Result<(), String> {
 
 // A background plan has no reference to the active desktop or its conversation.
 pub async fn independent_plan(id:&str, prompt:&str)->Result<String> {
+    let (id,selection)=match id.split_once('/'){Some(("antigravity",m))=>("antigravity",Some(m)),_=>(id,None)};
     ensure!(AGENTS.iter().any(|a|a.0==id),"Unknown local agent");
     timeout(Duration::from_secs(90), async {
         let mut server=Server::start(id).await?;
-        server.request(Some(prompt),None,&uuid::Uuid::new_v4().to_string()).await
+        server.request(Some(prompt),None,&uuid::Uuid::new_v4().to_string(),selection).await
     }).await.context("Background agent timed out")?
+}
+
+fn model_options(s:&Value)->(Option<&str>,Vec<crate::connections::Model>){
+    let config=s["configOptions"].as_array().into_iter().flatten()
+        .find(|v|v["category"]=="model" && v["type"]=="select" && v["id"].is_string());
+    let (id,items,key)=match config {
+        Some(c)=>(c["id"].as_str(),&c["options"],"value"),
+        None=>(None,&s["models"]["availableModels"],"modelId"),
+    };
+    let mut out=Vec::new();
+    for group in items.as_array().into_iter().flatten(){
+        let entries=group["options"].as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(group));
+        for v in entries {
+            if let Some(value)=v[key].as_str().filter(|x|!x.is_empty() && x.len()<=160 && x.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:/-".contains(&b))){
+                out.push(crate::connections::Model{id:value.into(),label:v["name"].as_str().unwrap_or(value).into()});
+            }
+        }
+    }
+    (id,out)
+}
+
+pub async fn antigravity_models()->Result<Vec<crate::connections::Model>>{
+    timeout(Duration::from_secs(20),async{
+        let mut server=Server::start("antigravity").await?;
+        let session=server.rpc("session/new",json!({"cwd":server.workspace.path(),"mcpServers":[]})).await?;
+        Ok(model_options(&session).1)
+    }).await.map_err(|_|anyhow!("Antigravity timed out. Check agy sign-in."))?
+}
+
+#[test]
+fn agent_model_formats(){
+    let modern=json!({"configOptions":[{"type":"select","category":"model","id":"engine","options":[{"group":"Google","options":[{"value":"gemini-3","name":"Gemini"}]}]}]});
+    let (id,items)=model_options(&modern);
+    assert_eq!(id,Some("engine"));
+    assert_eq!(items[0].id,"gemini-3");
+    assert_eq!(model_options(&json!({"models":{"availableModels":[{"modelId":"gemini/pro"}]}})).1[0].id,"gemini/pro");
 }

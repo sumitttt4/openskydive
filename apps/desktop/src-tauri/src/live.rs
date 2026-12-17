@@ -230,7 +230,7 @@ pub async fn live_prepare(app:AppHandle,id:String,hwnd:isize)->Result<(),String>
         if a.model_spec=="codex:codex" {
             crate::agent_bridge::prepare("codex").await;
         } else if let Some(acp_id) = a.model_spec.strip_prefix("acp:") {
-            crate::agent_bridge::prepare(acp_id).await;
+            crate::agent_bridge::prepare(acp_id.split('/').next().unwrap_or_default()).await;
         }
     }
     Ok(())

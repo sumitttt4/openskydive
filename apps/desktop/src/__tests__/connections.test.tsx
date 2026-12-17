@@ -92,3 +92,28 @@ it("discovers Gemini models only on request and clears choices on key change",as
   expect(JSON.stringify(localStorage)).not.toContain("example-key");
   expect(apply).not.toHaveBeenCalled();
 });
+
+it("selects a Gemini model advertised by Antigravity without an API key",async()=>{
+  const apply=setup();
+  vi.mocked(runtime.api.providerCatalog).mockResolvedValue([{id:"google/gemini-flash",label:"Gemini Flash"}]);
+  vi.spyOn(runtime.api,"agentTestProvider").mockResolvedValue("Connected");
+  click("Connect Antigravity");
+  click("Find Antigravity models");
+  await screen.findByText("Gemini Flash");
+  fireEvent.change(screen.getByLabelText("Antigravity model"),{target:{value:"google/gemini-flash"}});
+  expect(screen.queryByLabelText(/^API key/)).toBeNull();
+  click("Test connection");
+  await screen.findByText("Connected successfully");
+  click("Save as default");
+  await waitFor(()=>expect(apply).toHaveBeenCalledWith({modelSpec:"acp:antigravity/google/gemini-flash",apiKey:"",baseUrl:""}));
+});
+
+it("tests Swooplet only on explicit request without a custom endpoint",async()=>{
+  setup();
+  const probe=vi.spyOn(runtime.api,"agentTestProvider").mockResolvedValue("Loaded");
+  click("Swooplet");
+  expect(screen.queryByLabelText("Server URL")).toBeNull();
+  expect(probe).not.toHaveBeenCalled();
+  click("Test connection");
+  await waitFor(()=>expect(probe).toHaveBeenCalledWith({modelSpec:"swooplet:omni-2b",apiKey:"",baseUrl:""}));
+});

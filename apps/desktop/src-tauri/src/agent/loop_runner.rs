@@ -982,7 +982,7 @@ async fn run_loop(
                         }
 
                         let mut verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
-                        if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"|"acp"))
+                        if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"|"acp"|"swooplet"))
                             && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) && verdict.action == SafetyAction::Allow {
                             verdict.action = SafetyAction::Confirm;
                             verdict.reason = "Text-only plan. Verify the target and action.".into();
@@ -1274,6 +1274,14 @@ async fn run_loop(
                             }
                         }
 
+                        // A one-step local model has no completion token. Never replay the task.
+                        if vendor == ProviderVendor::Swooplet {
+                            final_status = "completed".into();
+                            final_summary = if dry_run {format!("Preview only · {}", cmd.short_label())}
+                                else {format!("Sent {}. Check the result in the target window.",cmd.short_label())};
+                            stream_handle.abort();
+                            break 'turns;
+                        }
                         // Allow tight, safe micro-batches (e.g. click field -> type text -> press enter),
                         // but always stop and re-observe after screen-changing commands or 3 mutating actions.
                         if !team && !dry_run && cmd.is_mutating() {

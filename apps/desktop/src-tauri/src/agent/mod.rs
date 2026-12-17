@@ -8,3 +8,4 @@ pub mod providers;
 pub mod router;
 pub mod safety;
 pub mod uia;
+mod swooplet;

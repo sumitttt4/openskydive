@@ -15,6 +15,7 @@ const choices = [
   ["acp","Local ACP agent","Cursor · OpenCode · Antigravity · Devin","","opencode"],
   ["openai", "OpenAI API", "Separate API billing", "https://api.openai.com/v1", "gpt-4o"],
   ["openrouter", "OpenRouter", "Hosted vision models", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"],
+  ["swooplet","Swooplet","Offline · single actions via llama.cpp","","omni-2b"],
   ["ollama", "Ollama", "Local server", "http://localhost:11434/v1", "qwen2.5vl:7b"],
   ["lmstudio", "LM Studio", "Local server", "http://localhost:1234/v1", ""],
   ["openai-compatible", "Custom endpoint", "OpenAI-compatible server, including vLLM", "", ""],
@@ -57,8 +58,9 @@ export function loadAccounts(current: ProviderConfig) {
 }
 
 export function validateAccount(a:Account) {
+  if(vendor(a.modelSpec)==="swooplet") return a.name.trim() && a.modelSpec==="swooplet:omni-2b" && !a.apiKey && !a.baseUrl?"":"Use Swooplet without a key or custom endpoint.";
   if(["codex","acp"].includes(vendor(a.modelSpec))){
-    const valid=a.modelSpec==="codex:codex" || (vendor(a.modelSpec)==="acp"&&Object.hasOwn(agents,model(a.modelSpec)));
+    const valid=/^acp:antigravity[/][a-zA-Z0-9._:/-]{1,160}$/.test(a.modelSpec) || a.modelSpec==="codex:codex" || (vendor(a.modelSpec)==="acp"&&Object.hasOwn(agents,model(a.modelSpec)));
     return valid&&a.name.trim()&&!a.apiKey&&!a.baseUrl?"":"Choose an installed agent without an API key or server URL.";
   }
   if (vendor(a.modelSpec)==="claude-cli") {
@@ -120,7 +122,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
   const kind=draft?vendor(draft.modelSpec):"";
   const ref=draft && reference(draft.apiKey)?draft.apiKey:"";
   const [installed,detect]=useState<string[]>([]);
-  const bridge=kind==="codex"||kind==="acp";
+  const bridge=kind==="swooplet"||kind==="codex"||kind==="acp";
   const isChat=kind==="chatgpt";
   const localChoice=choices.find(c=>c[0]===kind);
   const detected=(kind==="ollama"||kind==="lmstudio") && draft?.baseUrl===localChoice?.[3] ? local[kind] : undefined;
@@ -278,7 +280,10 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
         <button className="osAction" disabled={busy||pending} onClick={()=>open(rows.find(a=>vendor(a.modelSpec)==="gemini")??{
           id:crypto.randomUUID(),name:"Gemini",modelSpec:"gemini:gemini-2.5-flash",apiKey:"",baseUrl:""
         })}>Connect Gemini</button>
-        {installed.filter(id=>Object.hasOwn(agents,id)).map(id=>{
+        <button className="osAction" disabled={busy||pending} onClick={()=>open(rows.find(a=>a.modelSpec.split("/")[0]==="acp:antigravity")??{
+          id:crypto.randomUUID(),name:"Antigravity",modelSpec:"acp:antigravity",apiKey:"",baseUrl:""
+        })}>Connect Antigravity</button>
+        {installed.filter(id=>id!=="antigravity"&&Object.hasOwn(agents,id)).map(id=>{
           const name=agents[id as keyof typeof agents]
           return <button key={id} className="osLink" disabled={busy||pending}
             onClick={()=>open({id:crypto.randomUUID(),name:name+" ACP",modelSpec:"acp:"+id,apiKey:"",baseUrl:""})}>
@@ -314,7 +319,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     <div className="pBox">
       {available.map(([id,name,hint,url,spec])=>{
 
-        const Icon = ({codex:Terminal,acp:Cpu,"claude-cli":Terminal,opencode:Cpu,chatgpt:MessageCircle,gemini:AudioLines,openai:Cpu,anthropic:MessageCircle,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        const Icon = ({swooplet:Monitor,codex:Terminal,acp:Cpu,"claude-cli":Terminal,opencode:Cpu,chatgpt:MessageCircle,gemini:AudioLines,openai:Cpu,anthropic:MessageCircle,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
         return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name:id==="chatgpt"&&rows.some(a=>a.name===name)?"":name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
           <Icon size={20} strokeWidth={1.65}/>
           <span><strong>{name}</strong><p>{id==="codex"&&installed.includes("codex")?"Codex detected · check sign-in":id==="acp"&&installed.some(a=>Object.hasOwn(agents,a))?"Detected · "+installed.filter(a=>Object.hasOwn(agents,a)).join(", "):local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
@@ -326,7 +331,13 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
     {draft && <dialog className="providerDialog" aria-label="Provider account" ref={el=>{if(el&&!el.open)el.showModal?.()}} onCancel={e=>{e.preventDefault();if(!pending&&!signing)open(null)}}>
       <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
       {bridge?<div className="authCard">
-        {kind==="codex"?<>
+        {kind==="swooplet"?<>
+          <strong>Swooplet Omni 2B</strong>
+          <p>Use short English commands like “Click Search”. Only the task and control labels go to your local server. Speech uses your existing recognizer.</p>
+          <p>Install llama.cpp and run this command in a terminal. The first start downloads about 1.4 GB under the LFM Open License. Keep the terminal open.</p>
+          <code className="block select-text break-all">llama-server -hf kareemgameel/Swooplet-Omni-2B:Q4_K_M --alias swooplet --host 127.0.0.1 --port 8091 -c 4096 -np 1</code>
+          <p>Test the connection, then start with Preview only. Choose another provider for longer tasks.</p>
+        </>:kind==="codex"?<>
           <strong>Codex CLI</strong>
           {!installed.includes("codex") ? <>
             <p>Codex wasn’t detected. You can connect ChatGPT directly without installing it.</p>
@@ -339,12 +350,28 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
             catch(e){fail(e)}
           }}>Sign in through Codex ↗</button></>}
         </>:<>
-          <label>Installed agent<select value={model(draft.modelSpec)} onChange={e=>change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}>
+          <label>Installed agent<select disabled={busy} value={model(draft.modelSpec).split("/")[0]} onChange={e=>{setModels([]);change({modelSpec:"acp:"+e.target.value,name:agents[e.target.value as keyof typeof agents]+" ACP"})}}>
             {Object.entries(agents).map(([id,name])=><option key={id} value={id}>{name}{installed.includes(id)?" · detected":""}</option>)}
           </select></label>
+          {model(draft.modelSpec).split("/")[0]==="antigravity"&&<>
+            <p>{installed.includes("antigravity")?"Antigravity detected.":"Install the Antigravity CLI and restart OpenSkydive."} Sign in through agy. Your CLI must support agy acp. Available Gemini models depend on your account.</p>
+            <button type="button" className="osAction" disabled={busy||pending} onClick={async()=>{
+              wait(true);test(false);report("Reading models from Antigravity…");
+              try {
+                const items=await api.providerCatalog("antigravity");
+                setModels(items);
+                report(items.length?"Choose a model and test the connection.":"The agent did not list models. Use its default or connect Gemini with an AI Studio key.");
+              }catch(e){setModels([]);fail(e)}finally{wait(false)}
+            }}>Find Antigravity models</button>
+            <label>Antigravity model<select disabled={busy||pending} value={model(draft.modelSpec).slice(12)} onChange={e=>change({modelSpec:"acp:antigravity"+(e.target.value?"/"+e.target.value:"")})}>
+              <option value="">Agent default</option>
+              {model(draft.modelSpec).includes("/")&&!models.some(m=>m.id===model(draft.modelSpec).slice(12))&&<option value={model(draft.modelSpec).slice(12)}>{model(draft.modelSpec).slice(12)} · saved</option>}
+              {models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+            </select></label>
+          </>}
           {draft.modelSpec==="acp:custom"&&<p>Set OPENSKYDIVE_ACP_EXE to the full path of a trusted Windows executable that supports the acp subcommand. Restart the app after changing it.</p>}
           {draft.modelSpec==="acp:cursor"&&<p>Testing may open Cursor sign-in if requested by your CLI.</p>}
-          <p>Experimental. Sign in with your native CLI first. Testing opens an ACP session. Tasks send text and visible control labels to its default model. Its billing and permissions apply. Use a trusted agent configured with tools disabled.</p>
+          <p>Experimental. Sign in with your native CLI first. Testing opens an ACP session. Tasks send text and visible control labels to the selected agent. Its billing and permissions apply. Use a trusted agent configured with tools disabled.</p>
         </>}
       </div>:kind==="claude-cli" ? <div className="authCard">
         <strong>Interactive terminal</strong>
@@ -426,7 +453,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
                 }catch(e){fail(e)}finally{wait(false)}
               }}>Find Gemini models</button>
             </div>
-            {models.length>0&&<label>Available Gemini models<select value={model(draft.modelSpec)}
+            {models.length>0&&<label>Available Gemini models<select value={models.some(m=>m.id===model(draft.modelSpec))?model(draft.modelSpec):""}
               onChange={e=>change({modelSpec:"gemini:"+e.target.value})}>
               <option disabled value="">Choose a model</option>
               {models.map(m=><option key={m.id} value={m.id}>{m.label} · {m.id}</option>)}

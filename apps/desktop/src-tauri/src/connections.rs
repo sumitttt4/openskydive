@@ -535,7 +535,7 @@ pub async fn sign_in(provider: String, previous: Option<String>, manual: bool, l
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Model {
     pub id: String,
-    label: String,
+    pub(crate) label: String,
 }
 fn models(value: &Value, plan: bool) -> Vec<Model> {
     let mut out = Vec::new();
@@ -600,6 +600,7 @@ fn gemini_catalog_filters_non_planners() {
 }
 
 pub async fn catalog(provider: &str, id: &str) -> Result<Vec<Model>> {
+    if provider=="antigravity" {return crate::agent_bridge::antigravity_models().await;}
     let plan = provider == "chatgpt";
     let request = match provider {
         "gemini" => client(15)?

@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderVendor {
+    Swooplet,
     Bridge,
     OpenCode,
     ClaudeCli,
@@ -86,7 +87,7 @@ pub fn capabilities_for(spec: &str) -> ProviderCapabilities {
             supports_model_discovery: true,
             supports_persistent_session: false,
         },
-        ProviderVendor::Bridge => ProviderCapabilities {
+        ProviderVendor::Swooplet | ProviderVendor::Bridge => ProviderCapabilities {
             supports_text: true,
             supports_vision: model == "codex",
             supports_streaming: false,
@@ -154,6 +155,8 @@ pub fn parse_model_spec(spec: &str) -> Result<(ProviderVendor, String)> {
             return Err(anyhow!("Enter a model ID after the provider prefix."));
         }
         let vendor = match vendor_raw.trim().to_lowercase().as_str() {
+            "swooplet" if model=="omni-2b" => ProviderVendor::Swooplet,
+            "acp" if model.strip_prefix("antigravity/").is_some_and(|m|!m.is_empty() && m.len()<=160 && m.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:/-".contains(&b))) => ProviderVendor::Bridge,
             "codex" if model=="codex" => ProviderVendor::Bridge,
             "acp" if matches!(model.as_str(),"opencode"|"antigravity"|"cursor"|"devin"|"custom") => ProviderVendor::Bridge,
             "claude-cli" => ProviderVendor::ClaudeCli,
@@ -291,6 +294,11 @@ pub async fn stream_plan_turn(
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<()> {
     let (vendor, model) = parse_model_spec(&config.model_spec)?;
+    if vendor==ProviderVendor::Swooplet {
+        let line=super::swooplet::plan(task,inspection).await?;
+        tx.send(line).map_err(|_|anyhow!("Run stopped"))?;
+        return Ok(());
+    }
     if vendor==ProviderVendor::Bridge {
         let visual=model=="codex";
         let mode=if visual {"Use the attached screenshot."} else {"No screenshot. Use only accessible labels. Never guess coordinates or request inspection."};
@@ -315,7 +323,7 @@ pub async fn stream_plan_turn(
     let resolved = resolve_router(config, &vendor).await?;
     let config = &resolved;
     match vendor {
-        ProviderVendor::Bridge | ProviderVendor::ChatGpt | ProviderVendor::OpenCode | ProviderVendor::ClaudeCli => unreachable!(),
+        ProviderVendor::Swooplet | ProviderVendor::Bridge | ProviderVendor::ChatGpt | ProviderVendor::OpenCode | ProviderVendor::ClaudeCli => unreachable!(),
         ProviderVendor::Demo => stream_demo(task, inspection, tx).await,
         ProviderVendor::Gemini => {
             stream_gemini(&model, &config.api_key, context_text, frame, extra_crop_b64, tx).await
@@ -769,6 +777,7 @@ async fn resolve_router(config: &ProviderConfig, vendor: &ProviderVendor) -> Res
 /// Quick health check for Settings -> Models ("Test Connection").
 pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String> {
     let (vendor, model) = parse_model_spec(&config.model_spec)?;
+    if vendor==ProviderVendor::Swooplet {return super::swooplet::test().await;}
     if vendor==ProviderVendor::Bridge {return crate::agent_bridge::ask(&model,None,None,"").await;}
     if vendor==ProviderVendor::ClaudeCli {
         let reply=crate::claude_cli::ask(&model,"Reply with only the word READY.").await?;
@@ -859,7 +868,7 @@ pub async fn test_provider_connection(config: &ProviderConfig) -> Result<String>
                 Err(anyhow!("Server at {url} returned HTTP {}", r.status()))
             }
         }
-        ProviderVendor::Demo | ProviderVendor::Bridge | ProviderVendor::ChatGpt | ProviderVendor::OpenCode | ProviderVendor::ClaudeCli => unreachable!(),
+        ProviderVendor::Demo | ProviderVendor::Swooplet | ProviderVendor::Bridge | ProviderVendor::ChatGpt | ProviderVendor::OpenCode | ProviderVendor::ClaudeCli => unreachable!(),
     }
 }
 
