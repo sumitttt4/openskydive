@@ -134,7 +134,12 @@ pub fn normalize_spoken_app(raw: &str) -> String {
             }
         })
         .collect();
-    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
+    let words: Vec<&str> = cleaned
+        .split_whitespace()
+        .map(|w| w.trim_matches('.'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut words = words;
     while matches!(words.first().copied(), Some("the" | "my" | "a" | "an")) {
         words.remove(0);
     }
