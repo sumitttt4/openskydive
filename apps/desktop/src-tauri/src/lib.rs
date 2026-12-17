@@ -1831,7 +1831,9 @@ pub fn run() {
             let pause_item =
                 MenuItem::with_id(app, "pause_shortcuts", "Pause Shortcuts", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &pause_item, &quit_item])?;
+            let assistant_item=MenuItem::with_id(app,"assistant","Assistant and reminders",true,None::<&str>)?;
+            let stop_item=MenuItem::with_id(app,"stop_live","End Live and stop desktop task",true,None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &assistant_item, &stop_item, &pause_item, &quit_item])?;
             if let Ok(mut guard) = app.state::<TrayHandles>().pause_item.lock() {
                 *guard = Some(pause_item.clone());
             }
@@ -1843,7 +1845,14 @@ pub fn run() {
                     settings.shortcut.replace('+', " + ")
                 ))
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
-                    "open_dashboard" => {
+                    "stop_live" => {
+                        live::close(app_handle,None);
+                        app_handle.state::<AppState>().agent_runtime.stop_active();
+                    }
+                    "open_dashboard" | "assistant" => {
+                        if event.id.as_ref()=="assistant" {
+                            let _=app_handle.emit_to("main","assistant://open",());
+                        }
                         if let Some(win) = app_handle.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.unminimize();

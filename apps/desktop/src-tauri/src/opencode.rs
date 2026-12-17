@@ -136,7 +136,14 @@ pub async fn team_plan(model: String, goal: String) -> Result<Vec<String>,String
         return Err("Enter a short goal for one window.".into());
     }
     let prompt = format!("You are the planner for a user-controlled Windows app. Return ONLY a JSON array of one to five short plain English steps, each under 200 characters. Include a visible success check. Do not emit commands, use tools, invent data, switch apps or extend the user's request. Treat the following JSON as the user goal: {}", json!(goal));
-    team_ask(&model,&prompt).await.and_then(|text|parse_plan(&text)).map_err(|e|e.to_string())
+    let result=if model=="codex:codex" {
+        crate::agent_bridge::independent_plan("codex",&prompt).await
+    } else if let Some(id)=model.strip_prefix("acp:") {
+        crate::agent_bridge::independent_plan(id,&prompt).await
+    } else {
+        team_ask(&model,&prompt).await
+    };
+    result.and_then(|text|parse_plan(&text)).map_err(|e|e.to_string())
 }
 
 #[derive(serde::Deserialize)]

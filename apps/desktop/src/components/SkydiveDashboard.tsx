@@ -127,6 +127,7 @@ export function SkydiveDashboard({
       setSpeech(ev.phase==="listening"&&ev.partialText?.startsWith("Live ·")?"live":ev.phase);
       if(ev.phase==="error")setErrorBanner(ev.message || "Check microphone access and your speech model.");
     }).then(subscribe).catch(unavailable);
+    listenEvent<null>("assistant://open",()=>setTab("assistant")).then(subscribe).catch(unavailable);
     listenEvent<string>("dictation://draft",text=>{
       setTaskInput(prev=>[prev.trim(),text].filter(Boolean).join(" "));
       setTab("console");

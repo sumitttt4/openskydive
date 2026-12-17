@@ -318,9 +318,26 @@ mod win_input {
             unsafe { GetGUIThreadInfo(0, &mut info) }.ok()?;
             (!info.hwndFocus.0.is_null()).then_some(info.hwndFocus)
         };
+        // Browsers may keep the same HWND across two different text fields.
+        // Compare UI Automation identities without reading field values.
+        use windows::Win32::{System::Com::{CoInitializeEx,CoUninitialize,CoCreateInstance,CLSCTX_INPROC_SERVER,COINIT_MULTITHREADED},
+            UI::Accessibility::{CUIAutomation,IUIAutomation}};
+        struct ComScope(bool);
+        impl Drop for ComScope {
+            fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } }
+        }
+        let _com=ComScope(unsafe { CoInitializeEx(None,COINIT_MULTITHREADED) }.is_ok());
         let initial = focus();
+        let uia:IUIAutomation=unsafe { CoCreateInstance(&CUIAutomation,None,CLSCTX_INPROC_SERVER) }?;
+        let original=unsafe { uia.GetFocusedElement() }?;
+        let same_field=|| -> windows::core::Result<bool> {
+            unsafe {
+                let current=uia.GetFocusedElement()?;
+                Ok(!current.CurrentIsPassword()?.as_bool() && uia.CompareElements(&original,&current)?.as_bool())
+            }
+        };
         for (count,ch) in text.chars().enumerate() {
-            if initial.is_none() || !allowed() || focus()!=initial {
+            if initial.is_none() || !same_field().unwrap_or(false) || !allowed() || focus()!=initial {
                 return Err(anyhow!("Typing interrupted after {count} characters sent. Review before continuing."));
             }
             if ch == '\n' {

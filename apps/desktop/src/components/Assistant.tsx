@@ -30,7 +30,7 @@ export function AssistantPanel({a,model,scope,draft,load}:{a:Assistant,model:str
  const ms=finished.reduce((n,e)=>n+e.ms,0)
  const [message,notify]=useState("")
  async function plan(){
-   if(!task.trim()||running.current>=3||! /^(opencode|claude-cli):/.test(model))return
+   if(!task.trim()||running.current>=3||! /^(opencode|claude-cli|codex|acp):/.test(model))return
    const job={id:crypto.randomUUID(),task,model}
    running.current++;count(running.current)
    update(j=>[job,...j]);edit("")
@@ -71,10 +71,10 @@ export function AssistantPanel({a,model,scope,draft,load}:{a:Assistant,model:str
  <button onClick={()=>set(b=>({...b,notes:Object.fromEntries(Object.entries(b.notes).filter(([k])=>k!==scope))}))}>Forget this model</button>
  <button onClick={()=>{if(confirm("Delete all assistant preferences?"))set(b=>({...b,notes:{}}))}}>Forget all</button></div></section>}
  <section className={card}><h2 className="text-lg">Parallel plans</h2>
- <p>Send up to three independent planning requests to OpenCode or Claude Code. Review each response before using it. Only one foreground task runs at a time.</p>
+ <p>Send up to three independent planning requests to Codex, ACP, OpenCode or Claude Code. Each gets its own session and the entered goal. Your provider’s usage limits apply. Review each response before using it. Only one foreground task runs at a time.</p>
  <input aria-label="Planning goal" className={field} maxLength={900} value={task} placeholder="Plan a task for one window" onChange={e=>edit(e.target.value)}/>
- <button className="osAction" disabled={!task.trim()||inFlight>=3||! /^(opencode|claude-cli):/.test(model)} onClick={plan}>Plan with {model}</button>
- {jobs.map(j=><article key={j.id} className="border-t border-line pt-3"><strong>{j.task}</strong> · {j.model}
+ <button className="osAction" disabled={!task.trim()||inFlight>=3||! /^(opencode|claude-cli|codex|acp):/.test(model)} onClick={plan}>Plan with {model}</button>
+ {jobs.map(j=><article key={j.id} className="border-t border-line pt-3"><strong>{j.task}</strong> · {j.model} · {j.id.slice(0,8)}
  <p>{j.error??(j.steps?"Ready":"Planning…")}</p>
  {j.steps?.map((s,i)=><p key={i}>{i+1}. {s}</p>)}
  <div className="flex gap-4">{j.steps&&<button className="osLink" onClick={()=>load(j.task+"\n"+j.steps!.join("\n"))}>Review in Mission Control</button>}

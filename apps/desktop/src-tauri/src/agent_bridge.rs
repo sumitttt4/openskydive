@@ -411,3 +411,12 @@ pub fn codex_login(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(not(windows))]
     Err("Run codex login in a terminal.".into())
 }
+
+// A background plan has no reference to the active desktop or its conversation.
+pub async fn independent_plan(id:&str, prompt:&str)->Result<String> {
+    ensure!(AGENTS.iter().any(|a|a.0==id),"Unknown local agent");
+    timeout(Duration::from_secs(90), async {
+        let mut server=Server::start(id).await?;
+        server.request(Some(prompt),None,&uuid::Uuid::new_v4().to_string()).await
+    }).await.context("Background agent timed out")?
+}
