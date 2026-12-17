@@ -42,6 +42,7 @@ import type {
   AudioDeviceInfo,
   CapturePreviewPayload,
   ModelDescriptor,
+  PerformanceMetrics,
   WindowTargetInfo,
 } from "../types";
 
@@ -69,6 +70,7 @@ export function SkydiveDashboard({
 }: Props) {
   const assistant=useBook();
   const [sessionStats,saveStats]=useState<Stats>({});
+  const [lastMetrics,setLastMetrics]=useState<PerformanceMetrics|null>(null);
   const [tab, setTab] = useState<TabId>("console");
   const [template,offer]=useState<string[]|null>(null);
   useEffect(()=>{
@@ -236,6 +238,11 @@ export function SkydiveDashboard({
     let unStatus: (() => void) | undefined;
     let unStep: (() => void) | undefined;
     let unDl: (() => void) | undefined;
+    let unMetrics: (() => void) | undefined;
+
+    listenEvent<PerformanceMetrics>("agent://metrics", (ev) => {
+      setLastMetrics(ev);
+    }).then((fn) => { if (disposed) fn(); else unMetrics = fn; }).catch(() => {});
 
     listenEvent<{modelId:string;downloadedBytes:number;totalBytes:number;percent:number;status:string}>("models://download-progress", (ev) => {
       setDownloadProgress(ev.status === "completed" || ev.status === "cancelled" ? null : ev);
@@ -257,6 +264,7 @@ export function SkydiveDashboard({
       unStatus?.();
       unStep?.();
       unDl?.();
+      unMetrics?.();
     };
   }, [refreshRuns]);
 
@@ -517,7 +525,7 @@ export function SkydiveDashboard({
               setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
               setTaskInput(text);setTab("console")}}/>
         </div>
-        {tab==="diagnostics"&&<Diagnostics settings={settings} models={models} stats={sessionStats}
+        {tab==="diagnostics"&&<Diagnostics settings={settings} models={models} stats={sessionStats} lastMetrics={lastMetrics}
           busy={isRunning||starting||listening||transcribing||!!downloadingId} update={onSettingsChanged} refresh={onModelsChanged} go={setTab}/>}
         {/* TAB 1: MISSION CONTROL */}
         {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the Windows x64 speech runtimes that ship inside the BetterWispr installer:
+# Downloads the Windows x64 speech runtimes that ship inside the OpenSkydive installer:
 #   - sherpa-onnx  (sherpa-onnx-offline.exe + DLLs)  -> runs Parakeet TDT v3
 #   - whisper.cpp  (whisper-cli.exe + DLLs)          -> runs Whisper models
 # and places them in src-tauri/runtimes/{sherpa-onnx,whisper}/, which tauri.conf.json bundles.

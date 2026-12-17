@@ -30,6 +30,7 @@ jobs:
           npm run build
           npm test
           npx --no-install vite-node scripts/bench-live.ts
+          npx --no-install vite-node scripts/bench-voice.ts
           node --experimental-strip-types --test ../../worker/release.test.mjs
 
       - name: Build OpenSkydive landing page
@@ -103,12 +104,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-runtimes.sh
 
-      - name: Verify runtimes are present
+      - name: Verify runtimes and DLLs are present
         working-directory: apps/desktop/src-tauri/runtimes
         shell: bash
         run: |
           test -f sherpa-onnx/sherpa-onnx-offline.exe
           test -f whisper/whisper-cli.exe
+          ls sherpa-onnx/*.dll >/dev/null
+          ls whisper/*.dll >/dev/null
 
       - name: Build installers
         working-directory: apps/desktop

@@ -12,6 +12,10 @@ $exe = Join-Path $dir 'openskydive.exe'
 foreach ($relative in @("openskydive.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline.exe", "runtimes/whisper/whisper-cli.exe")) {
   if (!(Test-Path (Join-Path $dir $relative))) { Get-ChildItem $dir -Recurse; throw "Missing installed $relative" }
 }
+foreach ($rtDir in @("runtimes/sherpa-onnx", "runtimes/whisper")) {
+  $dlls = Get-ChildItem (Join-Path $dir $rtDir) -Filter "*.dll" -ErrorAction SilentlyContinue
+  if (@($dlls).Count -lt 1) { Get-ChildItem (Join-Path $dir $rtDir); throw "Missing bundled runtime DLLs in $rtDir" }
+}
 if ($Signed) {
   $publisher = Get-AuthenticodeSignature $installer.FullName
   $installed = Get-AuthenticodeSignature $exe

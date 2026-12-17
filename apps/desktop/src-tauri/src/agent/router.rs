@@ -929,4 +929,56 @@ mod tests {
         assert_eq!(gh.app_name.as_deref(), Some("chrome"));
         assert_eq!(gh.host.as_deref(), Some("github.com"));
     }
+
+    #[test]
+    fn benchmark_20_repetitions_router_accuracy_and_latency() {
+        let sens = defaults();
+        let cases: &[(&str, AgentMode, ExecutionStrategy)] = &[
+            ("Open Chrome.", AgentMode::Drive, ExecutionStrategy::ApplicationLaunch),
+            ("Open GitHub", AgentMode::Drive, ExecutionStrategy::BrowserNavigation),
+            (
+                "Open Chrome and search for the best laptops under ₹60,000",
+                AgentMode::Drive,
+                ExecutionStrategy::BrowserNavigation,
+            ),
+            ("Don't open Chrome", AgentMode::Drive, ExecutionStrategy::Blocked),
+            ("Open Chrome or Edge", AgentMode::Drive, ExecutionStrategy::UserClarification),
+            ("How do I open Chrome?", AgentMode::Drive, ExecutionStrategy::AiPlanning),
+            ("Open Chrome settings", AgentMode::Drive, ExecutionStrategy::AiPlanning),
+            (
+                "Open Notepad and write a meeting checklist",
+                AgentMode::Drive,
+                ExecutionStrategy::ApplicationLaunch,
+            ),
+            ("Scroll down", AgentMode::Drive, ExecutionStrategy::LocalCommand),
+            ("Switch to the next tab", AgentMode::TargetApp, ExecutionStrategy::LocalCommand),
+            ("Stop.", AgentMode::Drive, ExecutionStrategy::LocalCommand),
+            (
+                "Remind me in ten minutes to stretch",
+                AgentMode::Drive,
+                ExecutionStrategy::LocalReminder,
+            ),
+        ];
+
+        let mut timings_us: Vec<u128> = Vec::with_capacity(cases.len() * 20);
+        let mut passed = 0usize;
+        let total = cases.len() * 20;
+
+        for _ in 0..20 {
+            for (input, mode, expected) in cases {
+                let t0 = std::time::Instant::now();
+                let res = route_request(input, *mode, &sens);
+                timings_us.push(t0.elapsed().as_micros());
+                if res.strategy == *expected {
+                    passed += 1;
+                }
+            }
+        }
+
+        timings_us.sort_unstable();
+        let p95_us = timings_us[(timings_us.len() * 95) / 100];
+        // Acceptance target: >= 99% deterministic accuracy and < 30 ms (30,000 us) P95 routing latency.
+        assert_eq!(passed, total, "expected 100% deterministic classification accuracy");
+        assert!(p95_us < 30_000, "router P95 latency exceeded 30ms: {p95_us}us");
+    }
 }

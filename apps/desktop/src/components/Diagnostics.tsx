@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react"
 import {Activity, CheckCircle2, CircleAlert, Copy, Mic, Monitor, Cpu, Radio} from "lucide-react"
 import {api,isTauriRuntime,listenEvent} from "../tauriApi"
 import {goals,totals,type Stats,type Stage} from "../latency"
-import type {AppSettings, ModelDescriptor, RmsPayload} from "../types"
+import type {AppSettings, ModelDescriptor, PerformanceMetrics, RmsPayload} from "../types"
 
 type Check="mic"|"speech"|"provider"|"screen"
 type Result={ok:boolean; detail:string; ms?:number}
@@ -25,13 +25,14 @@ interface Props{
   settings:AppSettings
   models:ModelDescriptor[]
   stats:Stats
+  lastMetrics?:PerformanceMetrics|null
   busy:boolean
   update:(s:AppSettings)=>void
   refresh:(models:ModelDescriptor[])=>void
   go:(page:"models"|"voice"|"console")=>void
 }
 
-export function Diagnostics({settings,models,stats,busy,update,refresh,go}:Props){
+export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refresh,go}:Props){
   const [results,set]=useState<Results>({})
   const [job,run]=useState<Check|null>(null)
   const [level,meter]=useState(0)
@@ -137,6 +138,22 @@ export function Diagnostics({settings,models,stats,busy,update,refresh,go}:Props
         </div>
       })}
     </div>
+    {lastMetrics && (
+      <div className="rounded-2xl border border-line bg-surface p-4 space-y-2">
+        <strong className="flex items-center justify-between gap-2">
+          <span>Last task timing</span>
+          <span className="font-mono text-xs text-muted">{lastMetrics.strategy} · {lastMetrics.totalMs} ms</span>
+        </strong>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">Routing</span><span className="font-mono">{lastMetrics.intentRoutingMs} ms</span></div>
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">Capture</span><span className="font-mono">{lastMetrics.screenCaptureMs} ms</span></div>
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">Accessibility</span><span className="font-mono">{lastMetrics.accessibilityMs} ms</span></div>
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">First token</span><span className="font-mono">{lastMetrics.providerFirstTokenMs} ms</span></div>
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">Execution</span><span className="font-mono">{lastMetrics.executionMs} ms</span></div>
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5"><span className="text-muted block">Turns</span><span className="font-mono">{lastMetrics.modelTurns}</span></div>
+        </div>
+      </div>
+    )}
     <div className="rounded-2xl border border-line p-4 space-y-2">
       <strong className="flex items-center gap-2"><Activity size={16}/> Last Live session</strong>
       <p>{totals(stats)}</p>

@@ -226,6 +226,19 @@ export interface CapturePreviewPayload {
   inspection: WindowInspection;
 }
 
+export interface PerformanceMetrics {
+  runId: string;
+  strategy: string;
+  intentRoutingMs: number;
+  screenCaptureMs: number;
+  accessibilityMs: number;
+  providerFirstTokenMs: number;
+  executionMs: number;
+  verificationMs: number;
+  totalMs: number;
+  modelTurns: number;
+}
+
 export interface AgentRunRecord {
   id: string;
   createdAt: string;

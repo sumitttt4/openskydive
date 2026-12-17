@@ -461,9 +461,13 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     }
 
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
+    // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
     let app_for_rms = app.clone();
     let silence_ms = settings.silence_auto_stop_ms as u64;
     let max_ms = settings.max_recording_secs as u64 * 1000;
+    let watch_release_vk = (!draft && settings.trigger_mode == ShortcutTriggerMode::HoldToTalk)
+        .then(|| shortcut_primary_vk(&settings.shortcut))
+        .flatten();
     let heard_voice = Arc::new(AtomicBool::new(false));
     let last_voice_ms = Arc::new(AtomicU64::new(0));
     let noise_floor_bits = Arc::new(AtomicU64::new((0.012f32).to_bits() as u64));
@@ -486,12 +490,14 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
             let updated = floor * 0.92 + rms_payload.rms * 0.08;
             noise_floor_bits.store(updated.to_bits() as u64, Ordering::Relaxed);
         }
+        let released_missed = watch_release_vk
+            .is_some_and(|vk| elapsed >= 600 && !is_vk_physically_down(vk));
         let too_long = max_ms > 0 && elapsed >= max_ms;
         let quiet = silence_ms > 0
             && heard_voice.load(Ordering::Relaxed)
             && elapsed.saturating_sub(last_voice_ms.load(Ordering::Relaxed)) >= silence_ms;
         let _ = app_for_rms.emit("dictation://rms", rms_payload);
-        if (too_long || quiet) && !fired.swap(true, Ordering::SeqCst) {
+        if (too_long || quiet || released_missed) && !fired.swap(true, Ordering::SeqCst) {
             let still_current =
                 app_for_rms.state::<AppState>().capture_seq.load(Ordering::SeqCst) == seq;
             if still_current {
@@ -1671,6 +1677,68 @@ pub struct CapturePreviewPayload {
     pub inspection: WindowInspection,
 }
 
+fn shortcut_primary_vk(shortcut: &str) -> Option<i32> {
+    let key = shortcut
+        .split('+')
+        .map(str::trim)
+        .filter(|part| {
+            !matches!(
+                part.to_ascii_lowercase().as_str(),
+                "alt" | "ctrl" | "control" | "shift" | "super" | "win" | "meta" | "commandorcontrol"
+            )
+        })
+        .last()?;
+    let lower = key.to_ascii_lowercase();
+    match lower.as_str() {
+        "space" => Some(0x20),
+        "enter" | "return" => Some(0x0D),
+        "tab" => Some(0x09),
+        "f1" => Some(0x70),
+        "f2" => Some(0x71),
+        "f3" => Some(0x72),
+        "f4" => Some(0x73),
+        "f5" => Some(0x74),
+        "f6" => Some(0x75),
+        "f7" => Some(0x76),
+        "f8" => Some(0x77),
+        "f9" => Some(0x78),
+        "f10" => Some(0x79),
+        "f11" => Some(0x7A),
+        "f12" => Some(0x7B),
+        s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
+            Some(s.as_bytes()[0].to_ascii_uppercase() as i32)
+        }
+        _ => None,
+    }
+}
+
+fn is_vk_physically_down(vk: i32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        unsafe { GetAsyncKeyState(vk) < 0 }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = vk;
+        true
+    }
+}
+
+fn validate_agent_request(request: &AgentRunRequest) -> Result<(), String> {
+    let task = request.task.trim();
+    if task.is_empty() {
+        return Err("Enter or speak a task first.".into());
+    }
+    if task.len() > 4000 {
+        return Err("Task is too long (maximum 4,000 characters). Shorten the prompt and try again.".into());
+    }
+    if request.max_turns.is_some_and(|t| t == 0 || t > 24) {
+        return Err("Max turns must be between 1 and 24.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn agent_start_run(
     app: AppHandle,
@@ -1679,9 +1747,7 @@ fn agent_start_run(
     team: Option<bool>,
 ) -> Result<String, String> {
     if app.state::<live::Live>().0.lock().unwrap().is_some() { return Err("End Live before starting a manual task".into()); }
-    if request.task.trim().is_empty() {
-        return Err("Enter or speak a task first.".into());
-    }
+    validate_agent_request(&request)?;
     let id = agent::loop_runner::spawn_with_review(
         team.unwrap_or(false),
         app.clone(),
@@ -2140,6 +2206,40 @@ mod tests {
     fn pretty_app_names() {
         assert_eq!(pretty_app_name("slack.exe"), "Slack");
         assert_eq!(pretty_app_name("1password.exe"), "1password");
+    }
+
+    #[test]
+    fn validates_agent_ipc_boundaries() {
+        let mut req = AgentRunRequest {
+            background: None,
+            task: "Open Chrome".into(),
+            mode: agent::executor::AgentMode::DryRun,
+            provider: ProviderConfig::default(),
+            target_hwnd: None,
+            max_turns: Some(8),
+            safety: None,
+        };
+        assert!(validate_agent_request(&req).is_ok());
+
+        req.task = "   ".into();
+        assert!(validate_agent_request(&req).is_err());
+
+        req.task = "a".repeat(4001);
+        assert!(validate_agent_request(&req).is_err());
+
+        req.task = "Open Chrome".into();
+        req.max_turns = Some(0);
+        assert!(validate_agent_request(&req).is_err());
+        req.max_turns = Some(25);
+        assert!(validate_agent_request(&req).is_err());
+    }
+
+    #[test]
+    fn extracts_primary_vk_from_shortcuts() {
+        assert_eq!(shortcut_primary_vk("Alt+Space"), Some(0x20));
+        assert_eq!(shortcut_primary_vk("Ctrl+Shift+K"), Some(b'K' as i32));
+        assert_eq!(shortcut_primary_vk("Alt+F8"), Some(0x77));
+        assert_eq!(shortcut_primary_vk("Ctrl+Alt"), None);
     }
 }
 
