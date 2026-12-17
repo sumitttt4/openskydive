@@ -13,7 +13,12 @@ import { listen } from "@tauri-apps/api/event"
 export class SpeechGate {
   constructor(private readonly quietFrames=10){}
   frames: Float32Array[] = []
+  detected = false
+  endpointFrames = 0
   private ambient = 0.00004
+  private peak = 0
+  private steady = 0
+  private baseline = 0
   voiced = 0
   quiet = 0
   overflow = false
@@ -22,9 +27,20 @@ export class SpeechGate {
     for (const x of frame) energy += x*x
     const power = energy / frame.length
     // Learn only from idle frames. Use a lower release threshold for soft syllables.
-    const threshold = Math.min(.0004,Math.max(.000036,this.ambient*4))
+    const threshold = Math.min(.0016,Math.max(.000036,this.ambient*4))
     const loud = power > threshold*(this.voiced ? .55 : 1)
+    this.detected = loud
     if (!loud && !this.voiced) this.ambient += (power-this.ambient)*.08
+    // An unchanging low hum after a clear peak can stay above the release
+    // threshold indefinitely. Require 800 ms of stability before ending.
+    this.peak = Math.max(this.peak,power)
+    if (loud && this.voiced>=4 && power<this.peak/16 && power<.001) {
+      if (!this.steady || power<this.baseline*.7 || power>this.baseline*1.4) {
+        this.steady=0
+        this.baseline=power
+      }
+      this.steady++
+    } else this.steady=0
     if (!this.overflow) this.frames.push(frame)
     if (loud) {
       this.voiced++
@@ -33,7 +49,9 @@ export class SpeechGate {
       if (this.frames.length > 6) this.frames.shift()
     } else this.quiet++
     if (this.frames.length > 750) this.overflow = true
-    if (this.quiet < this.quietFrames) return
+    if (this.steady>=40) this.ambient=power
+    else if (this.quiet < this.quietFrames) return
+    this.endpointFrames=this.steady || this.quiet
     const samples = this.voiced >= 4 && !this.overflow
       ? new Float32Array(this.frames.length*frame.length) : undefined
     if(samples)for(let i=0;i<this.frames.length;i++)samples.set(this.frames[i],i*frame.length)
@@ -41,6 +59,7 @@ export class SpeechGate {
     return samples
   }
   reset() {
+    this.peak=this.steady=this.baseline=0
     this.frames = []
     this.quiet = this.voiced = 0
     this.overflow = false
@@ -72,7 +91,7 @@ export class LiveSession {
   private focus = false
   private lastFocusCheck = -Infinity
   private epoch = 0
-  private gate = new SpeechGate(15)
+  private gate = new SpeechGate(25)
   private stream?: MediaStream
   private context?: AudioContext
   private mic?: AudioWorkletNode
@@ -297,21 +316,21 @@ export class LiveSession {
       if(this.bargeFrames<=-15)this.bargeFrames=0
       return
     }
-    if(level*level>0.00016){
+    const samples=this.recognizer?undefined:this.gate.push(data)
+    const detected=this.recognizer?level>.013:this.gate.detected
+    if(detected){
       const now=performance.now()
       if(now-this.lastLoud>200)this.latency.record("onset",20+lag)
       if(!this.opts.wake&&this.opts.idleMinutes&&now-this.lastLoud>500)this.renew()
       this.lastLoud=now-lag
     }
-    if(level>.013&&performance.now()-this.lastMeter>100){
+    if(detected&&performance.now()-this.lastMeter>100){
       this.lastMeter=performance.now()
       this.signal("listening","Listening",Math.min(1,level*10))
     }
     if(this.recognizer){this.recognizer.push(data,level>.013,lag);return}
-    const samples=this.gate.push(data)
-
     if(!samples)return
-    this.submit(samples,this.lastLoud)
+    this.submit(samples,performance.now()-lag-this.gate.endpointFrames*20)
   }
 
   private submit(source:Float32Array|string,start:number,approved?:LiveSession["proposal"]){

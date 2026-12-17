@@ -68,7 +68,7 @@ describe("session lifecycle",()=>{
     await vi.advanceTimersByTimeAsync(1)
     return {session,stop,blur:()=>{focus=false},say:async(text:Promise<string>)=>{
       speech=text
-      for(let i=0;i<25;i++)port.onmessage({data:i<10?loud:quiet})
+      for(let i=0;i<35;i++)port.onmessage({data:i<10?loud:quiet})
       await vi.advanceTimersByTimeAsync(1)
     }}
   }
@@ -174,11 +174,24 @@ it("only the rapid gate ends at six silent frames",()=>{
 })
 
 it("keeps soft speech across a short pause after learning room noise",()=>{
-  const gate=new SpeechGate(15)
+  const gate=new SpeechGate(25)
   for(let i=0;i<80;i++)expect(gate.push(new Float32Array(320).fill(.003))).toBeUndefined()
   for(let i=0;i<6;i++)gate.push(new Float32Array(320).fill(.009))
-  for(let i=0;i<12;i++)expect(gate.push(quiet)).toBeUndefined()
+  for(let i=0;i<21;i++)expect(gate.push(quiet)).toBeUndefined()
   for(let i=0;i<6;i++)gate.push(new Float32Array(320).fill(.005))
-  for(let i=0;i<14;i++)expect(gate.push(quiet)).toBeUndefined()
-  expect(gate.push(quiet)).toHaveLength(45*320)
+  for(let i=0;i<24;i++)expect(gate.push(quiet)).toBeUndefined()
+  expect(gate.push(quiet)).toHaveLength(64*320)
+})
+
+it("ends once under steady fan noise without starting another command",()=>{
+  const gate=new SpeechGate(25)
+  const fan=new Float32Array(320).fill(.018)
+  for(let i=0;i<12;i++)gate.push(loud)
+  const clips=[]
+  for(let i=0;i<120;i++){
+    const clip=gate.push(fan)
+    if(clip)clips.push(clip)
+  }
+  expect(clips).toHaveLength(1)
+  expect(gate.voiced).toBe(0)
 })

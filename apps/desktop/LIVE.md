@@ -1,13 +1,9 @@
 # Live voice for Windows
 
-This patch targets the design/windows-task-preview branch of sumitttt4/openskydive.
-Run git apply --check OpenSkydive-Live.patch and git apply OpenSkydive-Live.patch in the repo root.
-The branch Windows workflow builds and tests without releasing an installer.
-
 ## Setup
 
 Use a non-demo vision provider. Install the speech runtime and model or configure the speech API.
-Choose Target App, refresh windows, select a non-sensitive, non-elevated window and start Live.
+Choose Control one window, refresh windows, select a non-sensitive, non-elevated window and start Live.
 Focus that window. The Windows default microphone stays open until Live ends. Audio processing
 pauses when another window is focused. Focus polling is periodic, so allow a brief delay.
 Switching away from the console, closing the dashboard or changing the target ends Live.
@@ -35,8 +31,11 @@ Test with a disposable document and no sensitive information on screen.
 1. Verify the capsule, mic permission rejection, missing model warning and Start/End behavior.
 2. Move the caret in a multiline document with 20 individual direction commands.
    Compare recognized commands with actual caret moves. Record errors and dropped commands.
-   The panel reports estimated speech-end to IPC completion including 200 ms of silence,
+   The panel reports estimated speech-end to IPC completion including the end-of-speech wait,
    and the 95th percentile of the most recent 20 successful navigation requests.
+   The local clip detector waits 500 ms for natural pauses or 120 ms in rapid arrow mode.
+   After a clear voice peak it can also close on 800 ms of lower steady noise.
+   Test a phrase with a 400 ms pause and repeat beside a fan. Verify one command each.
    This excludes device buffering and app repaint. Task timing measures launch only.
 3. Switch apps mid-utterance and while waiting for a model. Check that no keys land
    in the new app. Try holding Control, opening a sensitive app and double Escape.
