@@ -188,7 +188,7 @@ impl TranscriptionEngine for ParakeetEngine {
             // Otherwise, check for a local sherpa-onnx-offline sidecar binary in the model dir.
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
             let tmp_wav = std::env::temp_dir().join(format!(
-                "betterwispr-parakeet-{}.wav",
+                "openskydive-parakeet-{}.wav",
                 uuid::Uuid::new_v4()
             ));
             tokio::fs::write(&tmp_wav, &wav_bytes).await?;
@@ -203,7 +203,11 @@ impl TranscriptionEngine for ParakeetEngine {
                     .arg("--num-threads=4")
                     .arg(&tmp_wav)
                     .output()
-                    .await?;
+                    .await
+                    .map_err(|e| anyhow!(
+                        "Could not start Parakeet speech runtime ({}): {e}. Check antivirus quarantine or reinstall OpenSkydive.",
+                        sidecar.display()
+                    ))?;
                 let _ = tokio::fs::remove_file(&tmp_wav).await;
                 if !output.status.success() {
                     return Err(anyhow!(
@@ -218,7 +222,7 @@ impl TranscriptionEngine for ParakeetEngine {
             } else {
                 let _ = tokio::fs::remove_file(&tmp_wav).await;
                 return Err(anyhow!(
-                    "Speech runtime (sherpa-onnx) is missing. Reinstall BetterWispr, or place sherpa-onnx-offline.exe and its DLLs in {}.",
+                    "Speech runtime (sherpa-onnx) is missing. Reinstall OpenSkydive, or place sherpa-onnx-offline.exe and its DLLs in {}.",
                     self.model_dir.parent().unwrap_or(&self.model_dir).join("sherpa-onnx").display()
                 ));
             };
@@ -289,7 +293,7 @@ impl TranscriptionEngine for WhisperEngine {
 
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
             let tmp_wav = std::env::temp_dir().join(format!(
-                "betterwispr-whisper-{}.wav",
+                "openskydive-whisper-{}.wav",
                 uuid::Uuid::new_v4()
             ));
             tokio::fs::write(&tmp_wav, &wav_bytes).await?;
@@ -304,7 +308,11 @@ impl TranscriptionEngine for WhisperEngine {
                     .arg("-f")
                     .arg(&tmp_wav)
                     .output()
-                    .await?;
+                    .await
+                    .map_err(|e| anyhow!(
+                        "Could not start Whisper speech runtime ({}): {e}. Check antivirus quarantine or reinstall OpenSkydive.",
+                        sidecar.display()
+                    ))?;
                 let _ = tokio::fs::remove_file(&tmp_wav).await;
                 if !output.status.success() {
                     return Err(anyhow!(
@@ -316,7 +324,7 @@ impl TranscriptionEngine for WhisperEngine {
             } else {
                 let _ = tokio::fs::remove_file(&tmp_wav).await;
                 return Err(anyhow!(
-                    "Speech runtime (whisper.cpp) is missing. Reinstall BetterWispr, or place whisper-cli.exe and its DLLs in {}.",
+                    "Speech runtime (whisper.cpp) is missing. Reinstall OpenSkydive, or place whisper-cli.exe and its DLLs in {}.",
                     self.model_path.parent().unwrap_or_else(|| Path::new(".")).join("whisper").display()
                 ));
             };
@@ -552,6 +560,111 @@ pub fn parse_sherpa_output(stdout: &str, stderr: &str) -> Option<String> {
     None
 }
 
+/// Removes stale temporary `.part` files left behind by interrupted downloads.
+pub fn cleanup_stale_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("speech-") && n.ends_with(".part"))
+        {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Validates that downloaded bytes are not an HTML/XML error page and meet a sane minimum size.
+pub fn validate_artifact_header(rel: &str, head: &[u8], total_bytes: u64) -> Result<()> {
+    if total_bytes == 0 {
+        anyhow::bail!("Downloaded file {rel} was empty.");
+    }
+    let prefix = String::from_utf8_lossy(&head[..head.len().min(64)])
+        .trim_start()
+        .to_ascii_lowercase();
+    if prefix.starts_with("<!doctype html")
+        || prefix.starts_with("<html")
+        || prefix.starts_with("<?xml")
+    {
+        anyhow::bail!(
+            "Download server returned a web error page instead of speech model {rel}. Check your connection or firewall and retry."
+        );
+    }
+    if rel.ends_with(".bin") && total_bytes < 1024 * 1024 {
+        anyhow::bail!("Downloaded Whisper model {rel} is too small ({total_bytes} bytes). Retry the download.");
+    }
+    if rel.ends_with("encoder.int8.onnx") && total_bytes < 1024 * 1024 {
+        anyhow::bail!("Downloaded Parakeet encoder {rel} is incomplete ({total_bytes} bytes). Retry the download.");
+    }
+    Ok(())
+}
+
+/// Verifies that a download URL points to a trusted model host (Hugging Face CDN).
+pub fn is_trusted_model_host(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    h == "huggingface.co"
+        || h.ends_with(".huggingface.co")
+        || h == "hf.co"
+        || h.ends_with(".hf.co")
+        || h.ends_with(".xethub.hf.co")
+        || h.ends_with(".cloudfront.net")
+        || h.ends_with(".amazonaws.com")
+}
+
+/// Persists a staged download file with retry backoff for Windows antivirus scanners
+/// and falls back to explicit copy+remove if rename hits a transient OS error.
+async fn activate_staged_file(staged_path: &Path, dest: &Path, rel: &str) -> Result<()> {
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent).await.with_context(|| {
+            format!("Could not create speech model folder {}", parent.display())
+        })?;
+    }
+    if !staged_path.is_file() {
+        anyhow::bail!(
+            "Temporary download file for {rel} disappeared before activation (check antivirus quarantine or disk space)."
+        );
+    }
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..5 {
+        if dest.exists() {
+            let _ = tokio::fs::remove_file(dest).await;
+        }
+        match tokio::fs::rename(staged_path, dest).await {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                tokio::time::sleep(Duration::from_millis(120 * (attempt + 1) as u64)).await;
+            }
+        }
+    }
+    // Fallback: copy then remove staged file (handles Windows Defender handle locks / cross-volume moves).
+    match tokio::fs::copy(staged_path, dest).await {
+        Ok(bytes) if bytes > 0 => {
+            let _ = tokio::fs::remove_file(staged_path).await;
+            Ok(())
+        }
+        Ok(_) => Err(anyhow!("Activated file for {rel} was empty. Retry the download.")),
+        Err(copy_err) => Err(anyhow!(
+            "Could not save {rel} to {} ({}; rename failed: {:?}). Check disk space and folder permissions.",
+            dest.display(),
+            copy_err,
+            last_err
+        )),
+    }
+}
+
 /// Streams every artifact of a model to disk while emitting aggregated progress callbacks.
 /// Files already present are skipped, and partial downloads go to `.part` files so an
 /// interrupted download never looks "installed".
@@ -562,22 +675,36 @@ fn valid_model_file(path: &Path) -> bool {
 pub async fn download_model_file<F>(
     models_dir: &Path,
     descriptor: &ModelDescriptor,
+    cancel: &std::sync::atomic::AtomicBool,
     on_progress: F,
 ) -> Result<PathBuf>
 where
     F: Fn(DownloadProgressEvent) + Send + Sync,
 {
+    use std::sync::atomic::Ordering;
+
     let estimated_total = descriptor.disk_size_mb * 1024 * 1024;
     on_progress(DownloadProgressEvent {
         model_id: descriptor.id.clone(),
         downloaded_bytes: 0,
         total_bytes: estimated_total,
         percent: 0.0,
-        status: "connecting".into(),
+        status: "checking".into(),
     });
+
+    // Ensure root models directory exists and is writable before starting network transfer.
+    tokio::fs::create_dir_all(models_dir).await.with_context(|| {
+        format!(
+            "Could not create speech models folder {}. Check Windows folder permissions.",
+            models_dir.display()
+        )
+    })?;
+    cleanup_stale_parts(models_dir);
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(600))
+        .user_agent(concat!("OpenSkydive/", env!("CARGO_PKG_VERSION")))
         .build()?;
 
     let artifacts = model_artifacts(descriptor);
@@ -586,34 +713,115 @@ where
 
     use tokio::io::AsyncWriteExt;
     for (rel, url) in &artifacts {
+        if cancel.load(Ordering::SeqCst) {
+            on_progress(DownloadProgressEvent {
+                model_id: descriptor.id.clone(),
+                downloaded_bytes: downloaded,
+                total_bytes: estimated_total.max(1),
+                percent: 0.0,
+                status: "cancelled".into(),
+            });
+            anyhow::bail!("Speech model download cancelled.");
+        }
+
         let dest = models_dir.join(rel);
         last_dest = dest.clone();
         if valid_model_file(&dest) {
+            if let Ok(meta) = std::fs::metadata(&dest) {
+                downloaded += meta.len();
+            }
             continue;
         }
-        if let Some(parent) = dest.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
+        let parent = dest
+            .parent()
+            .ok_or_else(|| anyhow!("Invalid model destination path for {rel}"))?;
+        tokio::fs::create_dir_all(parent).await.with_context(|| {
+            format!(
+                "Could not create speech model subfolder {}. Check permissions.",
+                parent.display()
+            )
+        })?;
+        cleanup_stale_parts(parent);
+
+        on_progress(DownloadProgressEvent {
+            model_id: descriptor.id.clone(),
+            downloaded_bytes: downloaded,
+            total_bytes: estimated_total.max(downloaded).max(1),
+            percent: ((downloaded as f64 / estimated_total.max(1) as f64) * 100.0).min(99.0) as f32,
+            status: "connecting".into(),
+        });
 
         let response = client
             .get(url)
             .send()
-            .await?
+            .await
+            .with_context(|| format!("Could not reach download server for {rel}. Check your internet connection."))?
             .error_for_status()
-            .map_err(|e| anyhow!("Download failed for {rel}: {e}"))?;
+            .map_err(|e| anyhow!("Download server returned an error for {rel}: {e}"))?;
+
+        if !is_trusted_model_host(response.url().as_str()) {
+            anyhow::bail!(
+                "Download redirected to an unexpected host ({}). Stopped for safety.",
+                response.url().host_str().unwrap_or("unknown")
+            );
+        }
+        if let Some(ct) = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        {
+            if ct.to_ascii_lowercase().contains("text/html") {
+                anyhow::bail!(
+                    "Download server returned an HTML page instead of {rel}. Check network or proxy settings and retry."
+                );
+            }
+        }
 
         let expected = response.content_length();
-        let parent = dest.parent().context("Missing model directory")?;
-        let (handle, staged) = tempfile::Builder::new()
-            .prefix("speech-").suffix(".part").tempfile_in(parent)
-            .context("Could not create a temporary speech file")?.into_parts();
-        let mut file = tokio::fs::File::from_std(handle);
+        let staged_path = parent.join(format!("speech-{}.part", uuid::Uuid::new_v4()));
+        let mut file = tokio::fs::File::create(&staged_path).await.with_context(|| {
+            format!(
+                "Could not create staging file in {}. Check free disk space and folder permissions.",
+                parent.display()
+            )
+        })?;
+
         let before = downloaded;
+        let mut head_sample: Vec<u8> = Vec::with_capacity(64);
         let mut stream = response.bytes_stream();
 
         while let Some(chunk) = stream.next().await {
-            let bytes = chunk?;
-            file.write_all(&bytes).await?;
+            if cancel.load(Ordering::SeqCst) {
+                drop(file);
+                let _ = tokio::fs::remove_file(&staged_path).await;
+                on_progress(DownloadProgressEvent {
+                    model_id: descriptor.id.clone(),
+                    downloaded_bytes: downloaded,
+                    total_bytes: estimated_total.max(1),
+                    percent: 0.0,
+                    status: "cancelled".into(),
+                });
+                anyhow::bail!("Speech model download cancelled.");
+            }
+            let bytes = match chunk {
+                Ok(b) => b,
+                Err(e) => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&staged_path).await;
+                    return Err(anyhow!("Connection interrupted while downloading {rel}: {e}"));
+                }
+            };
+            if head_sample.len() < 64 {
+                let take = (64 - head_sample.len()).min(bytes.len());
+                head_sample.extend_from_slice(&bytes[..take]);
+            }
+            if let Err(e) = file.write_all(&bytes).await {
+                drop(file);
+                let _ = tokio::fs::remove_file(&staged_path).await;
+                return Err(anyhow!(
+                    "Failed writing {rel} to disk ({e}). Check available disk space."
+                ));
+            }
             downloaded += bytes.len() as u64;
             let total = estimated_total.max(downloaded);
             on_progress(DownloadProgressEvent {
@@ -626,13 +834,30 @@ where
         }
 
         file.flush().await?;
+        let _ = file.sync_all().await;
         drop(file);
+
         let received = downloaded - before;
         if received == 0 || expected.is_some_and(|len| len != received) {
-            return Err(anyhow!("Incomplete speech file. Retry the download."));
+            let _ = tokio::fs::remove_file(&staged_path).await;
+            return Err(anyhow!(
+                "Incomplete download for {rel} ({received} bytes received). Retry the download."
+            ));
         }
-        staged.persist(&dest).map_err(|e| e.error)
-            .with_context(|| format!("Could not save {rel}. Retry the download."))?;
+
+        on_progress(DownloadProgressEvent {
+            model_id: descriptor.id.clone(),
+            downloaded_bytes: downloaded,
+            total_bytes: estimated_total.max(downloaded).max(1),
+            percent: 99.0,
+            status: "validating".into(),
+        });
+        if let Err(e) = validate_artifact_header(rel, &head_sample, received) {
+            let _ = tokio::fs::remove_file(&staged_path).await;
+            return Err(e);
+        }
+
+        activate_staged_file(&staged_path, &dest, rel).await?;
     }
 
     on_progress(DownloadProgressEvent {
@@ -644,6 +869,15 @@ where
     });
 
     Ok(last_dest)
+}
+
+/// Runs a quick local self-test on an installed speech engine using 0.5s of quiet PCM audio
+/// to confirm the runtime executable, DLLs, and model files load without OS errors.
+pub async fn self_test_engine(engine: &dyn TranscriptionEngine) -> Result<u64> {
+    let silence = vec![0.0f32; 8_000];
+    let started = std::time::Instant::now();
+    let _ = engine.transcribe(&silence, "en").await?;
+    Ok(started.elapsed().as_millis() as u64)
 }
 
 #[cfg(test)]
@@ -703,5 +937,21 @@ mod tests {
         let stderr = "Started\n/tmp/a.wav\n{\"lang\": \"\", \"text\": \" hello world\", \"tokens\": []}\n----\n";
         assert_eq!(parse_sherpa_output("", stderr).as_deref(), Some("hello world"));
         assert_eq!(parse_sherpa_output("no json", ""), None);
+    }
+
+    #[test]
+    fn rejects_html_error_pages_and_truncated_models() {
+        assert!(validate_artifact_header("whisper-small-en.bin", b"<!DOCTYPE html><html>404</html>", 5_000_000).is_err());
+        assert!(validate_artifact_header("whisper-small-en.bin", b"ggml-binary-data", 1024).is_err());
+        assert!(validate_artifact_header("whisper-small-en.bin", b"ggml-binary-data", 50_000_000).is_ok());
+        assert!(validate_artifact_header("parakeet-tdt-v3/tokens.txt", b"<blk> 0\n", 4096).is_ok());
+    }
+
+    #[test]
+    fn validates_trusted_model_hosts() {
+        assert!(is_trusted_model_host("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin"));
+        assert!(is_trusted_model_host("https://cdn-lfs.hf.co/repos/foo"));
+        assert!(!is_trusted_model_host("http://huggingface.co/foo"));
+        assert!(!is_trusted_model_host("https://evil.example.com/model.bin"));
     }
 }

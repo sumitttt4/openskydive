@@ -187,6 +187,15 @@ export const api = {
     return previewModels.find((m) => m.id === modelId)!;
   },
 
+  async cancelModelDownload(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("cancel_model_download");
+  },
+
+  async testSpeechModel(modelId: string): Promise<number> {
+    if (isTauriRuntime()) return tauriInvoke("test_speech_model", { modelId });
+    return 42;
+  },
+
   async deleteModel(modelId: string): Promise<ModelDescriptor[]> {
     if (isTauriRuntime()) return tauriInvoke("delete_model", { modelId });
     previewModels = previewModels.map((m) => (m.id === modelId ? { ...m, installed: false } : m));
@@ -290,6 +299,12 @@ export const api = {
         rect: { x: 80, y: 40, width: 1600, height: 960 },
       },
     ];
+  },
+
+  async agentPrewarmSpeculative(partial: string): Promise<void> {
+    if (isTauriRuntime() && partial.trim().length >= 4) {
+      await tauriInvoke<void>("agent_prewarm_speculative", { partial }).catch(() => {});
+    }
   },
 
   async agentCapturePreview(targetHwnd?: number | null): Promise<CapturePreviewPayload> {

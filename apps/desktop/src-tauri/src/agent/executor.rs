@@ -171,16 +171,63 @@ mod win_input {
     use super::*;
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-        KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+        KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
         MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
         MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
         MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
         VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9,
-        VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+        VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT,
+        VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    const OUR_INPUT_TAG: usize = 0x534B_5944; // "SKYD"
+
+    fn is_extended_vk(vk: VIRTUAL_KEY) -> bool {
+        matches!(
+            vk,
+            VK_LWIN
+                | VK_RWIN
+                | VK_UP
+                | VK_DOWN
+                | VK_LEFT
+                | VK_RIGHT
+                | VK_HOME
+                | VK_END
+                | VK_PRIOR
+                | VK_NEXT
+                | VK_DELETE
+                | VK_INSERT
+                | VK_RCONTROL
+                | VK_RMENU
+        )
+    }
+
+    fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
+        let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16;
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if is_extended_vk(vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if key_up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: OUR_INPUT_TAG,
+                },
+            },
+        }
+    }
 
     fn send_inputs(inputs: &[INPUT]) -> Result<()> {
         if inputs.is_empty() {
@@ -207,7 +254,7 @@ mod win_input {
                     mouseData: 0,
                     dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: OUR_INPUT_TAG,
                 },
             },
         };
@@ -245,6 +292,7 @@ mod win_input {
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dwFlags: flag,
+                    dwExtraInfo: OUR_INPUT_TAG,
                     ..Default::default()
                 },
             },
@@ -262,6 +310,7 @@ mod win_input {
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dwFlags: flag,
+                    dwExtraInfo: OUR_INPUT_TAG,
                     ..Default::default()
                 },
             },
@@ -358,7 +407,7 @@ mod win_input {
                             wScan: unit,
                             dwFlags: KEYEVENTF_UNICODE,
                             time: 0,
-                            dwExtraInfo: 0,
+                            dwExtraInfo: OUR_INPUT_TAG,
                         },
                     },
                 };
@@ -370,38 +419,20 @@ mod win_input {
                             wScan: unit,
                             dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
                             time: 0,
-                            dwExtraInfo: 0,
+                            dwExtraInfo: OUR_INPUT_TAG,
                         },
                     },
                 };
                 send_inputs(&[down, up])?;
             }
-            std::thread::sleep(Duration::from_millis(4));
+            // 15ms inter-character cadence prevents character drops in Windows 11 Notepad / RichEdit.
+            std::thread::sleep(Duration::from_millis(15));
         }
         Ok(())
     }
 
     fn press_vk(vk: VIRTUAL_KEY) -> Result<()> {
-        let down = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    ..Default::default()
-                },
-            },
-        };
-        let up = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        };
-        send_inputs(&[down, up])
+        send_inputs(&[key_input(vk, false), key_input(vk, true)])
     }
 
     pub fn press_combo(keys: &[String]) -> Result<()> {
@@ -413,29 +444,50 @@ mod win_input {
         }
         let mut seq = Vec::with_capacity(vks.len() * 2);
         for &vk in &vks {
-            seq.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: vk,
-                        ..Default::default()
-                    },
-                },
-            });
+            seq.push(key_input(vk, false));
         }
         for &vk in vks.iter().rev() {
-            seq.push(INPUT {
-                r#type: INPUT_KEYBOARD,
+            seq.push(key_input(vk, true));
+        }
+        send_inputs(&seq)
+    }
+
+    /// Safely releases any stuck keyboard modifiers or mouse buttons on emergency stop.
+    pub fn release_all_modifiers_and_buttons() {
+        let modifiers = [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_SHIFT,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_CONTROL,
+            VK_LMENU,
+            VK_RMENU,
+            VK_MENU,
+            VK_LWIN,
+            VK_RWIN,
+        ];
+        let mut release = Vec::new();
+        for vk in modifiers {
+            if unsafe { GetAsyncKeyState(vk.0 as i32) } < 0 {
+                release.push(key_input(vk, true));
+            }
+        }
+        for flag in [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP] {
+            release.push(INPUT {
+                r#type: INPUT_MOUSE,
                 Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: vk,
-                        dwFlags: KEYEVENTF_KEYUP,
+                    mi: MOUSEINPUT {
+                        dwFlags: flag,
+                        dwExtraInfo: OUR_INPUT_TAG,
                         ..Default::default()
                     },
                 },
             });
         }
-        send_inputs(&seq)
+        if !release.is_empty() {
+            let _ = send_inputs(&release);
+        }
     }
 
     fn key_name_to_vk(k: &str) -> Option<VIRTUAL_KEY> {
@@ -504,6 +556,7 @@ mod win_input {
     pub fn mouse_scroll(_dx: i32, _dy: i32) -> Result<()> { Ok(()) }
     pub fn type_unicode(_text: &str, _allowed: &dyn Fn() -> bool) -> Result<()> { Ok(()) }
     pub fn press_combo(_keys: &[String]) -> Result<()> { Ok(()) }
+    pub fn release_all_modifiers_and_buttons() {}
 }
 
 #[cfg(test)]
@@ -521,23 +574,36 @@ mod tests {
     }
 }
 
+pub fn release_all_modifiers_and_buttons() {
+    win_input::release_all_modifiers_and_buttons();
+}
+
+pub(crate) fn scroll_active(dy: i32) -> Result<()> {
+    win_input::mouse_scroll(0, dy)
+}
+
+pub(crate) fn press_local_combo(keys: &[String]) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        };
+        for modifier in [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN] {
+            if unsafe { GetAsyncKeyState(modifier.0 as i32) } < 0 {
+                anyhow::bail!("Release modifier keys before running shortcut");
+            }
+        }
+    }
+    win_input::press_combo(keys)
+}
+
 // Navigation is already validated and has no coordinates. Avoid a screen grab and UIA walk.
 pub(crate) fn navigate(key: &str) -> Result<()> {
     if !matches!(key, "ctrl+tab" | "ctrl+shift+tab" | "ctrl+l" | "ctrl+f" | "ctrl+=" | "ctrl+-" | "ctrl+0" | "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") {
         anyhow::bail!("Unsupported navigation key");
     }
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN,
-        };
-        for modifier in [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN] {
-            if unsafe { GetAsyncKeyState(modifier.0 as i32) } < 0 {
-                anyhow::bail!("Release modifier keys before navigating");
-            }
-        }
-    }
-    win_input::press_combo(&key.split('+').map(str::to_owned).collect::<Vec<_>>())
+    let keys: Vec<String> = key.split('+').map(str::to_owned).collect();
+    press_local_combo(&keys)
 }
 
 #[test]

@@ -1,4 +1,6 @@
 use crate::agent::capture::{CapturedFrame, ScreenRect};
+use crate::agent::safety::is_risky_control_label;
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,13 +26,28 @@ pub struct WindowInspection {
     pub inspect_ms: u64,
 }
 
+#[derive(Debug, Clone)]
+pub enum NearbyInvokeResult {
+    Invoked {
+        label: String,
+        control_type: String,
+        pattern: &'static str,
+    },
+    RequiresConfirmation {
+        label: String,
+        reason: String,
+    },
+    NotFound,
+    Ambiguous(Vec<String>),
+}
+
 #[cfg(target_os = "windows")]
 mod win_uia {
     use super::*;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::time::{Duration, Instant};
-    use windows::Win32::Foundation::{CloseHandle, HWND};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
     use windows::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
@@ -39,18 +56,35 @@ mod win_uia {
         COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Threading::{
-        OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, UIA_ButtonControlTypeId,
-        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_EditControlTypeId,
-        UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_RadioButtonControlTypeId, UIA_TabItemControlTypeId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+        IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+        TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+        UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId,
+        UIA_ControlTypePropertyId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+        UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+        UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId,
+        UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_RadioButtonControlTypeId,
+        UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TogglePatternId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     };
+
+    const MAX_CACHE_NODES: usize = 1200;
+    const MAX_CACHE_DEPTH: usize = 14;
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 
     fn control_type_label(id: i32) -> Option<&'static str> {
         match id {
@@ -64,6 +98,30 @@ mod win_uia {
             x if x == UIA_ComboBoxControlTypeId.0 => Some("ComboBox"),
             x if x == UIA_ListItemControlTypeId.0 => Some("ListItem"),
             _ => None,
+        }
+    }
+
+    /// Returns the Windows process creation timestamp (100ns ticks since 1601)
+    /// to pin a PID to one process instance and guard against HWND/PID reuse.
+    pub fn process_start_time(pid: u32) -> u64 {
+        if pid == 0 {
+            return 0;
+        }
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return 0;
+            };
+            let mut created = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            let ok = GetProcessTimes(h, &mut created, &mut exit, &mut kernel, &mut user).is_ok();
+            let _ = CloseHandle(h);
+            if ok {
+                ((created.dwHighDateTime as u64) << 32) | (created.dwLowDateTime as u64)
+            } else {
+                0
+            }
         }
     }
 
@@ -124,9 +182,29 @@ mod win_uia {
         }
     }
 
+    unsafe fn build_cache_request(
+        uia: &IUIAutomation,
+    ) -> windows::core::Result<windows::Win32::UI::Accessibility::IUIAutomationCacheRequest> {
+        let cache = uia.CreateCacheRequest()?;
+        for prop in [
+            UIA_ControlTypePropertyId,
+            UIA_NamePropertyId,
+            UIA_AutomationIdPropertyId,
+            UIA_BoundingRectanglePropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_IsPasswordPropertyId,
+        ] {
+            let _ = cache.AddProperty(prop);
+        }
+        cache.SetTreeScope(TreeScope_Subtree)?;
+        cache.SetTreeFilter(&uia.ControlViewCondition()?)?;
+        Ok(cache)
+    }
+
     pub fn inspect_window(target_hwnd: Option<isize>, frame: &CapturedFrame) -> WindowInspection {
         let t0 = Instant::now();
-        let deadline = t0 + Duration::from_millis(90);
+        let deadline = t0 + Duration::from_millis(120);
 
         unsafe {
             let hwnd = match target_hwnd {
@@ -154,28 +232,41 @@ mod win_uia {
             let is_elevated = is_process_elevated(pid);
 
             let mut elements = Vec::new();
-            let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let should_uninit = com_hr.is_ok();
+            let _com = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
 
             if let Ok(uia) =
                 CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
             {
-                if let Ok(root) = uia.ElementFromHandle(hwnd) {
-                    if let Ok(walker) = uia.ControlViewWalker() {
-                        collect_bfs(
-                            &walker,
-                            root,
+                // Prefer single-IPC cached subtree fetch (Freefall / OpenSky pattern).
+                let cached_ok = if let Ok(cache) = build_cache_request(&uia) {
+                    if let Ok(root) = uia.ElementFromHandleBuildCache(hwnd, &cache) {
+                        let mut visited = 0usize;
+                        collect_cached(
+                            &root,
                             frame,
                             deadline,
-                            55,
+                            65,
+                            false,
+                            0,
+                            &mut visited,
                             &mut elements,
                         );
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
+                // Fallback to bounded live ControlViewWalker BFS if cached fetch failed.
+                if !cached_ok {
+                    if let Ok(root) = uia.ElementFromHandle(hwnd) {
+                        if let Ok(walker) = uia.ControlViewWalker() {
+                            collect_bfs(&walker, root, frame, deadline, 55, &mut elements);
+                        }
                     }
                 }
-            }
-
-            if should_uninit {
-                CoUninitialize();
             }
 
             WindowInspection {
@@ -185,6 +276,115 @@ mod win_uia {
                 is_elevated,
                 elements,
                 inspect_ms: t0.elapsed().as_millis() as u64,
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn collect_cached(
+        el: &IUIAutomationElement,
+        frame: &CapturedFrame,
+        deadline: Instant,
+        max_elements: usize,
+        under_password: bool,
+        depth: usize,
+        visited: &mut usize,
+        out: &mut Vec<UiElementSummary>,
+    ) {
+        if out.len() >= max_elements
+            || *visited >= MAX_CACHE_NODES
+            || depth > MAX_CACHE_DEPTH
+            || Instant::now() >= deadline
+        {
+            return;
+        }
+        *visited += 1;
+
+        let is_password =
+            under_password || el.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+
+        if let Ok(ct) = el.CachedControlType() {
+            if let Some(label) = control_type_label(ct.0) {
+                let enabled = el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
+                let offscreen = el.CachedIsOffscreen().map(|b| b.as_bool()).unwrap_or(false);
+                if !offscreen {
+                    if let Ok(r) = el.CachedBoundingRectangle() {
+                        let w = r.right - r.left;
+                        let h = r.bottom - r.top;
+                        if w >= 6 && h >= 6 && w <= 2500 && h <= 1400 {
+                            let name = if is_password {
+                                "Password field".to_string()
+                            } else {
+                                el.CachedName()
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .chars()
+                                    .take(64)
+                                    .collect()
+                            };
+                            let automation_id = if is_password {
+                                String::new()
+                            } else {
+                                el.CachedAutomationId()
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .chars()
+                                    .take(40)
+                                    .collect()
+                            };
+                            if !name.is_empty() || !automation_id.is_empty() {
+                                let cx = r.left + w / 2;
+                                let cy = r.top + h / 2;
+                                let center_norm1000 = frame.physical_to_norm1000(cx, cy);
+                                out.push(UiElementSummary {
+                                    name,
+                                    control_type: label.to_string(),
+                                    automation_id,
+                                    rect: ScreenRect {
+                                        x: r.left,
+                                        y: r.top,
+                                        width: w,
+                                        height: h,
+                                    },
+                                    center_norm1000,
+                                    enabled,
+                                    is_password,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Privacy guard: never traverse descendants inside a password control.
+        if is_password {
+            return;
+        }
+
+        if let Ok(children) = el.GetCachedChildren() {
+            let count = children.Length().unwrap_or(0);
+            for i in 0..count {
+                if out.len() >= max_elements
+                    || *visited >= MAX_CACHE_NODES
+                    || Instant::now() >= deadline
+                {
+                    break;
+                }
+                if let Ok(child) = children.GetElement(i) {
+                    collect_cached(
+                        &child,
+                        frame,
+                        deadline,
+                        max_elements,
+                        false,
+                        depth + 1,
+                        visited,
+                        out,
+                    );
+                }
             }
         }
     }
@@ -208,9 +408,9 @@ mod win_uia {
                 continue;
             }
 
+            let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
             if let Ok(ct) = el.CurrentControlType() {
                 if let Some(label) = control_type_label(ct.0) {
-                    let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
                     let enabled = el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
                     let offscreen = el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false);
                     if !offscreen {
@@ -218,7 +418,6 @@ mod win_uia {
                             let w = r.right - r.left;
                             let h = r.bottom - r.top;
                             if w >= 6 && h >= 6 && w <= 2500 && h <= 1400 {
-                                // Privacy guard: never leak password contents; label only as "Password field".
                                 let name = if is_password {
                                     "Password field".to_string()
                                 } else {
@@ -230,14 +429,17 @@ mod win_uia {
                                         .take(64)
                                         .collect()
                                 };
-                                let automation_id = el
-                                    .CurrentAutomationId()
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_default()
-                                    .trim()
-                                    .chars()
-                                    .take(40)
-                                    .collect::<String>();
+                                let automation_id = if is_password {
+                                    String::new()
+                                } else {
+                                    el.CurrentAutomationId()
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_default()
+                                        .trim()
+                                        .chars()
+                                        .take(40)
+                                        .collect()
+                                };
 
                                 if !name.is_empty() || !automation_id.is_empty() {
                                     let cx = r.left + w / 2;
@@ -264,6 +466,10 @@ mod win_uia {
                 }
             }
 
+            if is_password {
+                continue;
+            }
+
             if let Ok(mut child) = walker.GetFirstChildElement(&el) {
                 let mut siblings = 0usize;
                 loop {
@@ -276,6 +482,189 @@ mod win_uia {
                         Ok(next) => child = next,
                         Err(_) => break,
                     }
+                }
+            }
+        }
+    }
+
+    /// Deterministically invokes an unambiguous UI Automation control in the active or
+    /// targeted window using native UIA patterns (Invoke, Toggle, SelectionItem, ExpandCollapse,
+    /// or SetFocus) without moving the pointer. Refuses password fields and risky labels.
+    pub fn invoke_nearby_control(
+        target_hwnd: Option<isize>,
+        control_name: &str,
+        sensitive_apps: &[String],
+    ) -> Result<NearbyInvokeResult> {
+        let wanted = control_name.trim().to_lowercase();
+        if wanted.is_empty() {
+            return Ok(NearbyInvokeResult::NotFound);
+        }
+
+        unsafe {
+            let hwnd = match target_hwnd {
+                Some(h) if h != 0 => HWND(h as *mut core::ffi::c_void),
+                _ => GetForegroundWindow(),
+            };
+            if hwnd.0.is_null() {
+                return Ok(NearbyInvokeResult::NotFound);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let exe = process_exe(pid);
+            if sensitive_apps.iter().any(|s| s.eq_ignore_ascii_case(&exe)) {
+                return Ok(NearbyInvokeResult::RequiresConfirmation {
+                    label: control_name.to_string(),
+                    reason: format!("Target window ({exe}) is marked as a sensitive app."),
+                });
+            }
+
+            let _com = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| anyhow!("UIA init failed: {e}"))?;
+            let cache = build_cache_request(&uia)
+                .map_err(|e| anyhow!("UIA cache request failed: {e}"))?;
+            let root = uia
+                .ElementFromHandleBuildCache(hwnd, &cache)
+                .map_err(|e| anyhow!("UIA root lookup failed: {e}"))?;
+
+            let mut exact: Vec<(IUIAutomationElement, String, &'static str)> = Vec::new();
+            let mut partial: Vec<(IUIAutomationElement, String, &'static str)> = Vec::new();
+            let deadline = Instant::now() + Duration::from_millis(160);
+            let mut visited = 0usize;
+
+            find_matching_controls(
+                &root,
+                &wanted,
+                deadline,
+                0,
+                &mut visited,
+                &mut exact,
+                &mut partial,
+            );
+
+            let mut candidates = if !exact.is_empty() { exact } else { partial };
+            if candidates.is_empty() {
+                return Ok(NearbyInvokeResult::NotFound);
+            }
+            if candidates.len() > 1 {
+                let labels: Vec<String> = candidates
+                    .iter()
+                    .take(4)
+                    .map(|(_, name, ct)| format!("{name} ({ct})"))
+                    .collect();
+                return Ok(NearbyInvokeResult::Ambiguous(labels));
+            }
+
+            let (el, label, ct) = candidates.remove(0);
+            if is_risky_control_label(&label) {
+                return Ok(NearbyInvokeResult::RequiresConfirmation {
+                    label: label.clone(),
+                    reason: format!(
+                        "Control \"{label}\" looks consequential and requires confirmation."
+                    ),
+                });
+            }
+
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                p.Invoke().map_err(|e| anyhow!("Invoke failed: {e}"))?;
+                return Ok(NearbyInvokeResult::Invoked {
+                    label,
+                    control_type: ct.to_string(),
+                    pattern: "Invoke",
+                });
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                p.Toggle().map_err(|e| anyhow!("Toggle failed: {e}"))?;
+                return Ok(NearbyInvokeResult::Invoked {
+                    label,
+                    control_type: ct.to_string(),
+                    pattern: "Toggle",
+                });
+            }
+            if let Ok(p) = el
+                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+            {
+                p.Select().map_err(|e| anyhow!("Select failed: {e}"))?;
+                return Ok(NearbyInvokeResult::Invoked {
+                    label,
+                    control_type: ct.to_string(),
+                    pattern: "SelectionItem",
+                });
+            }
+            if let Ok(p) = el
+                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+            {
+                let _ = p.Expand();
+                return Ok(NearbyInvokeResult::Invoked {
+                    label,
+                    control_type: ct.to_string(),
+                    pattern: "ExpandCollapse",
+                });
+            }
+            if el.SetFocus().is_ok() {
+                return Ok(NearbyInvokeResult::Invoked {
+                    label,
+                    control_type: ct.to_string(),
+                    pattern: "SetFocus",
+                });
+            }
+
+            Ok(NearbyInvokeResult::NotFound)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn find_matching_controls(
+        el: &IUIAutomationElement,
+        wanted: &str,
+        deadline: Instant,
+        depth: usize,
+        visited: &mut usize,
+        exact: &mut Vec<(IUIAutomationElement, String, &'static str)>,
+        partial: &mut Vec<(IUIAutomationElement, String, &'static str)>,
+    ) {
+        if *visited >= MAX_CACHE_NODES || depth > MAX_CACHE_DEPTH || Instant::now() >= deadline {
+            return;
+        }
+        *visited += 1;
+
+        let is_password = el.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+        if is_password {
+            return;
+        }
+
+        if let Ok(ct) = el.CachedControlType() {
+            if let Some(label_ct) = control_type_label(ct.0) {
+                let enabled = el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false);
+                let offscreen = el.CachedIsOffscreen().map(|b| b.as_bool()).unwrap_or(false);
+                if enabled && !offscreen {
+                    let name = el
+                        .CachedName()
+                        .map(|s| s.to_string())
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    let name_lc = name.to_lowercase();
+                    if !name_lc.is_empty() {
+                        if name_lc == wanted {
+                            exact.push((el.clone(), name, label_ct));
+                        } else if name_lc.contains(wanted) && wanted.len() >= 3 {
+                            partial.push((el.clone(), name, label_ct));
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Ok(children) = el.GetCachedChildren() {
+            let count = children.Length().unwrap_or(0);
+            for i in 0..count {
+                if *visited >= MAX_CACHE_NODES || Instant::now() >= deadline {
+                    break;
+                }
+                if let Ok(child) = children.GetElement(i) {
+                    find_matching_controls(&child, wanted, deadline, depth + 1, visited, exact, partial);
                 }
             }
         }
@@ -295,9 +684,19 @@ mod win_uia {
             inspect_ms: 0,
         }
     }
+    pub fn process_start_time(_pid: u32) -> u64 {
+        0
+    }
+    pub fn invoke_nearby_control(
+        _target_hwnd: Option<isize>,
+        _control_name: &str,
+        _sensitive_apps: &[String],
+    ) -> Result<NearbyInvokeResult> {
+        Ok(NearbyInvokeResult::NotFound)
+    }
 }
 
-pub use win_uia::inspect_window;
+pub use win_uia::{inspect_window, invoke_nearby_control, process_start_time};
 
 /// Formats a compact, token-efficient Windows UI Automation summary to ground
 /// the planner's clicks on a 0..1000 grid.

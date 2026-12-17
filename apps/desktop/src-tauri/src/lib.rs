@@ -13,10 +13,12 @@ pub mod sounds;
 pub mod storage;
 pub mod transcribe;
 
+use agent::apps::{discover_installed_apps, prewarm_speculative, InstalledApplication};
 use agent::capture::{capture_frame, list_visible_windows, CapturedFrame, FrameGate, WindowTargetInfo};
 use agent::hooks::start_global_hooks;
 use agent::loop_runner::{exclude_own_overlays, spawn_agent_run, AgentRunRequest, AgentRuntime};
-use agent::providers::{test_provider_connection, ProviderConfig};
+use agent::providers::{capabilities_for, test_provider_connection, ProviderCapabilities, ProviderConfig};
+use agent::router::predict_speculative;
 use agent::safety::SafetyConfig;
 use agent::uia::{inspect_window, WindowInspection};
 use audio::{AudioCaptureHandle, AudioDeviceInfo};
@@ -47,8 +49,8 @@ use sounds::Cue;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use transcribe::{
     delete_model_files, download_model_file, find_runtime, list_model_catalog, runtime_kind_for,
-    ByokHttpEngine, ModelDescriptor, ParakeetEngine,
-    TranscriptionEngine, WhisperEngine,
+    self_test_engine, ByokHttpEngine, ModelDescriptor, ParakeetEngine, TranscriptionEngine,
+    WhisperEngine,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +82,8 @@ pub struct AppState {
     pub recent_issues: Mutex<std::collections::VecDeque<String>>,
     /// Increments per recording so a stale auto-stop timer can't end a newer one.
     pub capture_seq: AtomicU64,
+    /// Cancels an active speech model download safely.
+    pub model_download_cancel: Arc<AtomicBool>,
     /// OpenSkydive Windows screen/voice agent runtime & killswitch controller.
     pub agent_runtime: Arc<AgentRuntime>,
 }
@@ -109,6 +113,7 @@ impl AppState {
             last_injected: Mutex::new(None),
             recent_issues: Mutex::new(std::collections::VecDeque::new()),
             capture_seq: AtomicU64::new(0),
+            model_download_cancel: Arc::new(AtomicBool::new(false)),
             agent_runtime: Arc::new(AgentRuntime::new()),
         }
     }
@@ -190,7 +195,7 @@ fn show_capsule_no_focus(app: &AppHandle, settings: &AppSettings) {
     }
 }
 
-/// Registers / removes BetterWispr from Windows startup (HKCU Run key via the autostart plugin).
+/// Registers / removes OpenSkydive from Windows startup (HKCU Run key via the autostart plugin).
 fn apply_launch_at_login(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     let launcher = app.autolaunch();
@@ -245,31 +250,51 @@ fn locate_runtime(state: &AppState, model_id: &str) -> Option<PathBuf> {
 }
 
 /// Picks the transcription engine for the current settings (BYOK, Parakeet or Whisper).
+/// If the selected local model isn't installed yet, transparently falls back to another
+/// installed local model with a ready runtime (never silently uploading audio to the cloud).
 fn build_engine(state: &AppState, settings: &AppSettings) -> Box<dyn TranscriptionEngine> {
     if settings.byok.enabled {
         return Box::new(ByokHttpEngine::new(settings.byok.clone()));
     }
-    let id = settings.active_model_id.as_str();
-    let runner = locate_runtime(state, id);
-    match id {
-        "parakeet-tdt-v3" => Box::new(ParakeetEngine::new(
-            state.models_dir.join("parakeet-tdt-v3"),
-            runner,
-        )),
-        "whisper-small-en" => Box::new(WhisperEngine::new(
-            id,
-            state.models_dir.join("whisper-small-en.bin"),
-            runner,
-        )),
-        _ => Box::new(
-            WhisperEngine::new(
-                "whisper-large-v3-turbo",
-                state.models_dir.join("whisper-large-v3-turbo.bin"),
+    let build_local = |id: &str| -> Box<dyn TranscriptionEngine> {
+        let runner = locate_runtime(state, id);
+        match id {
+            "parakeet-tdt-v3" => Box::new(ParakeetEngine::new(
+                state.models_dir.join("parakeet-tdt-v3"),
                 runner,
-            )
-            .with_translate(settings.translate_to_english),
-        ),
+            )),
+            "whisper-small-en" => Box::new(WhisperEngine::new(
+                id,
+                state.models_dir.join("whisper-small-en.bin"),
+                runner,
+            )),
+            _ => Box::new(
+                WhisperEngine::new(
+                    "whisper-large-v3-turbo",
+                    state.models_dir.join("whisper-large-v3-turbo.bin"),
+                    runner,
+                )
+                .with_translate(settings.translate_to_english),
+            ),
+        }
+    };
+
+    let catalog = catalog_with_runtimes(state);
+    let selected_ready = catalog
+        .iter()
+        .any(|m| m.id == settings.active_model_id && m.installed && m.runtime_ready);
+    if selected_ready {
+        return build_local(&settings.active_model_id);
     }
+    if let Some(fallback) = catalog.iter().find(|m| m.installed && m.runtime_ready) {
+        log::info!(
+            "Selected speech model '{}' not ready; using installed local fallback '{}'",
+            settings.active_model_id,
+            fallback.id
+        );
+        return build_local(&fallback.id);
+    }
+    build_local(&settings.active_model_id)
 }
 
 fn catalog_with_runtimes(state: &AppState) -> Vec<ModelDescriptor> {
@@ -435,12 +460,13 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         sounds::play(Cue::Start, settings.sound_volume);
     }
 
-    // Auto-stop: after N ms of silence once you've spoken, or at the length limit.
+    // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     let app_for_rms = app.clone();
     let silence_ms = settings.silence_auto_stop_ms as u64;
     let max_ms = settings.max_recording_secs as u64 * 1000;
     let heard_voice = Arc::new(AtomicBool::new(false));
     let last_voice_ms = Arc::new(AtomicU64::new(0));
+    let noise_floor_bits = Arc::new(AtomicU64::new((0.012f32).to_bits() as u64));
     let fired = Arc::new(AtomicBool::new(false));
     let device = if settings.input_device == "default" {
         None
@@ -450,9 +476,15 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
 
     match AudioCaptureHandle::start(device, move |rms_payload| {
         let elapsed = rms_payload.elapsed_ms;
-        if rms_payload.rms >= VOICE_LEVEL {
+        let floor = f32::from_bits(noise_floor_bits.load(Ordering::Relaxed) as u32);
+        let speech_threshold = (floor * 2.4).clamp(0.024, 0.18).max(VOICE_LEVEL * 0.55);
+        if rms_payload.rms >= speech_threshold {
             heard_voice.store(true, Ordering::Relaxed);
             last_voice_ms.store(elapsed, Ordering::Relaxed);
+        } else {
+            // Smoothly adapt ambient floor on quiet frames (handles fans & mic gain differences).
+            let updated = floor * 0.92 + rms_payload.rms * 0.08;
+            noise_floor_bits.store(updated.to_bits() as u64, Ordering::Relaxed);
         }
         let too_long = max_ms > 0 && elapsed >= max_ms;
         let quiet = silence_ms > 0
@@ -1063,6 +1095,7 @@ async fn download_model(
     model_id: String,
 ) -> Result<ModelDescriptor, String> {
     let _guard = MODEL_WRITE.try_lock().map_err(|_| "Another speech model operation is in progress. Try again shortly.")?;
+    state.model_download_cancel.store(false, Ordering::SeqCst);
     let catalog = list_model_catalog(&state.models_dir);
     let descriptor = catalog
         .into_iter()
@@ -1070,9 +1103,14 @@ async fn download_model(
         .ok_or_else(|| format!("Unknown model id: {model_id}"))?;
 
     let app_emit = app.clone();
-    download_model_file(&state.models_dir, &descriptor, move |ev| {
-        let _ = app_emit.emit("models://download-progress", ev);
-    })
+    download_model_file(
+        &state.models_dir,
+        &descriptor,
+        &state.model_download_cancel,
+        move |ev| {
+            let _ = app_emit.emit("models://download-progress", ev);
+        },
+    )
     .await
     .map_err(|e| e.to_string())?;
 
@@ -1082,6 +1120,22 @@ async fn download_model(
         .ok_or_else(|| "Model missing after download".to_string())?;
 
     Ok(updated)
+}
+
+#[tauri::command]
+fn cancel_model_download(state: State<'_, AppState>) {
+    state.model_download_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn test_speech_model(state: State<'_, AppState>, model_id: String) -> Result<u64, String> {
+    let mut settings = state.storage.get_settings().unwrap_or_default();
+    settings.byok.enabled = false;
+    settings.active_model_id = model_id;
+    let engine = build_engine(&state, &settings);
+    self_test_engine(engine.as_ref())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1410,7 +1464,7 @@ fn import_backup(state: State<'_, AppState>, json: String) -> Result<AppSettings
     let backup: BackupData =
         serde_json::from_str(&json).map_err(|_| "That file isn't an OpenSkydive backup.".to_string())?;
     if backup.format != BACKUP_FORMAT {
-        return Err("That file isn't a BetterWispr backup.".into());
+        return Err("That file isn't an OpenSkydive backup.".into());
     }
     for entry in &backup.vocabulary {
         state.storage.upsert_vocabulary(entry).map_err(|e| e.to_string())?;
@@ -1672,6 +1726,23 @@ fn agent_list_windows() -> Vec<WindowTargetInfo> {
 }
 
 #[tauri::command]
+fn agent_list_installed_apps(refresh: Option<bool>) -> Vec<InstalledApplication> {
+    discover_installed_apps(refresh.unwrap_or(false))
+}
+
+#[tauri::command]
+async fn agent_prewarm_speculative(partial: String) {
+    if let Some(hint) = predict_speculative(&partial) {
+        prewarm_speculative(hint.app_name.as_deref(), hint.host.as_deref()).await;
+    }
+}
+
+#[tauri::command]
+fn agent_provider_capabilities(model_spec: String) -> ProviderCapabilities {
+    capabilities_for(&model_spec)
+}
+
+#[tauri::command]
 fn agent_capture_preview(
     app: AppHandle,
     target_hwnd: Option<isize>,
@@ -1927,6 +1998,8 @@ pub fn run() {
             get_insights,
             list_models,
             download_model,
+            cancel_model_download,
+            test_speech_model,
             delete_model,
             list_input_devices,
             start_manual_recording,
@@ -1958,6 +2031,9 @@ pub fn run() {
             agent_confirm_step,
             assistant_store,
             agent_list_windows,
+            agent_list_installed_apps,
+            agent_prewarm_speculative,
+            agent_provider_capabilities,
             agent_capture_preview,
             provider_sign_in,
             provider_cancel,

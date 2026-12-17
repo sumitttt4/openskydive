@@ -38,6 +38,12 @@ static RISKY_WORDS_RE: Lazy<Regex> = Lazy::new(|| {
     .unwrap()
 });
 
+/// Returns true if a UI control label indicates a consequential or irreversible action
+/// that must never be invoked without explicit user confirmation.
+pub fn is_risky_control_label(label: &str) -> bool {
+    RISKY_WORDS_RE.is_match(label)
+}
+
 static MILD_WORDS_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b")
         .unwrap()

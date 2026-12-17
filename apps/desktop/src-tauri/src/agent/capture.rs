@@ -22,6 +22,33 @@ pub struct WindowTargetInfo {
     pub title: String,
     pub app_exe: String,
     pub rect: ScreenRect,
+    #[serde(default)]
+    pub process_start_time: u64,
+}
+
+/// Filters out Windows shell, desktop, overlay, and non-interactive helper classes.
+pub fn is_excluded_window(class_name: &str, app_exe: &str) -> bool {
+    const SHELL_CLASSES: &[&str] = &[
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "Windows.UI.Core.CoreWindow",
+        "TaskListThumbnailWnd",
+        "#32769",
+    ];
+    const EXCLUDED_EXES: &[&str] = &[
+        "openskydive.exe",
+        "textinputhost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+        "lockapp.exe",
+    ];
+    SHELL_CLASSES.iter().any(|c| c.eq_ignore_ascii_case(class_name))
+        || EXCLUDED_EXES.iter().any(|e| e.eq_ignore_ascii_case(app_exe))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +157,7 @@ mod win_impl {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
@@ -140,11 +168,12 @@ mod win_impl {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SetWindowDisplayAffinity, SetWindowLongPtrW, GWL_EXSTYLE,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-        WDA_EXCLUDEFROMCAPTURE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+        EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow,
+        GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowDisplayAffinity,
+        SetWindowLongPtrW, GWL_EXSTYLE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WDA_EXCLUDEFROMCAPTURE, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     pub fn virtual_desktop_rect() -> ScreenRect {
@@ -266,26 +295,134 @@ mod win_impl {
         }
     }
 
+    fn window_class_name(hwnd: HWND) -> String {
+        unsafe {
+            let mut buf = [0u16; 128];
+            let n = GetClassNameW(hwnd, &mut buf);
+            if n > 0 {
+                String::from_utf16_lossy(&buf[..n as usize])
+            } else {
+                String::new()
+            }
+        }
+    }
+
+    fn is_cloaked(hwnd: HWND) -> bool {
+        unsafe {
+            let mut cloaked: u32 = 0;
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+        }
+    }
+
+    /// Resolves the hosted UWP / Store app process inside an ApplicationFrameHost window.
+    fn resolve_uwp_owner(frame_hwnd: HWND, frame_pid: u32) -> Option<(u32, String)> {
+        struct Search {
+            frame_pid: u32,
+            found_pid: u32,
+        }
+        unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam.0 as *mut Search);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(child, Some(&mut pid));
+            if pid != 0 && pid != state.frame_pid {
+                state.found_pid = pid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut search = Search {
+            frame_pid,
+            found_pid: 0,
+        };
+        unsafe {
+            let _ = EnumChildWindows(
+                frame_hwnd,
+                Some(child_proc),
+                LPARAM(&mut search as *mut _ as isize),
+            );
+        }
+        if search.found_pid != 0 {
+            let exe = process_exe_name(search.found_pid)?;
+            Some((search.found_pid, exe))
+        } else {
+            None
+        }
+    }
+
+    pub fn verify_window_identity(
+        hwnd_raw: isize,
+        expected_pid: u32,
+        expected_start_time: u64,
+    ) -> bool {
+        if hwnd_raw == 0 || expected_pid == 0 {
+            return false;
+        }
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != expected_pid {
+                return false;
+            }
+            if expected_start_time != 0 {
+                let current_start = crate::agent::uia::process_start_time(pid);
+                if current_start != 0 && current_start != expected_start_time {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
     pub fn list_visible_windows() -> Vec<WindowTargetInfo> {
         unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let out = &mut *(lparam.0 as *mut Vec<WindowTargetInfo>);
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
                 return BOOL(1);
             }
-            let (title, app_exe, rect) = window_info_for_hwnd(hwnd);
-            if title.trim().is_empty() || app_exe.is_empty() || app_exe == "openskydive.exe" {
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (ex_style & WS_EX_APPWINDOW.0) == 0 {
                 return BOOL(1);
+            }
+            let class_name = window_class_name(hwnd);
+            let (title, mut app_exe, rect) = window_info_for_hwnd(hwnd);
+            if title.trim().is_empty()
+                || app_exe.is_empty()
+                || is_excluded_window(&class_name, &app_exe)
+            {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if app_exe.eq_ignore_ascii_case("applicationframehost.exe") {
+                if let Some((uwp_pid, uwp_exe)) = resolve_uwp_owner(hwnd, pid) {
+                    if is_excluded_window("", &uwp_exe) {
+                        return BOOL(1);
+                    }
+                    pid = uwp_pid;
+                    app_exe = uwp_exe;
+                } else {
+                    // Unresolved / suspended ApplicationFrameHost frame: hide from picker.
+                    return BOOL(1);
+                }
             }
             if let Some(rect) = rect {
                 if rect.width >= 120 && rect.height >= 80 {
-                    let mut pid = 0;
-                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                    let process_start_time = crate::agent::uia::process_start_time(pid);
                     out.push(WindowTargetInfo {
                         pid,
                         hwnd: hwnd.0 as isize,
                         title,
                         app_exe,
                         rect,
+                        process_start_time,
                     });
                 }
             }
@@ -410,6 +547,13 @@ mod win_impl {
     pub fn list_visible_windows() -> Vec<WindowTargetInfo> {
         Vec::new()
     }
+    pub fn verify_window_identity(
+        _hwnd_raw: isize,
+        _expected_pid: u32,
+        _expected_start_time: u64,
+    ) -> bool {
+        true
+    }
     pub fn capture_rect_rgb(rect: ScreenRect, target: Option<isize>) -> Result<RgbImage> {
         Ok(RgbImage::new(rect.width.max(1) as u32, rect.height.max(1) as u32))
     }
@@ -420,7 +564,7 @@ mod win_impl {
 
 pub use win_impl::{
     active_monitor_rect, exclude_window_from_capture, foreground_hwnd, list_visible_windows,
-    set_window_click_through, virtual_desktop_rect,
+    set_window_click_through, verify_window_identity, virtual_desktop_rect,
 };
 
 /// Captures either a specific target window (`target_hwnd = Some(...)`) or the
@@ -602,5 +746,16 @@ mod tests {
         assert_eq!(gate.evaluate_and_update(&a), 1.0);
         assert!(gate.evaluate_and_update(&a) < 0.001);
         assert!(gate.evaluate_and_update(&b) > 0.7);
+    }
+
+    #[test]
+    fn excludes_shell_and_helper_windows() {
+        assert!(is_excluded_window("Progman", "explorer.exe"));
+        assert!(is_excluded_window("WorkerW", "explorer.exe"));
+        assert!(is_excluded_window("Shell_TrayWnd", "explorer.exe"));
+        assert!(is_excluded_window("Chrome_WidgetWin_1", "openskydive.exe"));
+        assert!(is_excluded_window("AnyClass", "TextInputHost.exe"));
+        assert!(!is_excluded_window("Chrome_WidgetWin_1", "chrome.exe"));
+        assert!(!is_excluded_window("CabinetWClass", "explorer.exe"));
     }
 }

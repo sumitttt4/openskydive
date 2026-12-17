@@ -68,7 +68,7 @@ export class SpeechGate {
 
 export function classify(input:string) {
   const phrase = input.trim().toLowerCase().replace(/[.,!?]+$/, "")
-  if (/^(pause task|cancel task|stop task)$/.test(phrase)) return "interrupt"
+  if (/^(pause task|cancel task|stop task|cancel that)$/.test(phrase)) return "interrupt"
   if (/^(stop|cancel|stop listening|end live)$/.test(phrase)) return "stop"
   if (/^(next tab|previous tab|find on page|address bar|zoom in|zoom out|reset zoom|left|right|up|down|(?:go to |scroll to )(?:the )?(?:top|bottom)|(?:page|scroll) (?:up|down))$/.test(phrase)) return "key"
   if (/^instead[, ]+\S/.test(phrase)) return "correction"
@@ -105,6 +105,7 @@ export class LiveSession {
   private handshake?: number
   private sharing = false
   private lastPrepare = -Infinity
+  private lastPrewarm = -Infinity
   private lastFrame = -Infinity
   private queue = Promise.resolve()
   private queued = 0
@@ -222,6 +223,11 @@ export class LiveSession {
             const kind=classify(route(text,this.opts))
             if(kind==="stop"){this.stop();return}
             // Never pass partial speech to the model or dispatch a command here.
+            // Strictly read-only speculative app/DNS prewarm cuts launch latency once confirmed.
+            if (!this.opts.arrowsOnly && performance.now() - this.lastPrewarm > 1500 && text.trim().length >= 5) {
+              this.lastPrewarm = performance.now()
+              void invoke("agent_prewarm_speculative", { partial: text }).catch(() => {})
+            }
             if(!this.opts.arrowsOnly && kind==="task" && performance.now()-this.lastPrepare>5000){
               this.lastPrepare=performance.now()
               void invoke("live_prepare",{id:this.id,hwnd:this.target}).catch(()=>{})
@@ -360,8 +366,11 @@ export class LiveSession {
       if(kind==="stop"){this.stop();return}
       if(kind==="interrupt"){
         if(this.opts.arrowsOnly)return
+        // Invalidate any queued stale transcripts behind this interruption.
+        this.epoch++
+        const nextEpoch = this.epoch
         await invoke("live_interrupt",{id:this.id})
-        if(!this.closed && epoch===this.epoch){
+        if(!this.closed && nextEpoch===this.epoch){
           this.answer(false)
           this.signal("listening","Listening")
           this.report("Task stopped. Live is still listening.")

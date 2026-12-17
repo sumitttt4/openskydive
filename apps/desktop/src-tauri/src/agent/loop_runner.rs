@@ -1,13 +1,20 @@
+use crate::agent::apps::{self, AppLookup};
 use crate::agent::capture::{
-    capture_frame, capture_zoom_crop, foreground_hwnd, exclude_window_from_capture, set_window_click_through,
-    FrameGate, ScreenRect,
+    capture_frame, capture_zoom_crop, exclude_window_from_capture, foreground_hwnd,
+    set_window_click_through, verify_window_identity, FrameGate, ScreenRect,
 };
 use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
-use crate::agent::executor::{execute_command, AgentMode};
+use crate::agent::executor::{
+    execute_command, press_local_combo, release_all_modifiers_and_buttons, scroll_active, AgentMode,
+};
 use crate::agent::hooks::KillswitchState;
-use crate::agent::providers::{build_turn_context, parse_model_spec, stream_plan_turn, ProviderConfig, ProviderVendor};
+use crate::agent::providers::{
+    build_turn_context, parse_model_spec, sanitize_provider_error, stream_plan_turn,
+    ProviderConfig, ProviderVendor,
+};
+use crate::agent::router::{route_request, LocalAction, RoutedPlan};
 use crate::agent::safety::{evaluate_command, SafetyAction, SafetyConfig, SafetyVerdict};
-use crate::agent::uia::inspect_window;
+use crate::agent::uia::{inspect_window, invoke_nearby_control, NearbyInvokeResult};
 use crate::storage::{AgentRunRecord, Storage};
 use anyhow::Result;
 use chrono::Utc;
@@ -77,6 +84,21 @@ pub struct AgentStatusEvent {
     pub confirm: Option<ConfirmPromptPayload>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceMetrics {
+    pub run_id: String,
+    pub strategy: String,
+    pub intent_routing_ms: u64,
+    pub screen_capture_ms: u64,
+    pub accessibility_ms: u64,
+    pub provider_first_token_ms: u64,
+    pub execution_ms: u64,
+    pub verification_ms: u64,
+    pub total_ms: u64,
+    pub model_turns: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageOverlayEvent {
@@ -114,6 +136,7 @@ impl AgentRuntime {
 
     pub fn stop_active(&self) {
         self.killswitch.trigger_kill();
+        release_all_modifiers_and_buttons();
         if let Ok(mut slot) = self.pending_confirm.lock() {
             if let Some((_, _, tx)) = slot.take() {
                 let _ = tx.send(false);
@@ -275,18 +298,20 @@ async fn run_loop(
     let dry_run = req.mode.read_only();
     let guide = req.mode == AgentMode::Guide;
     let background = guide && req.background.is_some();
-    let goal = if background {
-        format!("Explain one next step in this window. Reply only with done and the instruction as its summary. The user performs all actions. Request: {}", req.task)
-    } else if guide {
-        format!("Guide the user through this request: {}. Give ONE next step. First say a short instruction with the visible control name, then move to that control or use done for a text-only answer. The user performs every action. Never claim an action was performed.", req.task)
-    } else {
-        req.task.clone()
+
+    let mut metrics = PerformanceMetrics {
+        run_id: run_id.clone(),
+        strategy: "ai_planning".into(),
+        ..Default::default()
     };
 
     exclude_own_overlays(&app);
 
     let mut gate = FrameGate::new();
     let mut confirmed: Vec<String> = Vec::new();
+    let mut completed_steps: Vec<String> = Vec::new();
+    let mut recent_mutating: Vec<String> = Vec::new();
+    let mut consecutive_unchanged: u32 = 0;
     let mut feedback: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let mut trail: Vec<(f64, f64)> = Vec::new();
@@ -301,9 +326,331 @@ async fn run_loop(
     let mut last_app_exe = String::new();
     let mut review_labels: Option<Vec<String>> = None;
     let mut pending_crop: Option<String> = None;
+    let mut active_task = req.task.clone();
+
+    // Helper to record a deterministic local step event.
+    let emit_local_step = |step_idx: u32, raw: String, label: String, status: &str, detail: String, dispatch_ms: u64| {
+        let _ = app.emit(
+            "agent://step",
+            AgentStepEvent {
+                run_id: run_id.clone(),
+                step_index: step_idx,
+                turn: 0,
+                raw,
+                label,
+                verdict: SafetyVerdict {
+                    action: SafetyAction::Allow,
+                    reason: "Deterministic local route".into(),
+                    risk_score: 0.05,
+                    rule: "deterministic_router".into(),
+                },
+                status: status.into(),
+                detail,
+                norm_point: None,
+                capture_ms: 0,
+                dispatch_ms,
+                timestamp: Utc::now().to_rfc3339(),
+            },
+        );
+    };
+
+    // --- Phase 0: Deterministic Intent Routing (avoids unnecessary VLM calls) ---
+    let mut handled_locally = false;
+    if !team && !guide && !req.provider.model_spec.starts_with("demo:") {
+        let t_route = std::time::Instant::now();
+        let decision = route_request(&req.task, req.mode, &safety_cfg.sensitive_apps);
+        metrics.intent_routing_ms = t_route.elapsed().as_millis() as u64;
+        metrics.strategy = format!("{:?}", decision.strategy).to_lowercase();
+
+        match decision.plan {
+            RoutedPlan::Blocked { reason } => {
+                final_status = "completed".into();
+                final_summary = reason;
+                handled_locally = true;
+            }
+            RoutedPlan::UserClarification { question, .. } => {
+                final_status = "completed".into();
+                final_summary = question;
+                handled_locally = true;
+            }
+            RoutedPlan::Local(LocalAction::Stop) => {
+                runtime.stop_active();
+                final_status = "killed".into();
+                final_summary = "Stopped.".into();
+                handled_locally = true;
+            }
+            RoutedPlan::Local(LocalAction::Pause) => {
+                runtime.killswitch.user_interrupted.store(true, Ordering::SeqCst);
+                final_status = "completed".into();
+                final_summary = "Paused.".into();
+                handled_locally = true;
+            }
+            RoutedPlan::Local(LocalAction::KeyCombo { keys, summary, .. })
+            | RoutedPlan::WindowManagement { keys, summary } => {
+                let raw = format!("press {}", keys.join("+"));
+                step_index += 1;
+                if dry_run {
+                    emit_local_step(step_index, raw, summary.clone(), "previewed", format!("Preview only: {summary}"), 0);
+                    final_status = "completed".into();
+                    final_summary = format!("Preview only: would run {}", keys.join("+"));
+                    handled_locally = true;
+                } else {
+                    if req.mode == AgentMode::TargetApp {
+                        if let Some(hwnd) = req.target_hwnd {
+                            if foreground_hwnd() != hwnd {
+                                final_status = "killed".into();
+                                final_summary = "Target window is not in front. Focus it and try again.".into();
+                                handled_locally = true;
+                            }
+                        }
+                    }
+                    if !handled_locally {
+                        let t_exec = std::time::Instant::now();
+                        match press_local_combo(&keys) {
+                            Ok(()) => {
+                                let dms = t_exec.elapsed().as_millis() as u64;
+                                metrics.execution_ms += dms;
+                                completed_steps.push(summary.clone());
+                                emit_local_step(step_index, raw, summary.clone(), "executed", summary.clone(), dms);
+                                final_status = "completed".into();
+                                final_summary = summary;
+                            }
+                            Err(e) => {
+                                emit_local_step(step_index, raw, summary, "error", e.to_string(), 0);
+                                final_status = "error".into();
+                                final_summary = e.to_string();
+                            }
+                        }
+                        handled_locally = true;
+                    }
+                }
+            }
+            RoutedPlan::Local(LocalAction::Scroll { dy, summary }) => {
+                let raw = format!("scroll 0 {dy}");
+                step_index += 1;
+                if dry_run {
+                    emit_local_step(step_index, raw, summary.clone(), "previewed", format!("Preview only: {summary}"), 0);
+                    final_status = "completed".into();
+                    final_summary = format!("Preview only: {summary}");
+                    handled_locally = true;
+                } else if req.mode == AgentMode::TargetApp && req.target_hwnd.is_some_and(|h| foreground_hwnd() != h) {
+                    final_status = "killed".into();
+                    final_summary = "Target window is not in front. Focus it and try again.".into();
+                    handled_locally = true;
+                } else {
+                    let t_exec = std::time::Instant::now();
+                    match scroll_active(dy) {
+                        Ok(()) => {
+                            let dms = t_exec.elapsed().as_millis() as u64;
+                            metrics.execution_ms += dms;
+                            completed_steps.push(summary.clone());
+                            emit_local_step(step_index, raw, summary.clone(), "executed", summary.clone(), dms);
+                            final_status = "completed".into();
+                            final_summary = summary;
+                        }
+                        Err(e) => {
+                            emit_local_step(step_index, raw, summary, "error", e.to_string(), 0);
+                            final_status = "error".into();
+                            final_summary = e.to_string();
+                        }
+                    }
+                    handled_locally = true;
+                }
+            }
+            RoutedPlan::ApplicationLaunch { app_name, focus_only } => {
+                match apps::resolve_app(&app_name) {
+                    AppLookup::Found(found) => {
+                        if let Some(exe) = found.executable_name.as_deref() {
+                            if apps::is_sensitive_app(exe, &safety_cfg.sensitive_apps) {
+                                final_status = "completed".into();
+                                final_summary = format!("{} is protected in Safety & Privacy and won't be opened automatically.", found.display_name);
+                                handled_locally = true;
+                            }
+                        }
+                        if !handled_locally {
+                            step_index += 1;
+                            let verb = if focus_only { "Focus" } else { "Open" };
+                            let label = format!("{verb} {}", found.display_name);
+                            if dry_run {
+                                emit_local_step(step_index, format!("open \"{}\"", found.display_name), label.clone(), "previewed", format!("Preview only: would {verb} {}", found.display_name), 0);
+                                final_status = "completed".into();
+                                final_summary = format!("Preview only: would {verb} {}.", found.display_name);
+                                handled_locally = true;
+                            } else {
+                                let _ = app.emit("agent://status", AgentStatusEvent {
+                                    run_id: run_id.clone(), phase: "acting".into(), task: req.task.clone(),
+                                    mode: req.mode, model_spec: req.provider.model_spec.clone(),
+                                    turn: 0, max_turns, message: format!("Opening {}...", found.display_name),
+                                    app_exe: found.executable_name.clone().unwrap_or_default(),
+                                    is_elevated: false, elapsed_ms: started.elapsed().as_millis() as u64, confirm: None,
+                                });
+                                let rt_ref = Arc::clone(&runtime);
+                                let t_exec = std::time::Instant::now();
+                                match apps::launch_or_focus_app(&found, focus_only, &move || rt_ref.cancelled()).await {
+                                    Ok(outcome) => {
+                                        let elapsed = t_exec.elapsed().as_millis() as u64;
+                                        metrics.execution_ms += elapsed;
+                                        metrics.verification_ms += outcome.elapsed_ms.min(elapsed);
+                                        last_app_exe = outcome.app_exe.clone();
+                                        let msg = if outcome.already_running && outcome.verified {
+                                            format!("{} is already open and now in front.", outcome.display_name)
+                                        } else if outcome.verified {
+                                            format!("Opened {}.", outcome.display_name)
+                                        } else if outcome.hwnd != 0 {
+                                            format!("{} opened, though it may be behind another window.", outcome.display_name)
+                                        } else {
+                                            format!("Launched {}, but couldn't confirm its window yet.", outcome.display_name)
+                                        };
+                                        emit_local_step(step_index, format!("open \"{}\"", found.display_name), label, "executed", msg.clone(), elapsed);
+                                        final_status = if outcome.verified || outcome.hwnd != 0 { "completed".into() } else { "error".into() };
+                                        final_summary = msg;
+                                    }
+                                    Err(e) => {
+                                        emit_local_step(step_index, format!("open \"{}\"", found.display_name), label, "error", e.to_string(), 0);
+                                        final_status = if runtime.cancelled() { "killed".into() } else { "error".into() };
+                                        final_summary = e.to_string();
+                                    }
+                                }
+                                handled_locally = true;
+                            }
+                        }
+                    }
+                    AppLookup::Ambiguous(list) => {
+                        let names: Vec<String> = list.into_iter().take(4).map(|a| a.display_name).collect();
+                        final_status = "completed".into();
+                        final_summary = format!("Multiple apps matched \"{app_name}\": {}. Which one should I open?", names.join(", "));
+                        handled_locally = true;
+                    }
+                    AppLookup::NotFound => {
+                        // Fall through to AI planning if app isn't in known registry/Start Menu.
+                        feedback.push(format!("Local app index did not find \"{app_name}\"; inspect Windows Search or desktop if installed elsewhere."));
+                    }
+                }
+            }
+            RoutedPlan::BrowserNavigation { browser, url, label, verify_keywords } => {
+                step_index += 1;
+                let action_label = match &browser {
+                    Some(b) => format!("Open {label} in {b}"),
+                    None => format!("Open {label}"),
+                };
+                if dry_run {
+                    emit_local_step(step_index, format!("navigate \"{url}\""), action_label.clone(), "previewed", format!("Preview only: {action_label}"), 0);
+                    final_status = "completed".into();
+                    final_summary = format!("Preview only: would open {label} ({url}).");
+                    handled_locally = true;
+                } else {
+                    let _ = app.emit("agent://status", AgentStatusEvent {
+                        run_id: run_id.clone(), phase: "acting".into(), task: req.task.clone(),
+                        mode: req.mode, model_spec: req.provider.model_spec.clone(),
+                        turn: 0, max_turns, message: format!("{action_label}..."),
+                        app_exe: browser.clone().unwrap_or_default(),
+                        is_elevated: false, elapsed_ms: started.elapsed().as_millis() as u64, confirm: None,
+                    });
+                    let rt_ref = Arc::clone(&runtime);
+                    let t_exec = std::time::Instant::now();
+                    match apps::open_url_in_browser(browser.as_deref(), &url, &verify_keywords, &move || rt_ref.cancelled()).await {
+                        Ok(outcome) => {
+                            let elapsed = t_exec.elapsed().as_millis() as u64;
+                            metrics.execution_ms += elapsed;
+                            metrics.verification_ms += outcome.elapsed_ms.min(elapsed);
+                            last_app_exe = outcome.app_exe.clone();
+                            let msg = if outcome.verified {
+                                format!("Opened {label} in {}.", outcome.display_name)
+                            } else if outcome.hwnd != 0 {
+                                format!("{} opened. I couldn't confirm that {label} finished loading.", outcome.display_name)
+                            } else {
+                                format!("Sent {label} to the browser, but couldn't confirm the browser window opened.")
+                            };
+                            emit_local_step(step_index, format!("navigate \"{url}\""), action_label, "executed", msg.clone(), elapsed);
+                            final_status = if outcome.verified || outcome.hwnd != 0 { "completed".into() } else { "error".into() };
+                            final_summary = msg;
+                        }
+                        Err(e) => {
+                            emit_local_step(step_index, format!("navigate \"{url}\""), action_label, "error", e.to_string(), 0);
+                            final_status = if runtime.cancelled() { "killed".into() } else { "error".into() };
+                            final_summary = e.to_string();
+                        }
+                    }
+                    handled_locally = true;
+                }
+            }
+            RoutedPlan::CompoundLaunchThenPlan { app_name, follow_up_task } => {
+                if !dry_run {
+                    if let AppLookup::Found(found) = apps::resolve_app(&app_name) {
+                        let sensitive = found
+                            .executable_name
+                            .as_deref()
+                            .is_some_and(|e| apps::is_sensitive_app(e, &safety_cfg.sensitive_apps));
+                        if !sensitive {
+                            let rt_ref = Arc::clone(&runtime);
+                            let t_exec = std::time::Instant::now();
+                            if let Ok(outcome) = apps::launch_or_focus_app(&found, false, &move || rt_ref.cancelled()).await {
+                                let elapsed = t_exec.elapsed().as_millis() as u64;
+                                metrics.execution_ms += elapsed;
+                                if outcome.hwnd != 0 {
+                                    step_index += 1;
+                                    last_app_exe = outcome.app_exe.clone();
+                                    let done_msg = format!("Opened {}", outcome.display_name);
+                                    completed_steps.push(done_msg.clone());
+                                    confirmed.push(format!("open \"{}\"", outcome.display_name));
+                                    emit_local_step(step_index, format!("open \"{}\"", outcome.display_name), done_msg, "executed", format!("{} is ready; continuing with: {follow_up_task}", outcome.display_name), elapsed);
+                                    active_task = format!("{} is now open. Complete the remaining request: {follow_up_task}", outcome.display_name);
+                                    // Brief settle so the newly opened window finishes painting before screenshot.
+                                    tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            RoutedPlan::NearbyControl { control_name } => {
+                if !dry_run {
+                    let target_h = if req.mode.needs_window() { req.target_hwnd } else { None };
+                    let t_exec = std::time::Instant::now();
+                    if let Ok(NearbyInvokeResult::Invoked { label, control_type, pattern }) =
+                        invoke_nearby_control(target_h, &control_name, &safety_cfg.sensitive_apps)
+                    {
+                        let elapsed = t_exec.elapsed().as_millis() as u64;
+                        metrics.execution_ms += elapsed;
+                        step_index += 1;
+                        let summary = format!("Activated {control_type} \"{label}\" ({pattern}).");
+                        emit_local_step(step_index, format!("uia_invoke \"{label}\""), format!("Click {label}"), "executed", summary.clone(), elapsed);
+                        final_status = "completed".into();
+                        final_summary = summary;
+                        handled_locally = true;
+                    }
+                }
+            }
+            RoutedPlan::LocalReminder { .. } | RoutedPlan::AiPlanning { .. } => {}
+        }
+    }
+
+    let goal = if background {
+        format!("Explain one next step in this window. Reply only with done and the instruction as its summary. The user performs all actions. Request: {}", active_task)
+    } else if guide {
+        format!("Guide the user through this request: {}. Give ONE next step. First say a short instruction with the visible control name, then move to that control or use done for a text-only answer. The user performs every action. Never claim an action was performed.", active_task)
+    } else {
+        active_task.clone()
+    };
+
+    // Pin target window identity (pid + process creation time) to prevent HWND/PID reuse.
+    let bound_window_identity: Option<(isize, u32, u64)> = if let Some(bg) = &req.background {
+        Some((bg.hwnd, bg.pid, bg.process_start_time))
+    } else if let Some(hwnd) = req.target_hwnd.filter(|h| *h != 0) {
+        crate::agent::capture::list_visible_windows()
+            .into_iter()
+            .find(|w| w.hwnd == hwnd)
+            .map(|w| (w.hwnd, w.pid, w.process_start_time))
+    } else {
+        None
+    };
 
     'turns: for turn in 1..=max_turns {
+        if handled_locally {
+            break;
+        }
         last_turn = turn;
+        metrics.model_turns = turn;
         if runtime.cancelled() {
             final_status = "killed".into();
             final_summary = "Stopped by killswitch (double-Esc or Stop)".into();
@@ -410,8 +757,17 @@ async fn run_loop(
             }
         };
 
+        if let Some((b_hwnd, b_pid, b_start)) = bound_window_identity {
+            if !verify_window_identity(b_hwnd, b_pid, b_start) {
+                final_status = "killed".into();
+                final_summary = "Target window closed or changed process identity. Stopped safely.".into();
+                break;
+            }
+        }
         sync_stage_window(&app, frame.capture_rect, !background);
+        metrics.screen_capture_ms += frame.capture_ms;
         let inspection = inspect_window(target_hwnd, &frame);
+        metrics.accessibility_ms += inspection.inspect_ms;
         if let Some(target) = &req.background {
             if frame.target_hwnd != Some(target.hwnd) || frame.window_title != target.title
                 || !frame.app_exe.eq_ignore_ascii_case(&target.app_exe)
@@ -484,12 +840,19 @@ async fn run_loop(
         let unchanged_after_input = last_dispatch.as_ref()
             .is_some_and(|(_,before)| before == &frame.jpeg_base64);
         if verify_next {
-            feedback.push(if unchanged_after_input {
-                "No visible change after input. Inspect the target. Never replay uncertain input.".into()
+            if unchanged_after_input {
+                consecutive_unchanged += 1;
+                if consecutive_unchanged >= 3 {
+                    final_status = "error".into();
+                    final_summary = format_turn_limit_summary(&completed_steps, &last_app_exe, step_index, true);
+                    break 'turns;
+                }
+                feedback.push("No visible change after input. Inspect the target or try a different approach. Never replay uncertain input.".into());
             } else {
-                "Check the latest screen or accessible controls against the goal. State visible evidence before finishing. Never repeat an action from the prior screen.".into()
-            });
-            verify_next=false;
+                consecutive_unchanged = 0;
+                feedback.push("Check the latest screen or accessible controls against the goal. State visible evidence before finishing. Never repeat an action from the prior screen.".into());
+            }
+            verify_next = false;
         }
         let context = build_turn_context(
             &goal,
@@ -547,7 +910,11 @@ async fn run_loop(
                 }
             };
             if first_response.is_none() && chunk.as_ref().is_some_and(|c| !c.trim().is_empty()) {
-                first_response = Some(inference_start.elapsed().as_millis() as u64);
+                let first_ms = inference_start.elapsed().as_millis() as u64;
+                first_response = Some(first_ms);
+                if metrics.provider_first_token_ms == 0 {
+                    metrics.provider_first_token_ms = first_ms;
+                }
             }
             let parsed_lines = match chunk {
                 Some(ref c) => parser.push_chunk(c),
@@ -802,20 +1169,27 @@ async fn run_loop(
                             final_summary = "Run stopped or target lost focus before dispatch.".into();
                             break 'turns;
                         }
-                        // The planner can repeat a line in one stream or on the next turn.
+                        // The planner can repeat a line in one stream or alternate A -> B -> A -> B.
                         // Stop before dispatch. Never replay an ambiguous desktop action.
                         if !dry_run && cmd.is_mutating() {
-                            if repeated_dispatch(last_dispatch.as_ref(), &cmd, &frame.jpeg_base64) {
+                            if repeated_dispatch(last_dispatch.as_ref(), &cmd, &frame.jpeg_base64)
+                                || detect_execution_loop(&recent_mutating, &raw)
+                            {
                                 stream_handle.abort();
                                 final_status = "error".into();
-                                final_summary = "Stopped before repeating the same action on an unchanged screen. Check the target and preview again.".into();
+                                final_summary = format_turn_limit_summary(&completed_steps, &last_app_exe, step_index, true);
                                 break 'turns;
                             }
                             last_dispatch = Some((cmd.clone(), frame.jpeg_base64.clone()));
+                            recent_mutating.push(raw.clone());
+                            if recent_mutating.len() > 8 {
+                                recent_mutating.remove(0);
+                            }
                         }
                         let exec = execute_command(&cmd, &frame, req.mode, true, &|| !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() && foreground_hwnd()==inspection.hwnd);
                         match exec {
                             Ok(outcome) => {
+                                metrics.execution_ms += outcome.dispatch_ms;
                                 if first_action && cmd.is_mutating() && !dry_run && !outcome.dry_run {
                                     first_action = false;
                                     let _ = app.emit_to("main", "agent://first-action", serde_json::json!({
@@ -825,6 +1199,9 @@ async fn run_loop(
                                     }));
                                 }
                                 confirmed.push(raw.clone());
+                                if !outcome.dry_run && cmd.is_mutating() {
+                                    completed_steps.push(cmd.short_label());
+                                }
                                 let _ = app.emit(
                                     "agent://step",
                                     AgentStepEvent {
@@ -849,7 +1226,7 @@ async fn run_loop(
                             }
                             Err(e) => {
                                 final_status = "error".into();
-                                final_summary = format!("Step {step_index} failed. Check the app before retrying. {e}");
+                                final_summary = format!("Step {step_index} failed. Check the app before retrying. {}", sanitize_provider_error(&e.to_string()));
                                 feedback.push(format!("Execution error on '{raw}': {e}"));
                                 let _ = app.emit(
                                     "agent://step",
@@ -873,12 +1250,15 @@ async fn run_loop(
                             }
                         }
 
-                        // Discard remaining streamed commands, including a premature Done.
+                        // Allow tight, safe micro-batches (e.g. click field -> type text -> press enter),
+                        // but always stop and re-observe after screen-changing commands or 3 mutating actions.
                         if !team && !dry_run && cmd.is_mutating() {
-                            stream_handle.abort();
-                            verify_next=true;
-                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                            continue 'turns;
+                            verify_next = true;
+                            if is_screen_changing_boundary(&cmd) || commands_this_turn >= 3 {
+                                stream_handle.abort();
+                                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                                continue 'turns;
+                            }
                         }
                         // Never use two live team actions from the same observation.
                         if team && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) {
@@ -988,13 +1368,16 @@ async fn run_loop(
         }
     }
     if verify_next && final_summary.is_empty() {
-        final_status="error".into();
-        final_summary="Input dispatched at the turn limit. Check the window before retrying.".into();
+        final_status = "error".into();
+        final_summary = format_turn_limit_summary(&completed_steps, &last_app_exe, step_index, false);
     }
     if final_summary.is_empty() {
-        final_summary = format!("Turn limit reached after {step_index} step(s) without completion.");
+        final_summary = format_turn_limit_summary(&completed_steps, &last_app_exe, step_index, false);
     }
 
+    if final_status == "killed" {
+        release_all_modifiers_and_buttons();
+    }
     runtime.killswitch.disarm();
     if let Ok(mut id) = runtime.active_run_id.lock() {
         *id = None;
@@ -1002,6 +1385,8 @@ async fn run_loop(
 
     runtime.running.store(false, Ordering::SeqCst);
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    metrics.total_ms = elapsed_ms;
+    let _ = app.emit("agent://metrics", &metrics);
 
     // Persist run history in SQLite.
     let _ = storage.insert_agent_run(&AgentRunRecord {
@@ -1067,13 +1452,74 @@ fn repeated_dispatch(last: Option<&(AgentCommand, String)>, cmd: &AgentCommand, 
     matches!(last, Some((previous, screen)) if previous == cmd && screen.as_str() == frame)
 }
 
+/// Detects alternating loops (A -> B -> A -> B) or 3+ identical recent commands.
+fn detect_execution_loop(recent: &[String], next_raw: &str) -> bool {
+    let n = recent.len();
+    if n >= 2 && recent[n - 1] == next_raw && recent[n - 2] == next_raw {
+        return true;
+    }
+    // Alternating A -> B -> A -> B (next is B when recent ends with [..., A, B, A])
+    if n >= 3 && recent[n - 2] == next_raw && recent[n - 1] == recent[n - 3] && recent[n - 1] != next_raw {
+        return true;
+    }
+    false
+}
+
+/// Returns true for commands that typically trigger navigation, dialogs, or window switches,
+/// where the loop must pause and capture a fresh screenshot before acting again.
+fn is_screen_changing_boundary(cmd: &AgentCommand) -> bool {
+    match cmd {
+        AgentCommand::DoubleClick { .. } | AgentCommand::Drag { .. } | AgentCommand::Inspect { .. } => true,
+        AgentCommand::Press { keys } => keys.iter().any(|k| {
+            matches!(
+                k.as_str(),
+                "enter" | "win" | "f5" | "escape" | "tab"
+            )
+        }),
+        AgentCommand::TypeText { text } => text.contains('\n'),
+        _ => false,
+    }
+}
+
+/// Produces an honest, human-readable summary when a task stops at the turn limit or loop guard.
+fn format_turn_limit_summary(
+    completed_steps: &[String],
+    last_app_exe: &str,
+    step_count: u32,
+    loop_stopped: bool,
+) -> String {
+    let app_label = if last_app_exe.is_empty() {
+        "the target window".to_string()
+    } else {
+        last_app_exe.trim_end_matches(".exe").to_string()
+    };
+    if let Some(first_done) = completed_steps.first() {
+        if loop_stopped {
+            return format!(
+                "{first_done}. Stopped because the screen stopped changing in {app_label}. Check the window before retrying."
+            );
+        }
+        return format!(
+            "{first_done}. Completed {step_count} step(s), but I couldn't confirm the rest finished in {app_label}."
+        );
+    }
+    if loop_stopped {
+        format!("Stopped to avoid repeating actions on an unchanged screen in {app_label}. Check the window before retrying.")
+    } else {
+        format!("Stopped after {step_count} step(s) because I couldn't confirm the task finished in {app_label}.")
+    }
+}
+
 fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32) -> bool {
     transient && commands == 0 && retries < 2 && turn < limit
 }
 
 #[cfg(test)]
 mod recovery_tests {
-    use super::{can_retry, repeated_dispatch, AgentCommand};
+    use super::{
+        can_retry, detect_execution_loop, format_turn_limit_summary, is_screen_changing_boundary,
+        repeated_dispatch, AgentCommand,
+    };
     #[test]
     fn reject_sensitive_and_unidentified_frames_before_planning() {
         let blocked = vec![String::from("Vault.exe")];
@@ -1101,6 +1547,36 @@ mod recovery_tests {
         assert!(!can_retry(true, 0, 2, 3, 4));
         assert!(!can_retry(true, 0, 0, 4, 4));
         assert!(!can_retry(false, 0, 0, 1, 4));
+    }
+
+    #[test]
+    fn detects_alternating_and_repeated_loops() {
+        let alternating = vec![
+            "press win+s".to_string(),
+            "type \"Chrome\"".to_string(),
+            "press win+s".to_string(),
+        ];
+        assert!(detect_execution_loop(&alternating, "type \"Chrome\""));
+        assert!(!detect_execution_loop(&alternating, "press enter"));
+
+        let tripled = vec!["click 500 500".to_string(), "click 500 500".to_string()];
+        assert!(detect_execution_loop(&tripled, "click 500 500"));
+    }
+
+    #[test]
+    fn screen_changing_boundary_allows_click_then_type_micro_batch() {
+        assert!(!is_screen_changing_boundary(&AgentCommand::TypeText { text: "hello".into() }));
+        assert!(is_screen_changing_boundary(&AgentCommand::TypeText { text: "hello\n".into() }));
+        assert!(is_screen_changing_boundary(&AgentCommand::Press { keys: vec!["enter".into()] }));
+        assert!(is_screen_changing_boundary(&AgentCommand::Press { keys: vec!["win".into(), "s".into()] }));
+        assert!(!is_screen_changing_boundary(&AgentCommand::Press { keys: vec!["ctrl".into(), "l".into()] }));
+    }
+
+    #[test]
+    fn turn_limit_summary_is_human_friendly() {
+        let msg = format_turn_limit_summary(&["Opened Google Chrome".into()], "chrome.exe", 2, false);
+        assert!(msg.contains("Opened Google Chrome"));
+        assert!(!msg.contains("turn limit"));
     }
 }
 

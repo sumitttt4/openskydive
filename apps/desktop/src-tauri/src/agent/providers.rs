@@ -22,6 +22,109 @@ pub enum ProviderVendor {
     Demo,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCapabilities {
+    pub supports_text: bool,
+    pub supports_vision: bool,
+    pub supports_streaming: bool,
+    pub supports_tools: bool,
+    pub supports_realtime_audio: bool,
+    pub supports_model_discovery: bool,
+    pub supports_persistent_session: bool,
+}
+
+pub fn capabilities_for(spec: &str) -> ProviderCapabilities {
+    let Ok((vendor, model)) = parse_model_spec(spec) else {
+        return ProviderCapabilities {
+            supports_text: false,
+            supports_vision: false,
+            supports_streaming: false,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: false,
+            supports_persistent_session: false,
+        };
+    };
+    match vendor {
+        ProviderVendor::Gemini => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: true,
+            supports_streaming: true,
+            supports_tools: true,
+            supports_realtime_audio: model.to_lowercase().contains("flash")
+                || model.to_lowercase().contains("live"),
+            supports_model_discovery: true,
+            supports_persistent_session: false,
+        },
+        ProviderVendor::ChatGpt => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: true,
+            supports_streaming: true,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: true,
+            supports_persistent_session: false,
+        },
+        ProviderVendor::OpenRouter | ProviderVendor::OpenAi | ProviderVendor::Anthropic => {
+            ProviderCapabilities {
+                supports_text: true,
+                supports_vision: true,
+                supports_streaming: true,
+                supports_tools: true,
+                supports_realtime_audio: false,
+                supports_model_discovery: true,
+                supports_persistent_session: false,
+            }
+        }
+        ProviderVendor::Ollama | ProviderVendor::Local => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: true,
+            supports_streaming: true,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: true,
+            supports_persistent_session: false,
+        },
+        ProviderVendor::Bridge => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: model == "codex",
+            supports_streaming: false,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: false,
+            supports_persistent_session: true,
+        },
+        ProviderVendor::OpenCode | ProviderVendor::ClaudeCli => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: false,
+            supports_streaming: false,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: false,
+            supports_persistent_session: false,
+        },
+        ProviderVendor::Demo => ProviderCapabilities {
+            supports_text: true,
+            supports_vision: false,
+            supports_streaming: true,
+            supports_tools: false,
+            supports_realtime_audio: false,
+            supports_model_discovery: false,
+            supports_persistent_session: false,
+        },
+    }
+}
+
+/// Strips potential secrets / bearer tokens / API keys from provider errors before display.
+pub fn sanitize_provider_error(raw: &str) -> String {
+    static SECRET_RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"(?i)(AIza[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{12,}|Bearer\s+[0-9A-Za-z._-]{12,}|key=[0-9A-Za-z_-]{12,})").unwrap()
+    });
+    let redacted = SECRET_RE.replace_all(raw, "[redacted]");
+    redacted.chars().take(360).collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfig {
@@ -344,7 +447,7 @@ async fn stream_openai_compat(
         .with_context(|| format!("Failed to reach model endpoint {url}"))?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let err_text = resp.text().await.unwrap_or_default();
+        let err_text = sanitize_provider_error(&resp.text().await.unwrap_or_default());
         return Err(anyhow!("Provider returned HTTP {status}: {err_text}"));
     }
 
@@ -379,6 +482,57 @@ fn validate_gemini_model(model: &str) -> Result<()> {
         return Err(anyhow!("Enter a Gemini model ID without a URL or path."));
     }
     Ok(())
+}
+
+/// Model-aware Gemini thinking configuration (adapted from Freefall's verified
+/// Gemini 2.5 / 3 / 4 model matrix). Disables thinking for fast Flash 2.5 models
+/// and keeps reasoning minimal for Gemini 3+ models to reduce first-action latency.
+pub fn gemini_thinking_config(model: &str) -> Option<Value> {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.starts_with("gemini-2.5-flash") {
+        return Some(json!({ "thinkingBudget": 0 }));
+    }
+    if lower.starts_with("gemini-2.5-pro") {
+        // Gemini 2.5 Pro requires thinking; 128 is the minimum supported budget.
+        return Some(json!({ "thinkingBudget": 128 }));
+    }
+    if lower.starts_with("gemini-3") || lower.starts_with("gemini-4") {
+        if lower.contains("flash") {
+            return Some(json!({ "thinkingLevel": "MINIMAL" }));
+        }
+        return Some(json!({ "thinkingLevel": "LOW" }));
+    }
+    None
+}
+
+/// Computes `maxOutputTokens` for Gemini. Thinking tokens count against
+/// `maxOutputTokens`, so whenever thinking is enabled (budget != 0), add headroom
+/// so reasoning never exhausts the command output budget and yields an empty reply.
+pub fn gemini_output_budget(base_tokens: u32, thinking: Option<&Value>) -> u32 {
+    let thinking_disabled = thinking
+        .and_then(|v| v.get("thinkingBudget"))
+        .and_then(|b| b.as_i64())
+        == Some(0);
+    if thinking.is_some() && !thinking_disabled {
+        base_tokens.saturating_add(2048)
+    } else {
+        base_tokens
+    }
+}
+
+async fn send_gemini_request(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: &str,
+    body: &Value,
+) -> Result<reqwest::Response> {
+    client
+        .post(url)
+        .header("x-goog-api-key", api_key.trim())
+        .json(body)
+        .send()
+        .await
+        .context("Failed to reach Gemini API")
 }
 
 async fn stream_gemini(
@@ -416,33 +570,50 @@ async fn stream_gemini(
         }));
     }
 
+    let thinking = gemini_thinking_config(model);
+    let max_output = gemini_output_budget(512, thinking.as_ref());
     let mut body = json!({
         "system_instruction": { "parts": [{ "text": WINDOWS_SYSTEM_PROMPT }] },
         "contents": [{ "role": "user", "parts": parts }],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 512
+            "maxOutputTokens": max_output
         }
     });
-
-    if matches!(model, "gemini-2.5-flash" | "gemini-2.5-flash-lite") {
-        body["generationConfig"]["thinkingConfig"] = json!({"thinkingBudget":0});
+    if let Some(cfg) = &thinking {
+        body["generationConfig"]["thinkingConfig"] = cfg.clone();
     }
-    let resp = client
-        .post(&url)
-        .header("x-goog-api-key", api_key.trim())
-        .json(&body)
-        .send()
-        .await
-        .context("Failed to reach Gemini API")?;
+
+    let mut resp = send_gemini_request(&client, &url, api_key, &body).await?;
+    // If a newer or older Gemini variant rejects thinkingConfig with HTTP 400, retry once without it.
+    if resp.status() == reqwest::StatusCode::BAD_REQUEST && thinking.is_some() {
+        if let Some(gen_cfg) = body["generationConfig"].as_object_mut() {
+            gen_cfg.remove("thinkingConfig");
+            gen_cfg.insert("maxOutputTokens".into(), json!(1024));
+        }
+        resp = send_gemini_request(&client, &url, api_key, &body).await?;
+    }
 
     if !resp.status().is_success() {
         let status = resp.status();
-        return Err(anyhow!("Gemini returned HTTP {status}"));
+        let err_body = resp.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<Value>(&err_body)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+            .unwrap_or_default();
+        if detail.is_empty() {
+            return Err(anyhow!("Gemini returned HTTP {status}"));
+        }
+        return Err(anyhow!(
+            "Gemini returned HTTP {status}: {}",
+            sanitize_provider_error(&detail)
+        ));
     }
 
     let mut stream = resp.bytes_stream();
     let mut buf = String::new();
+    let mut emitted_any = false;
+    let mut finish_reason = String::new();
     while let Some(chunk) = stream.next().await {
         let bytes = chunk?;
         buf.push_str(&String::from_utf8_lossy(&bytes));
@@ -455,11 +626,23 @@ async fn stream_gemini(
                     continue;
                 }
                 if let Ok(v) = serde_json::from_str::<Value>(data) {
+                    if let Some(err_msg) = v["error"]["message"].as_str() {
+                        return Err(anyhow!(
+                            "Gemini stream error: {}",
+                            sanitize_provider_error(err_msg)
+                        ));
+                    }
+                    if let Some(reason) = v["candidates"][0]["finishReason"].as_str() {
+                        finish_reason = reason.to_string();
+                    }
                     if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
                         for p in parts {
-                            if p["thought"].as_bool()==Some(true) {continue;}
+                            if p["thought"].as_bool() == Some(true) {
+                                continue;
+                            }
                             if let Some(t) = p["text"].as_str() {
                                 if !t.is_empty() {
+                                    emitted_any = true;
                                     let _ = tx.send(t.to_string());
                                 }
                             }
@@ -467,6 +650,21 @@ async fn stream_gemini(
                     }
                 }
             }
+        }
+    }
+    if !emitted_any {
+        match finish_reason.as_str() {
+            "SAFETY" | "RECITATION" | "PROHIBITED_CONTENT" | "BLOCKLIST" => {
+                return Err(anyhow!(
+                    "Gemini declined to answer this screen ({finish_reason}). Try another phrasing or window."
+                ));
+            }
+            "MAX_TOKENS" => {
+                return Err(anyhow!(
+                    "Gemini reached its output limit before returning a command. Try a Flash model."
+                ));
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -527,7 +725,7 @@ async fn stream_anthropic(
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let err_text = resp.text().await.unwrap_or_default();
+        let err_text = sanitize_provider_error(&resp.text().await.unwrap_or_default());
         return Err(anyhow!("Anthropic returned HTTP {status}: {err_text}"));
     }
 
@@ -709,6 +907,40 @@ mod tests {
             parse_model_spec("demo:scripted").unwrap(),
             (ProviderVendor::Demo, "scripted".into())
         );
+    }
+
+    #[test]
+    fn gemini_thinking_and_output_budget_prevent_token_starvation() {
+        let flash25 = gemini_thinking_config("gemini-2.5-flash");
+        assert_eq!(flash25, Some(json!({ "thinkingBudget": 0 })));
+        assert_eq!(gemini_output_budget(512, flash25.as_ref()), 512);
+
+        let pro25 = gemini_thinking_config("gemini-2.5-pro");
+        assert_eq!(pro25, Some(json!({ "thinkingBudget": 128 })));
+        assert_eq!(gemini_output_budget(512, pro25.as_ref()), 2560);
+
+        let flash3 = gemini_thinking_config("gemini-3.0-flash");
+        assert_eq!(flash3, Some(json!({ "thinkingLevel": "MINIMAL" })));
+        assert_eq!(gemini_output_budget(512, flash3.as_ref()), 2560);
+    }
+
+    #[test]
+    fn sanitizes_credentials_from_provider_errors() {
+        let raw = "HTTP 401 for key=AIzaSyA1234567890abcdef123456 and sk-proj-secret123456789";
+        let clean = sanitize_provider_error(raw);
+        assert!(!clean.contains("AIzaSy"));
+        assert!(!clean.contains("sk-proj-secret"));
+        assert!(clean.contains("[redacted]"));
+    }
+
+    #[test]
+    fn reports_accurate_provider_capabilities() {
+        let gemini = capabilities_for("gemini:gemini-2.5-flash");
+        assert!(gemini.supports_vision && gemini.supports_streaming && gemini.supports_model_discovery);
+        let opencode = capabilities_for("opencode:default");
+        assert!(!opencode.supports_vision && opencode.supports_text);
+        let codex = capabilities_for("codex:codex");
+        assert!(codex.supports_vision && codex.supports_persistent_session);
     }
 }
 
