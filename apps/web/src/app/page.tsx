@@ -34,15 +34,15 @@ export default function Home() {
     <>
       <section className="hero">
         <div className="intro">
-          <small><i/>Open source for Windows 10 &amp; 11</small>
-          <h1>Your Windows PC.<br/><em>Your AI. Your voice.</em></h1>
-          <p>Speak or type a Windows task. Local commands like opening apps and navigating sites run right away; multi-step tasks use your chosen AI with preview, window isolation, and instant stop.</p>
+          <small><i/>Open source for Windows</small>
+          <h1>Your desktop.<br/><em>Your model.</em></h1>
+          <p>Speak or type a Windows task. Run simple commands locally, preview every click, or let your AI work in a window you choose.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             <a href="/workflows">Explore tasks →</a>
           </div>
-          <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"}</div>
           <CommandInstall compact />
+          <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"} · <a href="#install">All CLI options ↓</a></div>
         </div>
         <div className="sky" id="demo">
           <div className="tabs" role="group" aria-label="Simulated tasks">

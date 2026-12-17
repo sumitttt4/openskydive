@@ -161,7 +161,6 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
           {
             id: "ps",
             label: beta ? "PowerShell (Beta)" : "PowerShell",
-            shortLabel: beta ? "PowerShell (Beta)" : "PowerShell",
             prompt: "PS>",
             cmd: `$f="$env:TEMP\\OpenSkydive-setup.exe"; curl.exe -fLo $f "${exeUrl}"; if ($?) { Get-FileHash $f; Start-Process $f }`,
             note: beta
@@ -173,7 +172,6 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
                 {
                   id: "msi",
                   label: "MSI",
-                  shortLabel: "MSI",
                   prompt: "PS>",
                   cmd: `$f="$env:TEMP\\OpenSkydive.msi"; curl.exe -fLo $f "${msiUrl}"; if ($?) { Get-FileHash $f; msiexec /i $f }`,
                   note: "Downloads the Windows Installer (.msi), prints its SHA-256 hash, and opens Windows Installer.",
@@ -185,7 +183,6 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
     {
       id: "source",
       label: "Build from source",
-      shortLabel: "Source",
       prompt: "PS>",
       cmd: "git clone https://github.com/sumitttt4/openskydive.git; cd openskydive\\apps\\desktop; npm ci; npx tauri build",
       note: "Builds the native Windows x64 app locally. Requires Git, Node.js 22+, Rust, and Visual Studio C++ Build Tools.",
@@ -193,7 +190,6 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
     {
       id: "gh",
       label: "GitHub CLI",
-      shortLabel: "GitHub CLI",
       prompt: "PS>",
       cmd: "gh run download --repo sumitttt4/openskydive -n openskydive-windows-unsigned-ci-only",
       note: "Downloads the latest unsigned Windows x64 EXE & MSI CI test artifact. Requires GitHub CLI (gh auth login).",
@@ -243,11 +239,23 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
     }
   }
 
+  if (compact) {
+    return (
+      <div className="cmdBar" aria-label="Install with command line">
+        <span className="cmdPrompt" aria-hidden="true">{current.prompt}</span>
+        <code title={current.cmd}>{current.cmd}</code>
+        <button type="button" className="cmdCopy" onClick={copyCommand} aria-label="Copy install command">
+          {copied ? <><Check size={13} aria-hidden="true" /> Copied</> : <><Copy size={13} aria-hidden="true" /> Copy</>}
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className={compact ? "cmdStrip" : "cmdBox"} aria-label="Install via command line">
-      <div className={compact ? "cmdHead" : "cmdTop"}>
+    <div className="cmdBox" aria-label="Install via command line">
+      <div className="cmdTop">
         <div className="cmdLeft">
-          <span className="cmdIcon" aria-hidden="true"><Terminal size={13} /></span>
+          <span className="cmdIcon" aria-hidden="true"><Terminal size={14} /></span>
           <div className="cmdTabs" role="tablist" aria-label="Install command options">
             {tabs.map((t) => (
               <button
@@ -260,7 +268,7 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
                   setCopied(false);
                 }}
               >
-                {compact ? t.shortLabel : t.label}
+                {t.label}
               </button>
             ))}
           </div>
@@ -269,9 +277,9 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
           {copied ? <><Check size={13} aria-hidden="true" /> Copied</> : <><Copy size={13} aria-hidden="true" /> Copy</>}
         </button>
       </div>
-      <div role="tabpanel">
+      <div role="tabpanel" className="cmdBody">
         <pre><code><span className="cmdPrompt">{current.prompt}</span> {current.cmd}</code></pre>
-        {!compact && <p className="cmdNote" role="status">{current.note}</p>}
+        <p className="cmdNote" role="status">{current.note}</p>
       </div>
     </div>
   );

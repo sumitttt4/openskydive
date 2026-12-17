@@ -92,23 +92,25 @@ footer:before{background:radial-gradient(ellipse at 12% -55%,#80bad9,transparent
 .macContact a{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;font-weight:600}
 .macContact span{color:#e3edff;font-size:14px;line-height:1.4;overflow-wrap:anywhere;user-select:all}
 
-/* Install via PowerShell / CLI command blocks */
+/* Install via PowerShell / CLI command blocks - matched to daylight paper & cobalt palette */
 .hero>div,#install>div{min-width:0}
-.cmdStrip,.cmdBox{margin-top:20px;width:100%;border-radius:14px;background:#0d1117;color:#f3f4f6;border:1px solid #242c37;text-align:left;overflow:hidden;box-shadow:0 10px 26px #11161b18;max-width:100%}
-.cmdStrip{max-width:520px}
-.cmdHead,.cmdTop{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid #1f2732;background:#131922;flex-wrap:wrap}
-.cmdLeft{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.cmdIcon{display:inline-flex;align-items:center;color:#9fb0c4;flex:none}
-.cmdTabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.cmdTabs button{padding:5px 10px;border-radius:8px;font:550 12px/1.2 var(--font-sans),sans-serif;color:#a5b3c4;background:transparent;box-shadow:none}
-.cmdTabs button:hover{color:#fff;background:#1e2633;box-shadow:none}
-.cmdTabs button[aria-selected=true]{background:#ff7135;color:#111;box-shadow:none}
-.cmdTabs button:focus-visible,.cmdCopy:focus-visible{outline:2px solid #ff7135;outline-offset:2px}
-.cmdCopy{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;background:#1d2530;color:#e5ebf3;font:550 12px/1.2 var(--font-sans),sans-serif;border:1px solid #2e3847;box-shadow:none;flex:none}
-.cmdCopy:hover{background:#283342;color:#fff;box-shadow:none}
-.cmdStrip pre,.cmdBox pre{margin:0;padding:12px 14px;overflow-x:auto;font:450 12.5px/1.55 var(--font-mono),monospace;color:#edf2f7;scrollbar-width:thin}
-.cmdStrip code,.cmdBox code{background:transparent;padding:0;color:inherit;font:inherit;white-space:pre}
-.cmdPrompt{color:#ff7135;user-select:none;font-weight:700}
-.cmdNote{padding:0 14px 12px;font-size:12px;color:#9ba8b8;line-height:1.5}
+.cmdBar{margin-top:16px;display:flex;align-items:center;gap:10px;width:100%;max-width:460px;padding:6px 6px 6px 14px;border-radius:12px;background:#ffffffb8;border:1px solid #d4d6d6;box-shadow:0 4px 14px #1a273a0d}
+.cmdBar code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;padding:0;font:500 12.5px/1.4 var(--font-mono),monospace;color:#18222d;user-select:all}
+.cmdBox{margin-top:20px;width:100%;border-radius:16px;background:#ffffffa8;color:#18222d;border:1px solid #d8dadb;text-align:left;overflow:hidden;box-shadow:0 10px 26px #1a273a10}
+.cmdTop{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-bottom:1px solid #e3e5e6;background:#f7f7f4;flex-wrap:wrap}
+.cmdLeft{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.cmdIcon{display:inline-flex;align-items:center;color:#104999;flex:none}
+.cmdTabs{display:flex;align-items:center;gap:2px;background:#e4e4df;padding:3px;border-radius:20px;flex-wrap:wrap}
+.cmdTabs button{padding:5px 11px;border-radius:16px;font:550 12px/1.2 var(--font-sans),sans-serif;color:#454b51;background:transparent;box-shadow:none}
+.cmdTabs button:hover{color:#11161b;background:#ffffff88;box-shadow:none}
+.cmdTabs button[aria-selected=true]{background:#fff;color:#11161b;box-shadow:0 2px 6px #244d7e1c}
+.cmdTabs button:focus-visible,.cmdCopy:focus-visible{outline:2px solid #104999;outline-offset:2px}
+.cmdCopy{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;background:#11161b;color:#fff;font:550 12px/1.2 var(--font-sans),sans-serif;border:0;box-shadow:none;flex:none}
+.cmdCopy:hover{background:#305780;color:#fff;box-shadow:none}
+.cmdBody{padding:12px}
+.cmdBody pre{margin:0;padding:12px 14px;border-radius:10px;background:#fff;border:1px solid #e6e8ea;font:450 12.5px/1.6 var(--font-mono),monospace;color:#18222d;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmdBody code{background:transparent;padding:0;color:inherit;font:inherit;white-space:inherit}
+.cmdPrompt{color:#104999;user-select:none;font-weight:700;font:700 12px/1 var(--font-mono),monospace;flex:none}
+.cmdNote{padding:10px 4px 2px;font-size:12.5px;color:#526375;line-height:1.5}
 .releaseBox .cmdBox{margin:16px 0}
-@media(max-width:940px){.cmdStrip{margin-inline:auto}}
+@media(max-width:940px){.cmdBar{margin-inline:auto}}
