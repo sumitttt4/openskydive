@@ -1950,6 +1950,7 @@ pub fn run() {
         // starting another copy that would fight over the same global shortcut.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if queue_template(&args) { let _=app.emit_to("main","workflow://pending",()); }
+            else { let _=app.emit_to("main","dashboard://reopen",()); }
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.show();
                 let _ = main_win.unminimize();
@@ -2049,6 +2050,8 @@ pub fn run() {
                     "open_dashboard" | "assistant" => {
                         if event.id.as_ref()=="assistant" {
                             let _=app_handle.emit_to("main","assistant://open",());
+                        } else if app_handle.get_webview_window("main").is_some_and(|w|matches!(w.is_visible(),Ok(false))) {
+                            let _=app_handle.emit_to("main","dashboard://reopen",());
                         }
                         if let Some(win) = app_handle.get_webview_window("main") {
                             let _ = win.show();
@@ -2081,6 +2084,9 @@ pub fn run() {
                     {
                         let app_handle = tray.app_handle();
                         if let Some(win) = app_handle.get_webview_window("main") {
+                            if matches!(win.is_visible(),Ok(false)) {
+                                let _=app_handle.emit_to("main","dashboard://reopen",());
+                            }
                             let _ = win.show();
                             let _ = win.unminimize();
                             let _ = win.set_focus();
@@ -2098,6 +2104,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             agent_bridge::installed_agents,
             agent_bridge::codex_login,
+            agent_bridge::antigravity_login,
             opencode::opencode_models,
             opencode::team_plan,
             opencode::parallel_plan,

@@ -1275,7 +1275,7 @@ async fn run_loop(
                         }
 
                         // A one-step local model has no completion token. Never replay the task.
-                        if vendor == ProviderVendor::Swooplet {
+                        if matches!(parse_model_spec(&req.provider.model_spec), Ok((ProviderVendor::Swooplet, _))) {
                             final_status = "completed".into();
                             final_summary = if dry_run {format!("Preview only · {}", cmd.short_label())}
                                 else {format!("Sent {}. Check the result in the target window.",cmd.short_label())};

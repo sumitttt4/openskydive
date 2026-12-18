@@ -174,7 +174,11 @@ export function SkydiveDashboard({
   const [modelTestNotice, setModelTestNotice] = useState<{id:string;ok:boolean;text:string}|null>(null);
   const [newSensitiveApp, setNewSensitiveApp] = useState("");
 
-  const [revisit, setRevisit] = useState(false);
+  const welcomeKey="openskydive.showWelcome";
+  const [showWelcome,setShowWelcome]=useState(()=>{
+    try{return localStorage.getItem(welcomeKey)!=="off"}catch{return true}
+  });
+  const [revisit, setRevisit] = useState(showWelcome);
   const [workspace, setWorkspace] = useState(readWorkspace);
   const [snapshots, setSnapshots] = useState(readSnapshots);
   const [attach, setAttach] = useState(false);
@@ -431,6 +435,16 @@ export function SkydiveDashboard({
   const mainPane=useRef<HTMLElement>(null);
   const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
+  const canWelcome=!template&&!starting&&!planning&&!isRunning&&!liveActive&&!listening&&!transcribing&&!standby;
+  const reopenWelcome=useRef(false);
+  reopenWelcome.current=showWelcome&&canWelcome&&!taskInput&&tab==="console";
+  useEffect(()=>{
+    let disposed=false,off:(()=>void)|undefined;
+    listenEvent("dashboard://reopen",()=>{
+      if(!disposed&&reopenWelcome.current)setRevisit(true);
+    }).then(fn=>{if(disposed)fn();else off=fn}).catch(()=>{});
+    return ()=>{disposed=true;off?.()};
+  },[]);
   const setup = (revisit || (!workspace.onboarded && !taskInput)) && !template && !isRunning && !liveActive && !listening && !transcribing;
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   return (
@@ -439,7 +453,9 @@ export function SkydiveDashboard({
       <aside className="w-[228px] shrink-0 border-r border-line bg-surface flex flex-col justify-between p-4">
         <div>
           <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-2">
+            <button type="button" aria-label="Open Welcome" title="Open Welcome" disabled={!canWelcome}
+              onClick={()=>{setRevisit(true);setTab("console");filterSettings("")}}
+              className="flex items-center gap-2 text-left">
               <img alt="" width="32" height="32" src="/mark.svg"/>
               <div>
                 <div className="brandName leading-none">
@@ -449,7 +465,7 @@ export function SkydiveDashboard({
                   Windows
                 </div>
               </div>
-            </div>
+            </button>
             <button
               type="button"
               onClick={toggleTheme}
@@ -482,7 +498,10 @@ export function SkydiveDashboard({
                 <button
                   key={id}
                   type="button"
-                  onClick={() => { setTab(id); filterSettings(""); }}
+                  onClick={() => {
+                    if(id==="console"&&setup){setRevisit(false);persist({onboarded:true})}
+                    setTab(id); filterSettings("");
+                  }}
                   aria-current={active?"page":undefined} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
                     active
                       ? "bg-sky-500/12 text-sky-400 border border-sky-500/25"
@@ -529,7 +548,7 @@ export function SkydiveDashboard({
             scope={JSON.stringify([settings.agent.modelSpec,settings.agent.baseUrl])}
             load={text=>{if(taskInput.trim()&&!text.endsWith(taskInput)&&!confirm("Replace the current draft?"))return;
               setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
-              setTaskInput(text);setTab("console")}}/>
+              setTaskInput(text);setRevisit(false);setTab("console")}}/>
         </div>
         {tab==="diagnostics"&&<Diagnostics settings={settings} models={models} stats={sessionStats} lastMetrics={lastMetrics}
           busy={isRunning||starting||listening||transcribing||!!downloadingId} update={onSettingsChanged} refresh={onModelsChanged} go={setTab}/>}
@@ -577,7 +596,14 @@ export function SkydiveDashboard({
                   }}> {demoMode?"Load offline demo":"Try Guide"}</button>
             </footer>
             <div className="setupFinish">
-              <span>{demoMode?"Offline demo selected":providerName(settings.agent.modelSpec)+" selected"} · {ready?"Speech ready":"Typing available"}</span>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={showWelcome} onChange={e=>{
+                  const enabled=e.currentTarget.checked;
+                  try{localStorage.setItem(welcomeKey,enabled?"on":"off");setShowWelcome(enabled)}
+                  catch{setErrorBanner("Could not save your startup preference.")}
+                }}/>
+                Show Welcome on startup
+              </label>
               <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
                 {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
               </button>
@@ -672,8 +698,10 @@ export function SkydiveDashboard({
                 onChange={e=>setBackground(e.target.checked)}/>
               Background hint · stay here and get a written step without moving the pointer
             </label>}
-            {!scoped && !settings.agent.modelSpec.startsWith("demo:") &&
+            {!scoped && !demoMode && !/^(swooplet|acp):/.test(settings.agent.modelSpec) &&
               <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full monitor. Close private windows or choose Control one window to share one window.</p>}
+            {!scoped && /^(swooplet|acp):/.test(settings.agent.modelSpec) &&
+              <p className="scopeNote"><Shield size={15}/>OpenSkydive captures the screen. {settings.agent.modelSpec.startsWith("swooplet:")?"The local planner receives your command and control labels.":"Your agent receives task text and visible control labels and may use cloud services."}</p>}
             {/* Command Bar */}
             <div className="flex items-center gap-3 text-xs text-muted empty:hidden">
               {localReminder ? "Local reminder · no AI request" : guide ? null : supportsTeam ? <>
@@ -758,7 +786,8 @@ export function SkydiveDashboard({
                   onClick={() => setTab("models")}
                   className="providerSwitch"
                 >
-                  <Cpu size={14}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}<ChevronDown size={13}/>
+                  <Cpu size={14}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
+                  {/^(gemini:|acp:antigravity[/])/.test(settings.agent.modelSpec)&&<span className="truncate max-w-48 text-muted">{settings.agent.modelSpec.replace(/^(gemini:|acp:antigravity[/])/,"")}</span>}<ChevronDown size={13}/>
                 </button>
               </div>
               <div className="flex flex-wrap gap-4 text-xs text-muted">
@@ -1051,8 +1080,8 @@ export function SkydiveDashboard({
 
         {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
           apply={config => saveAgentSettings({...config, mode:"dry_run"})}
-          onboarding={!workspace.onboarded}
-          done={() => {setRevisit(false);persist({onboarded:true});setTab("console")}}
+          onboarding={setup}
+          done={() => {setRevisit(true);setTab("console")}}
         />}
 
         {/* TAB 3: VOICE & AUDIO */}

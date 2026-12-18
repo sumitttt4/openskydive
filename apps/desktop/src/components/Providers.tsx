@@ -31,7 +31,7 @@ const session = new Map<string, string>();
 const vendor = (spec:string) => spec.split(":")[0].toLowerCase();
 const model = (spec:string) => spec.slice(spec.indexOf(":")+1);
 const fixed = (id:string) => ["gemini","openai","anthropic","openrouter"].includes(id);
-export const providerName = (spec:string) => choices.find(c=>c[0]===vendor(spec))?.[1] ?? vendor(spec);
+export const providerName = (spec:string) => spec.split("/")[0]==="acp:antigravity" ? "Antigravity" : choices.find(c=>c[0]===vendor(spec))?.[1] ?? vendor(spec);
 const reference = (value:string) => /^oauth:[0-9a-f-]{36}$/.test(value);
 type Model = {id:string;label:string};
 const clean = (a: Account) => ({id:a.id, name:a.name, modelSpec:a.modelSpec, baseUrl:a.baseUrl,connection:reference(a.apiKey)?a.apiKey:undefined});
@@ -355,6 +355,11 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
           </select></label>
           {model(draft.modelSpec).split("/")[0]==="antigravity"&&<>
             <p>{installed.includes("antigravity")?"Antigravity detected.":"Install the Antigravity CLI and restart OpenSkydive."} Sign in through agy. Your CLI must support agy acp. Available Gemini models depend on your account.</p>
+            <button type="button" className="osLink" disabled={busy||pending} onClick={async()=>{
+              wait(true);test(false);setModels([]);
+              try{await api.antigravityLogin();report("Finish sign-in in your browser, then choose Find Antigravity models.")}
+              catch(e){fail(e)}finally{wait(false)}
+            }}>Sign in with personal Google account ↗</button>
             <button type="button" className="osAction" disabled={busy||pending} onClick={async()=>{
               wait(true);test(false);report("Reading models from Antigravity…");
               try {

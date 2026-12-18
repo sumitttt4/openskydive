@@ -308,6 +308,17 @@ pub fn normalize_input(raw: &str) -> String {
     static SPOKEN_OPEN: Lazy<Regex> = Lazy::new(|| Regex::new(
         r"(?i)^(?:(?:hi|hello|hey)[,.! ]+)?(?:please +)?open +(?:my +)?(?:open +)?(?P<app>[a-z]+(?: +[a-z]+){0,2})[.!]*$"
     ).unwrap());
+    // Resolve only two complete, recognized launch phrases after speech ends.
+    static CORRECTION: Lazy<Regex> = Lazy::new(|| Regex::new(
+        r"(?i)[,.! ]+(?:actually|instead)[,.! ]+"
+    ).unwrap());
+    if let Some(separator) = CORRECTION.find(&clean) {
+        if let (Some(first),Some(last))=(SPOKEN_OPEN.captures(&clean[..separator.start()]),SPOKEN_OPEN.captures(&clean[separator.end()..])) {
+            if known_alias(&first["app"]).is_some() && known_alias(&last["app"]).is_some() {
+                return format!("Open {}",&last["app"]);
+            }
+        }
+    }
     if let Some(caps) = SPOKEN_OPEN.captures(&clean) {
         let app = &caps["app"];
         if known_alias(app).is_some() {
@@ -837,6 +848,8 @@ mod tests {
 
     #[test]
     fn spoken_chrome_restarts_are_local_but_compound_tasks_are_preserved() {
+        assert_eq!(normalize_input("Open Chrome. Actually, open Notepad."),"Open Notepad");
+        assert_ne!(normalize_input("Don't open Chrome, instead open Notepad."),"Open Notepad");
         for phrase in ["Hi. Open my open Chrome.", "Hi, open my Chrome", "Open open Chrome"] {
             assert_eq!(route_request(phrase,AgentMode::Drive,&defaults()).plan,
                 route_request("Open Chrome",AgentMode::Drive,&defaults()).plan);

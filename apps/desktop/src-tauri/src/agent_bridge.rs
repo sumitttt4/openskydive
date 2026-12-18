@@ -418,6 +418,28 @@ mod tests {
 }
 
 #[tauri::command]
+pub fn antigravity_login(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Open Providers first.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = executable("antigravity").ok_or("Install the Antigravity CLI first.")?;
+        std::process::Command::new(exe)
+            .args(["acp", "--login"])
+            .env_remove("GEMINI_API_KEY")
+            .env_remove("GOOGLE_API_KEY")
+            .creation_flags(0x00000010)
+            .spawn()
+            .map_err(|_| "Run agy acp --login in a terminal.")?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Run agy acp --login in a terminal.".into())
+}
+
+#[tauri::command]
 pub fn codex_login(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("Open Providers first.".into());
@@ -451,7 +473,7 @@ pub async fn independent_plan(id:&str, prompt:&str)->Result<String> {
 
 fn model_options(s:&Value)->(Option<&str>,Vec<crate::connections::Model>){
     let config=s["configOptions"].as_array().into_iter().flatten()
-        .find(|v|v["category"]=="model" && v["type"]=="select" && v["id"].is_string());
+        .find(|v|(v["category"]=="model" || v["id"]=="model") && v["type"]=="select" && v["id"].is_string());
     let (id,items,key)=match config {
         Some(c)=>(c["id"].as_str(),&c["options"],"value"),
         None=>(None,&s["models"]["availableModels"],"modelId"),

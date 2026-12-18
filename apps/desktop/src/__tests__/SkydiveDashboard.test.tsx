@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, vi, it } from "vitest";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { App } from "../App";
+import * as runtime from "../tauriApi";
 
 afterEach(() => { cleanup(); localStorage.clear(); });
 
@@ -77,7 +78,7 @@ it("labels reminders as local and does not start a desktop run",async()=>{
   expect(screen.queryByText("Stop (Esc x2)")).toBeNull();
 });
 
-it("keeps first launch separate from task execution and remembers dismissal",async()=>{
+it("keeps first launch separate from task execution and remembers an explicit startup opt-out",async()=>{
   const view=render(<App/>);
   await screen.findByText("Welcome to OpenSkydive");
   expect(screen.queryByLabelText("Task")).toBeNull();
@@ -85,6 +86,7 @@ it("keeps first launch separate from task execution and remembers dismissal",asy
   expect(screen.queryByText("Killswitch")).toBeNull();
   fireEvent.click(screen.getByText("Choose your AI"));
   fireEvent.click(await screen.findByText("Back to setup"));
+  fireEvent.click(screen.getByLabelText("Show Welcome on startup"));
   fireEvent.click(await screen.findByText("Skip to Mission Control"));
   await screen.findByLabelText("Task");
   view.unmount();
@@ -99,6 +101,36 @@ it("reopening the guide preserves completion across restart",async()=>{
   fireEvent.click(await screen.findByText("Setup guide"))
   expect(await screen.findByText("Back to Mission Control")).toBeTruthy()
   first.unmount()
+  const restart=render(<App/>)
+  expect(await screen.findByText("Welcome to OpenSkydive")).toBeTruthy()
+  fireEvent.click(screen.getByLabelText("Show Welcome on startup"))
+  restart.unmount()
   render(<App/>)
   expect(await screen.findByLabelText("Task")).toBeTruthy()
 })
+
+it("opens Welcome from the logo without losing the task draft",async()=>{
+  render(<App/>)
+  fireEvent.click(await screen.findByText("Skip to Mission Control"))
+  fireEvent.change(screen.getByLabelText("Task"),{target:{value:"Open Notepad"}})
+  fireEvent.click(screen.getByLabelText("Open Welcome"))
+  fireEvent.click(await screen.findByText("Back to Mission Control"))
+  expect(await screen.findByDisplayValue("Open Notepad")).toBeTruthy()
+})
+
+it("returns to Welcome on an idle tray reopen and protects an unfinished draft",async()=>{
+  let reopen=()=>{};
+  const spy=vi.spyOn(runtime,"listenEvent").mockImplementation(async(event,handler)=>{
+    if(event==="dashboard://reopen")reopen=()=>handler(null as never);
+    return ()=>{};
+  });
+  try {
+    render(<App/>);
+    fireEvent.click(await screen.findByText("Skip to Mission Control"));
+    act(()=>reopen());
+    fireEvent.click(await screen.findByText("Back to Mission Control"));
+    fireEvent.change(screen.getByLabelText("Task"),{target:{value:"My draft"}});
+    act(()=>reopen());
+    expect(screen.getByDisplayValue("My draft")).toBeTruthy();
+  } finally {spy.mockRestore()}
+});

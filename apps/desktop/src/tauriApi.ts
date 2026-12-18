@@ -360,6 +360,7 @@ export const api = {
   },
 
   installedAgents(){return tauriInvoke<string[]>("installed_agents");},
+  antigravityLogin(){return tauriInvoke<void>("antigravity_login");},
   codexLogin(){return tauriInvoke<void>("codex_login");},
   takeTemplate(){ return tauriInvoke<string|null>("take_template"); },
   async signIn(provider: string, previous: string|undefined, manual:boolean, show:(url:string)=>void) {
