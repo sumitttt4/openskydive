@@ -7,6 +7,7 @@ import type {Stats} from "../latency"
 import {TeamPlan} from "./TeamPlan";
 import {UpdateNotice} from "./UpdateNotice"
 import {LivePanel} from "./LivePanel"
+import {Onboarding,type OnboardingStep,type FirstMode} from "./Onboarding"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowLeft, ArrowRight, Home,
@@ -466,8 +467,30 @@ export function SkydiveDashboard({
     filterSettings("");setSearching(false);
   }
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
+  const [obStep,setObStep]=useState<OnboardingStep>(0);
+  const [connecting,setConnecting]=useState(false);
+  const [firstMode,chooseFirstMode]=useState<FirstMode>("dry_run");
+  const wasSetup=useRef(setup);
+  useEffect(()=>{
+    // Each fresh visit to Welcome starts at the first step.
+    if(setup&&!wasSetup.current){setObStep(0);setConnecting(false)}
+    wasSetup.current=setup;
+  },[setup]);
+  async function loadExample(){
+                    if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
+                    const offline=settings.agent.modelSpec.startsWith("demo:");
+                    setStarting(true);
+                    try {
+                      await saveAgentSettings({mode:offline?"dry_run":"guide"});
+                      discardPlan();setTeam(false);setFollowUp("");share(false);setTargetHwnd(null);
+                      setAttach(false);setIncludeContext(false);setIncludeNote(false);setBackground(false);
+                      setTaskInput(offline?"Show me a control in the current window":"Where is the search box?");
+                      if(!offline)await refreshWindows();
+                      setRevisit(false);persist({onboarded:true});
+                    }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
+                  }
   return (
-    <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
+    <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none" data-welcome={page==="welcome"?"":undefined}>
       {/* Sidebar */}
       <aside className="w-[228px] shrink-0 border-r border-line bg-surface flex flex-col justify-between p-4">
         <div>
@@ -574,61 +597,25 @@ export function SkydiveDashboard({
         {/* TAB 1: MISSION CONTROL */}
         {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}
         {tab === "console" && setup && (
-          <section className="deskWelcome" aria-labelledby="welcomeTitle">
-            <header>
-              <div><time>{new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric"}).format(new Date())}</time>
-              <h1 id="welcomeTitle">Welcome to OpenSkydive</h1></div>
-              <div className="flex flex-wrap items-center gap-2">
-              {ready && <button className="osAction" disabled={starting} onClick={recordDraft}><Mic size={16}/> Speak</button>}
-              <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
-                {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
-              </button></div>
-            </header>
-            <section className="deskNext">
-              <small>Up next</small>
-              <h2>{demoMode?"Preview your first task":"Try a guided task"}</h2>
-              <p>{demoMode?"See where OpenSkydive would click. The offline demo leaves your desktop untouched.":"Open Notepad, load the example, then select its window and choose Show me."}</p>
-              <button className="osLink" disabled={starting||planning} onClick={async()=>{
-                    if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
-                    const offline=settings.agent.modelSpec.startsWith("demo:");
-                    setStarting(true);
-                    try {
-                      await saveAgentSettings({mode:offline?"dry_run":"guide"});
-                      discardPlan();setTeam(false);setFollowUp("");share(false);setTargetHwnd(null);
-                      setAttach(false);setIncludeContext(false);setIncludeNote(false);setBackground(false);
-                      setTaskInput(offline?"Show me a control in the current window":"Where is the search box?");
-                      if(!offline)await refreshWindows();
-                      setRevisit(false);persist({onboarded:true});
-                    }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
-                  }}> {demoMode?"Load offline demo":"Try Guide"}</button>
-            </section>
-            <section className="deskList">
-              <div>Setup guide<span>{ready?"Speech ready":"Typing available"}</span></div>
-              <button disabled={starting} onClick={()=>setTab("models")}>
-                <i><Cpu/></i><span>{demoMode?"Choose your AI":providerName(settings.agent.modelSpec)+" selected"}</span>
-                <small>{demoMode?"ChatGPT, Gemini, Antigravity or local AI":"Used for voice and typed tasks"}</small>
-                <b>{demoMode?"Connect":"Change"}</b>
-              </button>
-              <button disabled={starting} onClick={()=>setTab(ready?"diagnostics":"voice")}>
-                <i><Mic/></i><span>{ready?"Check your microphone":"Set up voice"}</span>
-                <small>{ready?"Test speech before using "+settings.shortcut:"Download a local speech model"}</small>
-                <b>{ready?"Test":"Set up"}</b>
-              </button>
-              <button disabled={starting} onClick={()=>setTab("safety")}>
-                <i><Shield/></i><span>Review privacy and controls</span>
-                <small>Hosted AI can receive screen images, even in Preview.</small>
-                <b>Review</b>
-              </button>
-            </section>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={showWelcome} onChange={e=>{
-                  const enabled=e.currentTarget.checked;
-                  try{localStorage.setItem(welcomeKey,enabled?"on":"off");setShowWelcome(enabled)}
-                  catch{setErrorBanner("Could not save your startup preference.")}
-                }}/>
-                Show Welcome on startup
-              </label>
-          </section>
+          <Onboarding step={obStep} go={setObStep} onboarded={!!workspace.onboarded} demoMode={demoMode}
+            providerLabel={providerName(settings.agent.modelSpec)} speechReady={!!ready} cloudSpeech={settings.byok.enabled}
+            shortcut={settings.shortcut} holdToTalk={settings.triggerMode!=="press_to_toggle"} busy={starting||planning}
+            connecting={connecting} setConnecting={setConnecting}
+            providers={<Providers current={settings.agent} busy={isRunning || starting}
+              apply={config => saveAgentSettings({...config, mode:"dry_run"})}
+              onboarding compact done={() => {setConnecting(false);setObStep(2)}}/>}
+            showOnStartup={showWelcome} setShowOnStartup={enabled=>{
+              try{localStorage.setItem(welcomeKey,enabled?"on":"off");setShowWelcome(enabled)}
+              catch{setErrorBanner("Could not save your startup preference.")}
+            }}
+            setUpVoice={()=>setTab("voice")} testMicrophone={()=>setTab("diagnostics")}
+            loadExample={loadExample}
+            skip={()=>{setRevisit(false);persist({onboarded:true})}}
+            firstMode={firstMode} chooseFirstMode={chooseFirstMode}
+            finish={async mode=>{
+              try{await saveAgentSettings({mode});setRevisit(false);persist({onboarded:true})}
+              catch(err){setErrorBanner(String(err))}
+            }}/>
         )}
         {tab === "console" && !setup && (
           <div className="mission max-w-5xl mx-auto space-y-5">

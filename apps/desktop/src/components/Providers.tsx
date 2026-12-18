@@ -98,10 +98,13 @@ function Feedback({tone, text}:{tone:Tone; text:string}) {
   </div>;
 }
 
-type Props = { current:ProviderConfig; busy:boolean; apply:(config:ProviderConfig)=>Promise<void>; done:()=>void; onboarding:boolean };
-export function Providers({current,busy,apply,done,onboarding}:Props) {
+type Props = { current:ProviderConfig; busy:boolean; apply:(config:ProviderConfig)=>Promise<void>; done:()=>void; onboarding:boolean;
+  /** Inside the welcome flow: keep the long provider list behind "More providers". */
+  compact?:boolean };
+export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
   const [{rows,active},setList]=useState(()=>loadAccounts(current));
   const [query,search]=useState("");
+  const [more,showMore]=useState(false);
   const [draft,edit]=useState<Account|null>(null);
   const [pending,wait]=useState(false);
   const [message,setMessage]=useState("");
@@ -307,6 +310,9 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       </div>}
     {message&&!draft&&<Feedback text={message} tone={tone}/>}
     {onboarding && <button className="finish" onClick={done}>Continue with {selected.name} <ArrowRight size={15}/></button>}
+    {compact && !more ? <button type="button" className="osLink moreProviders" onClick={()=>showMore(true)}>
+      More providers <span>Claude, OpenAI, OpenRouter, Ollama, LM Studio and custom servers</span><ChevronRight size={16}/>
+    </button> : <>
     <div className="pLine listTitle"><h2>{rows.length?"Saved accounts":"Choose a provider"}</h2><label className="pSearch"><Search size={16}/><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e=>search(e.target.value)}/></label></div>
     {rows.length>0 && <div className="pBox">
       {!filtered.length && <p className="pEmpty">{rows.length?"No matching accounts.":"Choose a provider below to add your first account."}</p>}
@@ -327,6 +333,7 @@ export function Providers({current,busy,apply,done,onboarding}:Props) {
       })}
       {!available.length && <p className="pEmpty">No matches. Use Add provider to configure a custom server.</p>}
     </div>
+    </>}
 
     {draft && <dialog className="providerDialog" aria-label="Provider account" ref={el=>{if(el&&!el.open)el.showModal?.()}} onCancel={e=>{e.preventDefault();if(!pending&&!signing)open(null)}}>
       <div className="pLine"><h2>{providerName(draft.modelSpec)}</h2><button aria-label="Close" disabled={pending||signing} onClick={()=>open(null)}><X size={18}/></button></div>
