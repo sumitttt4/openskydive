@@ -524,6 +524,28 @@ mod win_impl {
     pub fn foreground_hwnd() -> isize {
         unsafe { GetForegroundWindow().0 as isize }
     }
+
+    /// Brings a window back to the foreground (restoring it if minimized).
+    /// Windows allows this while OpenSkydive itself is in the foreground,
+    /// for example right after the user clicks Resume.
+    pub fn focus_window(hwnd_raw: isize) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        if hwnd_raw == 0 {
+            return false;
+        }
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        unsafe {
+            if !IsWindow(hwnd).as_bool() {
+                return false;
+            }
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hwnd).as_bool()
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -560,10 +582,13 @@ mod win_impl {
     pub fn foreground_hwnd() -> isize {
         0
     }
+    pub fn focus_window(_hwnd_raw: isize) -> bool {
+        false
+    }
 }
 
 pub use win_impl::{
-    active_monitor_rect, exclude_window_from_capture, foreground_hwnd, list_visible_windows,
+    active_monitor_rect, exclude_window_from_capture, focus_window, foreground_hwnd, list_visible_windows,
     set_window_click_through, verify_window_identity, virtual_desktop_rect,
 };
 
