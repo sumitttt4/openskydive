@@ -29,7 +29,17 @@ async fn connect() -> Result<reqwest::Client> {
     Ok(client)
 }
 pub async fn test() -> Result<String> {
-    connect().await?;
+    // Probe a synthetic screen. Never capture a frame or dispatch input during setup.
+    let result = infer(
+        "click Open",
+        "001 button New\n002 button Open\n003 field Search\n",
+        &[(0, 0), (1, 1), (2, 2)],
+    )
+    .await?;
+    ensure!(
+        result == "click 1 1",
+        "Swooplet could not identify a sample button. Check the loaded model."
+    );
     Ok("Swooplet is loaded locally. Try Preview only first.".into())
 }
 fn clean(s: &str) -> String {
@@ -74,7 +84,11 @@ pub async fn plan(task: &str, inspection: &WindowInspection) -> Result<String> {
         !points.is_empty(),
         "No accessible controls here. Choose another window or a vision model."
     );
-    let prompt=format!("<|im_start|>system\nYou control the computer. Answer only with actions.<|im_end|>\n<|im_start|>user\nOn screen:\n{list}\nThe person said: {}<|im_end|>\n<|im_start|>assistant\n<think></think>\n",clean(task));
+    infer(task, &list, &points).await
+}
+
+async fn infer(task: &str, list: &str, points: &[(i32, i32)]) -> Result<String> {
+    let prompt=format!("<|im_start|>system\nYou control the computer. Answer only with actions.<|im_end|>\n<|im_start|>user\nOn screen:\n{list}\nThe person said: {}<|im_end|>\n<|im_start|>assistant\n<think></think>",clean(task));
     let reply:Value=connect().await?.post(format!("{SERVER}/completion")).json(&json!({"prompt":prompt,"cache_prompt":true,"temperature":0,"n_predict":48,"stop":["<|im_end|>"]})).send().await?.error_for_status()?.json().await?;
     ensure!(
         reply["truncated"] != true && reply["stopped_limit"] != true,
@@ -82,7 +96,7 @@ pub async fn plan(task: &str, inspection: &WindowInspection) -> Result<String> {
     );
     translate(
         reply["content"].as_str().context("No local action")?,
-        &points,
+        points,
     )
 }
 fn translate(raw: &str, points: &[(i32, i32)]) -> Result<String> {
