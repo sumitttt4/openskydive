@@ -1,6 +1,6 @@
 use crate::agent::apps::{self, AppLookup};
 use crate::agent::capture::{
-    capture_frame, capture_zoom_crop, exclude_window_from_capture, foreground_hwnd,
+    capture_frame, capture_zoom_crop, exclude_window_from_capture, focus_window, foreground_hwnd,
     set_window_click_through, verify_window_identity, FrameGate, ScreenRect,
 };
 use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
@@ -20,7 +20,7 @@ use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicIsize, Ordering},
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -117,7 +117,13 @@ pub struct AgentRuntime {
     pub superseded: AtomicBool,
     pub pending_confirm: Mutex<Option<(String, u32, oneshot::Sender<bool>)>>,
     pub active_run_id: Mutex<Option<String>>,
+    /// The window the run last worked in. Resume brings it back to the front,
+    /// because clicking Resume moves focus to OpenSkydive.
+    resume_target: AtomicIsize,
 }
+
+/// How long pointer movement is ignored after Resume while the hand settles.
+const RESUME_GRACE_MS: u64 = 1500;
 
 impl AgentRuntime {
     pub fn new() -> Self {
@@ -127,6 +133,7 @@ impl AgentRuntime {
             superseded: AtomicBool::new(false),
             pending_confirm: Mutex::new(None),
             active_run_id: Mutex::new(None),
+            resume_target: AtomicIsize::new(0),
         }
     }
 
@@ -161,7 +168,11 @@ impl AgentRuntime {
     }
 
     pub fn resume_from_pause(&self) {
-        self.killswitch.clear_pause();
+        let target = self.resume_target.load(Ordering::SeqCst);
+        if target != 0 && foreground_hwnd() != target {
+            let _ = focus_window(target);
+        }
+        self.killswitch.resume_with_grace(RESUME_GRACE_MS);
     }
 }
 
@@ -239,6 +250,7 @@ pub fn spawn_with_review(
 
     // Arm before handing off so a prompt Stop cannot be lost during startup.
     runtime.superseded.store(false, Ordering::SeqCst);
+    runtime.resume_target.store(0, Ordering::SeqCst);
     runtime.killswitch.arm_with_target(req.mode == AgentMode::Drive, req.mode.needs_window());
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
@@ -697,6 +709,15 @@ async fn run_loop(
             while runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
+            // Resume refocuses the target window. Give Windows a moment to finish
+            // the switch so the focus checks below do not end the run.
+            let target = runtime.resume_target.load(Ordering::SeqCst);
+            if target != 0 && !background {
+                for _ in 0..30 {
+                    if foreground_hwnd() == target || runtime.cancelled() { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
         }
         if runtime.cancelled() {
             final_status = "killed".into();
@@ -787,6 +808,9 @@ async fn run_loop(
         sync_stage_window(&app, frame.capture_rect, !background);
         metrics.screen_capture_ms += frame.capture_ms;
         let inspection = inspect_window(target_hwnd, &frame);
+        if !background && inspection.hwnd != 0 {
+            runtime.resume_target.store(inspection.hwnd, Ordering::SeqCst);
+        }
         metrics.accessibility_ms += inspection.inspect_ms;
         if let Some(target) = &req.background {
             if frame.target_hwnd != Some(target.hwnd) || frame.window_title != target.title
