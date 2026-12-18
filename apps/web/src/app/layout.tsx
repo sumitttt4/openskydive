@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
-import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import "./site.css";
 import {Header, Footer} from "./Site";
@@ -45,7 +44,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${GeistSans.variable} ${GeistMono.variable}`}
+      className={GeistSans.variable}
       style={{ colorScheme: "light" }}
     >
       <body className="antialiased"><main id="top"><Header/>{children}<Footer/></main></body>

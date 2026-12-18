@@ -3,7 +3,7 @@
  * for the desktop window. Calm neutral surfaces (after Dayspace), one sunrise
  * accent from the logo (after Freefall), one typeface, a 4px spacing grid.
  *
- *  Type       Inter Variable for everything, Geist Mono only for keys and codes.
+ *  Type       Inter Variable for everything, keys and codes included (no monospace).
  *             12 caption · 13 body · 14 emphasis · 15 card title · 22 page title · 32 hero
  *  Spacing    4 · 8 · 12 · 16 · 20 · 24 · 32 · 48
  *  Radius     8 controls · 12 cards · 16 window · 999 pills
@@ -14,7 +14,7 @@
   --font-sans:"Inter Variable","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
   --font-heading:var(--font-sans);
   --font-serif:var(--font-sans);
-  --font-mono:"Geist Mono",ui-monospace,Consolas,monospace;
+  --font-mono:var(--font-sans);
   --brand:#ff6a2b;--brand-strong:#e8520f;--brand-soft:#fff1ea;
   --ease-out:cubic-bezier(.23,1,.32,1);
   --r-control:8px;--r-card:12px;--r-window:16px;
@@ -206,3 +206,7 @@
 .approvalBar>div{flex:1;min-width:0}
 .approvalBar strong{display:block;font-size:13px;font-weight:600}
 .approvalBar p{font-size:12px;color:var(--color-muted);margin-top:2px}
+
+/* One typeface everywhere: no monospace, even for keys, code and numbers. */
+.osDesktop code,.osDesktop pre,.osDesktop kbd,.osDesktop samp,.osDesktop .font-mono,.osDesktop .font-mono-code,
+.osDesktop .font-mono{font-family:var(--font-sans);font-variant-numeric:tabular-nums}

@@ -361,6 +361,7 @@ async fn run_loop(
     let mut review_labels: Option<Vec<String>> = None;
     let mut pending_crop: Option<String> = None;
     let mut active_task = req.task.clone();
+    let mut said_approval_used = false;
 
     // Helper to record a deterministic local step event.
     let emit_local_step = |step_idx: u32, raw: String, label: String, status: &str, detail: String, dispatch_ms: u64| {
@@ -1073,6 +1074,19 @@ async fn run_loop(
                             && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) && verdict.action == SafetyAction::Allow {
                             verdict.action = SafetyAction::Confirm;
                             verdict.reason = "Text-only plan. Verify the target and action.".into();
+                        }
+
+                        // "Post this on X" already approves clicking Post: ask again only
+                        // for a second such step in the same run, or for money and deleting.
+                        if verdict.action == SafetyAction::Confirm
+                            && !said_approval_used
+                            && matches!(verdict.rule.as_str(), "risky_ui_target" | "windows_confirm_combo")
+                            && crate::agent::safety::request_approves(&req.task, &cmd, Some(&inspection))
+                        {
+                            said_approval_used = true;
+                            verdict.action = SafetyAction::Allow;
+                            verdict.reason = "You asked for this in your request.".into();
+                            verdict.rule = "said_in_request".into();
                         }
 
                         if verdict.action == SafetyAction::Deny {
