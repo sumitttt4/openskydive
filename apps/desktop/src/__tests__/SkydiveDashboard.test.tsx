@@ -134,3 +134,14 @@ it("returns to Welcome on an idle tray reopen and protects an unfinished draft",
     expect(screen.getByDisplayValue("My draft")).toBeTruthy();
   } finally {spy.mockRestore()}
 });
+
+it("navigates the desktop shell with back, forward and Ask",async()=>{
+  render(<App/>);
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
+  fireEvent.click(screen.getByLabelText("Back"));
+  expect(screen.getByText("Welcome to OpenSkydive")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Forward"));
+  expect(screen.getByLabelText("Task")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Ask"}));
+  expect(screen.getByRole("navigation").querySelector('[aria-current]')?.textContent).toBe("Assistant");
+});

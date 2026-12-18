@@ -9,7 +9,7 @@ import {UpdateNotice} from "./UpdateNotice"
 import {LivePanel} from "./LivePanel"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
+  Activity, ArrowLeft, ArrowRight, Home,
   LayoutDashboard, ScanEye, Compass, MousePointer2, ChevronDown, Search,
   AlertTriangle,
   AppWindow,
@@ -54,6 +54,7 @@ import { Providers, providerName } from "./Providers";
 import "./providers.css";
 import "./pickers.css";
 import "./workspace.css";
+import "./desktopShell.css";
 
 interface Props {
   settings: AppSettings;
@@ -432,6 +433,8 @@ export function SkydiveDashboard({
     },
   };
 
+  const [searching,setSearching]=useState(false);
+  const [nav,setNav]=useState<{items:(TabId|"welcome")[];index:number}>({items:[],index:-1});
   const mainPane=useRef<HTMLElement>(null);
   const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
@@ -446,61 +449,64 @@ export function SkydiveDashboard({
     return ()=>{disposed=true;off?.()};
   },[]);
   const setup = (revisit || (!workspace.onboarded && !taskInput)) && !template && !isRunning && !liveActive && !listening && !transcribing;
+  const page:TabId|"welcome"=tab==="console"&&setup?"welcome":tab;
+  useEffect(()=>{
+    setNav(old=>{
+      if(old.items[old.index]===page)return old;
+      const items=[...old.items.slice(0,old.index+1),page].slice(-40);
+      return {items,index:items.length-1};
+    });
+  },[page]);
+  function travel(index:number){
+    const next=nav.items[index];
+    if(!next||!canWelcome)return;
+    setNav({...nav,index});
+    if(next==="welcome"||next==="console")setRevisit(next==="welcome");
+    setTab(next==="welcome"?"console":next);
+    filterSettings("");setSearching(false);
+  }
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   return (
     <div className="osDesktop h-screen w-screen flex bg-canvas text-ink overflow-hidden select-none">
       {/* Sidebar */}
       <aside className="w-[228px] shrink-0 border-r border-line bg-surface flex flex-col justify-between p-4">
         <div>
-          <div className="flex items-center justify-between mb-5">
+          <div className="deskBrand">
             <button type="button" aria-label="Open Welcome" title="Open Welcome" disabled={!canWelcome}
-              onClick={()=>{setRevisit(true);setTab("console");filterSettings("")}}
-              className="flex items-center gap-2 text-left">
-              <img alt="" width="32" height="32" src="/mark.svg"/>
-              <div>
-                <div className="brandName leading-none">
-                  OpenSkydive
-                </div>
-                <div className="text-[11px] text-muted mt-0.5 font-mono">
-                  Windows
-                </div>
-              </div>
+              onClick={()=>{setRevisit(true);setTab("console");filterSettings("")}}>
+              <img alt="" width="22" height="22" src="/mark.svg"/>OpenSkydive
             </button>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={settings.appTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              className="grid size-8 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink hover:bg-subtle transition-colors"
-            >
-              {settings.appTheme === "dark" ? (
-                <Sun size={17} aria-hidden="true" />
-              ) : (
-                <Moon size={17} aria-hidden="true" />
-              )}
-            </button>
+            <button type="button" aria-label="Search navigation" aria-expanded={searching} onClick={()=>{setSearching(!searching);filterSettings("")}}><Search size={15}/></button>
           </div>
-
-          <div className="navSearch"><Search aria-hidden="true" size={15}/><input type="search" aria-label="Search settings" className="settingsFilter" value={settingsFilter} onChange={e=>filterSettings(e.target.value)} placeholder="Search settings…"/></div>
-          <nav className="space-y-1">
+          {searching&&<input autoFocus type="search" aria-label="Search settings" className="settingsFilter" value={settingsFilter}
+            onKeyDown={e=>{if(e.key==="Escape"){setSearching(false);filterSettings("")}}}
+            onChange={e=>filterSettings(e.target.value)} placeholder="Find a page…"/>}
+          <nav aria-label="Workspace">
+            {!settingsFilter&&<>
+              <div className="deskGroup">Workspace</div>
+              <button className="flex w-full items-center text-muted" disabled={!canWelcome} aria-current={page==="welcome"?"page":undefined}
+                onClick={()=>{setRevisit(true);setTab("console")}}><Home/>Welcome</button>
+            </>}
             {(
               [
                 ["console", "Mission Control", LayoutDashboard],
                 ["assistant","Assistant",MessageCircle],
+                ["history", "Run History", History],
                 ["models", "Providers", Cpu],
                 ["voice", "Voice & Hotkey", Mic],
                 ["safety", "Safety & privacy", Shield],
                 ["diagnostics","Diagnostics",Activity],
-                ["history", "Run History", History],
               ] as const
             ).filter(([id,label]) => (id+" "+label).toLowerCase().includes(settingsFilter.trim().toLowerCase())).map(([id, label, Icon]) => {
-              const active = tab === id;
+              const active = page === id;
               return (
+                <div key={id}>
+                {id==="models"&&!settingsFilter&&<div className="deskGroup">Settings</div>}
                 <button
-                  key={id}
                   type="button"
                   onClick={() => {
                     if(id==="console"&&setup){setRevisit(false);persist({onboarded:true})}
-                    setTab(id); filterSettings("");
+                    setTab(id); filterSettings("");setSearching(false);
                   }}
                   aria-current={active?"page":undefined} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
                     active
@@ -510,7 +516,7 @@ export function SkydiveDashboard({
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span>{label}</span>
-                </button>
+                </button></div>
               );
             })}
           </nav>
@@ -523,10 +529,23 @@ export function SkydiveDashboard({
             receiveVoice(text);
             setErrorBanner(null);
           }}/>
-        <UpdateNotice enabled={settings.checkForUpdates}/></div>
+        <UpdateNotice enabled={settings.checkForUpdates}/>
+        <button className="deskAccount" onClick={()=>setTab("models")} title="Manage providers">
+          <span><Cpu size={15}/></span><span>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
+          <small>{demoMode?"Connect a provider":settings.agent.modelSpec.split(":").slice(1).join(":")}</small></span>
+        </button></div>
       </aside>
 
-      {/* Main Content */}
+      <div className="deskWindow">
+        <div className="deskTools">
+          <button disabled={!canWelcome||nav.index<=0} onClick={()=>travel(nav.index-1)} aria-label="Back"><ArrowLeft size={14}/></button>
+          <button disabled={!canWelcome||nav.index>=nav.items.length-1} onClick={()=>travel(nav.index+1)} aria-label="Forward"><ArrowRight size={14}/></button>
+          <span className="deskBadge">{demoMode?"Demo mode":settings.agent.modelSpec.startsWith("swooplet:")?"Local AI":"Windows"}</span>
+          <button className="deskAsk" onClick={()=>setTab("assistant")}>Ask</button>
+          <button className="deskTheme" onClick={toggleTheme} aria-label={settings.appTheme==="dark"?"Switch to light mode":"Switch to dark mode"}>
+            <Sun size={14}/><span aria-hidden="true"/><Moon size={14}/>
+          </button>
+        </div>
       <main ref={mainPane} data-page={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
           <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
@@ -555,32 +574,18 @@ export function SkydiveDashboard({
         {/* TAB 1: MISSION CONTROL */}
         {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}
         {tab === "console" && setup && (
-          <section className="firstRun" aria-labelledby="welcomeTitle">
+          <section className="deskWelcome" aria-labelledby="welcomeTitle">
             <header>
-              <span className="setupLabel">Setup guide</span>
-              <h1 id="welcomeTitle">Welcome to OpenSkydive</h1>
-              <p>Choose your AI to get started. You can set up voice anytime.</p>
+              <div><time>{new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric"}).format(new Date())}</time>
+              <h1 id="welcomeTitle">Welcome to OpenSkydive</h1></div>
+              <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
+                {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
+              </button>
             </header>
-            <div className="setupSteps">
-              <button disabled={starting} onClick={()=>setTab("models")}>
-                <Cpu/><span><strong>{demoMode?"Choose your AI":providerName(settings.agent.modelSpec)+" selected"}</strong>
-                <small>{demoMode?"Sign in with ChatGPT, add an API key or use a local model.":"Change the provider for voice and typed tasks."}</small></span>
-                <b>{demoMode?"Connect":"Change"}</b>
-              </button>
-              <button disabled={starting} onClick={()=>setTab(ready?"diagnostics":"voice")}>
-                <Mic/><span><strong>{ready?"Check your microphone":"Set up voice"}</strong>
-                <small>{ready?"Test speech before using "+settings.shortcut+".":"Optional. Download a speech model or keep typing."}</small></span>
-                <b>{ready?"Test":"Set up"}</b>
-              </button>
-              <button disabled={starting} onClick={()=>setTab("safety")}>
-                <Shield/><span><strong>Review privacy and controls</strong>
-                <small>Hosted AI can receive screen images and task text, even in Preview.</small></span>
-                <b>Review</b>
-              </button>
-            </div>
-            <footer>
-              <div><strong>{demoMode?"Try it without an account":"Try a guided task"}</strong>
-              <p>{demoMode?"Load a sample for review. Preview shows you where a click would land.":"Open Notepad. Load a question, select its window and choose Show me."}</p></div>
+            <section className="deskNext">
+              <small>Up next</small>
+              <h2>{demoMode?"Preview your first task":"Try a guided task"}</h2>
+              <p>{demoMode?"See where OpenSkydive would click. The offline demo leaves your desktop untouched.":"Open Notepad, load the example, then select its window and choose Show me."}</p>
               <button className="osLink" disabled={starting||planning} onClick={async()=>{
                     if(taskInput.trim()&&!window.confirm("Replace the current draft with a sample?"))return;
                     const offline=settings.agent.modelSpec.startsWith("demo:");
@@ -594,8 +599,25 @@ export function SkydiveDashboard({
                       setRevisit(false);persist({onboarded:true});
                     }catch(err){setErrorBanner(String(err))}finally{setStarting(false)}
                   }}> {demoMode?"Load offline demo":"Try Guide"}</button>
-            </footer>
-            <div className="setupFinish">
+            </section>
+            <section className="deskList">
+              <div>Setup guide<span>{ready?"Speech ready":"Typing available"}</span></div>
+              <button disabled={starting} onClick={()=>setTab("models")}>
+                <i><Cpu/></i><span>{demoMode?"Choose your AI":providerName(settings.agent.modelSpec)+" selected"}</span>
+                <small>{demoMode?"ChatGPT, Gemini, Antigravity or local AI":"Used for voice and typed tasks"}</small>
+                <b>{demoMode?"Connect":"Change"}</b>
+              </button>
+              <button disabled={starting} onClick={()=>setTab(ready?"diagnostics":"voice")}>
+                <i><Mic/></i><span>{ready?"Check your microphone":"Set up voice"}</span>
+                <small>{ready?"Test speech before using "+settings.shortcut:"Download a local speech model"}</small>
+                <b>{ready?"Test":"Set up"}</b>
+              </button>
+              <button disabled={starting} onClick={()=>setTab("safety")}>
+                <i><Shield/></i><span>Review privacy and controls</span>
+                <small>Hosted AI can receive screen images, even in Preview.</small>
+                <b>Review</b>
+              </button>
+            </section>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={showWelcome} onChange={e=>{
                   const enabled=e.currentTarget.checked;
@@ -604,10 +626,6 @@ export function SkydiveDashboard({
                 }}/>
                 Show Welcome on startup
               </label>
-              <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
-                {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
-              </button>
-            </div>
           </section>
         )}
         {tab === "console" && !setup && (
@@ -1093,7 +1111,7 @@ export function SkydiveDashboard({
                 {ready?"Speech is ready.":localSpeech?.installed?"Speech engine missing. Check your installation.":"Download a speech model below and select Use."} {settings.byok.enabled?"Your speech provider receives microphone clips.":"Speech recognition runs locally."}
               </p>
               <p className="text-sm">{shortcutHelp} {settings.agent.voiceToAgent ? scoped?"Review the draft and select a target before running.":"The shortcut starts a task immediately in the selected mode. Use Speak in Mission Control to review first.":"The shortcut pastes dictation into the focused app."}</p>
-              {workspace.onboarded && <button className="osLink" onClick={()=>setTab("console")}>Back to Mission Control</button>}
+              {workspace.onboarded && !setup && <button className="osLink" onClick={()=>setTab("console")}>Back to Mission Control</button>}
               <p className="text-xs">If no audio is detected, check Windows Settings → Privacy &amp; security → Microphone → Desktop app access.
               </p>
             </div>
@@ -1570,6 +1588,7 @@ export function SkydiveDashboard({
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

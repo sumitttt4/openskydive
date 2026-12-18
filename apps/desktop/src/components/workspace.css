@@ -22,7 +22,7 @@
   --color-danger: #f87171;
 }
 .osDesktop main {padding:clamp(22px,3.2vw,52px);scrollbar-gutter:stable}
-.osDesktop main > :is(section,div):not(.firstRun),.osDesktop main > div > .max-w-4xl {max-width:976px;margin-inline:auto}
+.osDesktop main > :is(section,div),.osDesktop main > div > .max-w-4xl {max-width:976px;margin-inline:auto}
 .osDesktop main :is(h1,h2,h3,strong,summary) {text-wrap:balance}
 .osDesktop main h1 {font-size:clamp(25px,2.35vw,32px);letter-spacing:-.045em;margin:0 0 6px}
 .osDesktop main h1 + p {color:var(--color-muted);font-size:14px;line-height:1.55;margin-top:0}
@@ -38,9 +38,7 @@
 .osDesktop button:disabled {cursor:not-allowed}
 .osDesktop main .osAction,.osDesktop main .osLink {min-height:38px;font-weight:550;justify-content:center}
 .osDesktop main .osLink {border-color:var(--color-line);background:var(--color-subtle)}
-.osDesktop .navSearch {position:relative;margin:24px 0 18px}
-.navSearch svg {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--color-faint);pointer-events:none}
-.osDesktop .settingsFilter {padding:9px 8px 9px 35px;margin:0;background:var(--color-surface)}
+.osDesktop .settingsFilter {padding:8px 10px;margin:0;background:var(--color-surface)}
 .osDesktop nav button {gap:12px;letter-spacing:-.012em;min-height:42px}
 .osDesktop nav button svg {stroke-width:1.7;width:17px;height:17px}
 .osDesktop nav button[aria-current] {box-shadow:var(--panel-edge);font-weight:600}
@@ -61,7 +59,7 @@
 .osDesktop .taskLine input:focus-visible {outline:0}
 .osDesktop .taskComposer:has(.taskLine input:focus) {border-color:var(--focus);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 12%, transparent)}
 .taskLine button {display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:9px 14px;font-size:13px;border-radius:10px}
-.osDesktop .taskLine [type=submit],.osDesktop main button.bg-sky-500 {background:var(--accent);color:#150801;font-weight:650}
+.osDesktop .taskLine [type=submit],.osDesktop main button.bg-sky-500 {background:var(--accent);color:var(--accentText);font-weight:650}
 .taskComposer .providerSwitch {display:flex;align-items:center;gap:7px;color:var(--color-ink);font-size:12px;font-weight:550}
 .taskComposer .providerSwitch svg:first-child {color:var(--focus)}
 .osDesktop .taskComposer .flex-wrap button {min-height:29px;font-size:12px}
@@ -148,29 +146,11 @@
 .osDesktop main {overflow-x:hidden;overflow-anchor:none;overscroll-behavior:contain}
 .osDesktop main .mission {display:flex;flex-direction:column;gap:16px}
 .osDesktop main .mission > * {margin-block:0}
-.osDesktop .firstRun {max-width:760px;margin:clamp(0px,6vh,56px) auto 0}
-.osDesktop .firstRun header {text-align:left;margin-bottom:24px}
-.osDesktop .setupLabel {display:block;color:var(--focus);font-weight:600;font-size:13px;margin-bottom:12px}
-.osDesktop .firstRun h1 {font-size:clamp(26px,3vw,34px)}
-.osDesktop .setupSteps {background:var(--color-surface);border:1px solid var(--color-line);border-radius:16px;overflow:hidden}
-.osDesktop .setupSteps button {padding:20px;gap:16px}
-.osDesktop .setupSteps button:hover {background:var(--color-subtle)}
-.osDesktop .setupSteps svg {color:var(--focus)}
-.osDesktop .firstRun footer {margin:16px 0;padding:20px}
-.osDesktop .setupFinish {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-top:8px;color:var(--color-muted);font-size:13px}
-.osDesktop .setupFinish button {background:var(--accent);color:#150801;border:0;padding:12px 18px;border-radius:10px}
 .osDesktop .replyToggle {font-weight:550;color:var(--color-muted)}
 .osDesktop .replyToggle[aria-pressed=true] {color:var(--focus)}
 .osDesktop .replyBody {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:14px}
 .osDesktop .replyBody button {display:block;margin-top:6px}
-@media(max-width:760px){.osDesktop .firstRun footer{align-items:flex-start;flex-direction:column}.osDesktop .setupSteps button{padding:14px;gap:10px}}
 .osDesktop .standbyPanel {display:grid;gap:8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .osDesktop .standbyPanel button {width:100%}
 .osDesktop .standbyPanel button[aria-pressed=true] {color:var(--focus);border-color:var(--focus)}
 .standbyPanel small {color:var(--color-muted);font-size:12px}
-@media(max-height:680px){
-  .osDesktop .firstRun {margin:0 auto}
-  .osDesktop .setupSteps button,.osDesktop .firstRun footer {padding:12px}
-  .osDesktop .firstRun header {margin-bottom:14px}
-  .osDesktop .firstRun footer {gap:8px;margin:12px 0}
-}

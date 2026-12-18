@@ -125,31 +125,3 @@
 .osDesktop .providerDialog .apiAlternative {margin:4px 0;color:var(--color-muted)}
 .osDesktop .providerDialog h2 {font-size:24px}
 .osDesktop main :is(input,textarea,select) {font-family:var(--font-sans)}
-
-.firstRun {max-width:740px;margin:clamp(0px,4vh,60px) auto 0}
-.firstRun header {text-align:center;margin-bottom:32px}
-.firstRun .sunrise {height:clamp(84px,16vh,155px);display:grid;place-items:center;position:relative;overflow:hidden;margin-bottom:8px}
-.sunrise:before {content:"";position:absolute;inset:0;background:radial-gradient(ellipse 61% 125% at 50% 176%,var(--color-canvas) 64%,#ff641922 69%,#ffbb72 70%,#ff6324 70.5%,#ff521644 73%,transparent 96%);mask-image:linear-gradient(90deg,transparent,#000 32%,#000 68%,transparent)}
-.sunrise img {width:clamp(52px,8vh,78px);z-index:1;transform:translateY(-22%)}
-.osDesktop .firstRun h1 {font-size:clamp(26px,3vw,38px);letter-spacing:-.045em}
-.firstRun p,.setupSteps small {color:var(--color-muted);display:block;font-size:13px;line-height:1.55;margin-top:4px}
-.firstRun header p {font-size:15px;margin-top:10px}
-.firstRun strong {font:680 16px var(--font-heading);letter-spacing:-.02em}
-.setupSteps {border-block:1px solid var(--color-line)}
-.setupSteps button,.firstRun footer {display:flex;text-align:left;align-items:center;width:100%;gap:18px;padding:19px 16px}
-.setupSteps button+button {border-top:1px solid var(--color-line)}
-.setupSteps button:hover {background:var(--color-surface)}
-.setupSteps svg {width:21px;flex:none;stroke-width:1.65}
-.setupSteps b {margin-left:auto;font-size:13px;font-weight:550;color:var(--color-sky-400);white-space:nowrap}
-.firstRun footer {margin-top:24px;background:var(--color-surface);border:1px solid var(--color-line);border-radius:16px;padding:22px;justify-content:space-between}
-.firstRun footer button {flex:none}
-.skipSetup {display:block;margin:18px auto;color:var(--color-muted);font-size:13px;padding:6px}
-.skipSetup:hover {color:var(--color-ink)}
-@media(max-height:740px) {
-  .firstRun {margin-top:0}
-  .firstRun header {margin-bottom:20px}
-  .firstRun .sunrise {height:80px}
-  .setupSteps button,.firstRun footer {padding:13px}
-  .firstRun footer,.skipSetup {margin-top:12px}
-}
-@media(max-width:810px){.firstRun footer {align-items:start;flex-direction:column}.setupSteps button{padding-inline:0;gap:10px}}
