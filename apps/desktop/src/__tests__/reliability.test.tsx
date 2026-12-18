@@ -61,3 +61,17 @@ describe("Voice model self-test and Home starters", () => {
     expect(await screen.findByText(/Speech model files repaired and verified/)).toBeTruthy();
   });
 });
+
+it("offers speech first and keeps the mode picker collapsed until requested", async () => {
+  render(<App/>);
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
+  const task = await screen.findByLabelText("Task");
+  expect(screen.getByRole("button",{name:"Speak"})).toBeTruthy();
+  expect(screen.queryByRole("button",{name:"Preview"})).toBeNull();
+  const picker = screen.getByLabelText("Control mode").closest("details");
+  expect(picker?.open).toBe(false);
+  fireEvent.click(picker!.querySelector("summary")!);
+  expect(picker?.open).toBe(true);
+  fireEvent.change(task,{target:{value:"Open Chrome"}});
+  expect(screen.getByRole("button",{name:"Preview"})).toBeTruthy();
+});

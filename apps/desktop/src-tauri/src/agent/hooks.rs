@@ -18,6 +18,7 @@ pub struct KillswitchState {
     pub armed: AtomicBool,
     pub killed: AtomicBool,
     pub user_interrupted: AtomicBool,
+    interrupt_source: std::sync::atomic::AtomicU8,
     live_active: AtomicBool,
     last_esc_ms: AtomicU64,
     motion_start_ms: AtomicU64,
@@ -31,6 +32,7 @@ impl KillswitchState {
             armed: AtomicBool::new(false),
             killed: AtomicBool::new(false),
             user_interrupted: AtomicBool::new(false),
+            interrupt_source: std::sync::atomic::AtomicU8::new(0),
             live_active: AtomicBool::new(false),
             last_esc_ms: AtomicU64::new(0),
             motion_start_ms: AtomicU64::new(0),
@@ -45,6 +47,7 @@ impl KillswitchState {
 
     pub fn arm_with_target(&self, watch_user_input: bool, waiting_for_focus: bool) {
         self.killed.store(false, Ordering::SeqCst);
+        self.interrupt_source.store(0, Ordering::SeqCst);
         self.user_interrupted.store(false, Ordering::SeqCst);
         self.last_mouse_x.store(i32::MIN, Ordering::SeqCst);
         self.last_mouse_y.store(i32::MIN, Ordering::SeqCst);
@@ -81,6 +84,7 @@ impl KillswitchState {
     }
 
     pub fn clear_pause(&self) {
+        self.interrupt_source.store(0, Ordering::SeqCst);
         self.user_interrupted.store(false, Ordering::SeqCst);
         self.last_mouse_x.store(i32::MIN, Ordering::SeqCst);
         self.last_mouse_y.store(i32::MIN, Ordering::SeqCst);
@@ -104,12 +108,27 @@ impl KillswitchState {
         }
     }
 
+    fn interrupt(&self, source: u8) {
+        // Preserve the first cause even when the user moves to Resume.
+        let _ = self.interrupt_source.compare_exchange(0, source, Ordering::SeqCst, Ordering::SeqCst);
+        self.user_interrupted.store(true, Ordering::SeqCst);
+    }
+
+    pub fn pause_reason(&self) -> &'static str {
+        match self.interrupt_source.load(Ordering::SeqCst) {
+            1 => "Paused after a click or scroll.",
+            2 => "Paused after pointer movement.",
+            3 => "Paused after a key press.",
+            _ => "Paused for your input.",
+        }
+    }
+
     fn record_physical_mouse(&self, x: i32, y: i32, is_click: bool) {
         if !self.armed.load(Ordering::Relaxed) {
             return;
         }
         if is_click {
-            self.user_interrupted.store(true, Ordering::SeqCst);
+            self.interrupt(1);
             return;
         }
         self.record_motion(x, y, now_ms(), false);
@@ -130,7 +149,7 @@ impl KillswitchState {
         let dx = x.abs_diff(px);
         let dy = y.abs_diff(py);
         if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) >= 36 * 36 {
-            self.user_interrupted.store(true, Ordering::SeqCst);
+            self.interrupt(2);
         }
     }
 }
@@ -183,7 +202,7 @@ mod win_hooks {
                         if info.vkCode == VK_ESCAPE.0 as u32 {
                             state.record_escape_press(now_ms());
                         } else if state.armed.load(Ordering::Relaxed) {
-                            state.user_interrupted.store(true, Ordering::SeqCst);
+                            state.interrupt(3);
                         }
                     }
                 }
@@ -309,6 +328,19 @@ mod tests {
         // Within 850ms -> kill!
         assert!(ks.record_escape_press(2400));
         assert!(ks.is_killed());
+    }
+
+    #[test]
+    fn pause_reason_is_stable_until_resume() {
+        let ks = KillswitchState::new();
+        ks.armed.store(true, Ordering::SeqCst);
+        ks.record_motion(0, 0, 1000, false);
+        ks.record_motion(90, 0, 1020, false);
+        ks.record_physical_mouse(90, 0, true);
+        assert_eq!(ks.pause_reason(), "Paused after pointer movement.");
+        ks.clear_pause();
+        ks.record_physical_mouse(90, 0, true);
+        assert_eq!(ks.pause_reason(), "Paused after a click or scroll.");
     }
 
     #[test]

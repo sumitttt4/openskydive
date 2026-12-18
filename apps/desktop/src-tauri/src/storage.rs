@@ -20,7 +20,7 @@ pub enum ShortcutTriggerMode {
 
 impl Default for ShortcutTriggerMode {
     fn default() -> Self {
-        Self::HoldToTalk
+        Self::PressToToggle
     }
 }
 
@@ -149,6 +149,7 @@ pub struct AgentRunRecord {
 pub struct AppSettings {
     pub shortcut: String,
     pub trigger_mode: ShortcutTriggerMode,
+    pub trigger_mode_chosen: bool,
     pub active_model_id: String,
     pub cleanup_mode: CleanupMode,
     pub input_device: String,
@@ -287,11 +288,22 @@ impl AppSettings {
     }
 }
 
+// Older builds always saved hold-to-talk and did not offer a choice in the dashboard.
+// Preserve explicit choices and existing paste-only dictation behavior.
+fn read_shortcut_preferences(json:&str)->Result<AppSettings>{
+    let mut settings:AppSettings=serde_json::from_str(json)?;
+    if !settings.trigger_mode_chosen && settings.agent.voice_to_agent {
+        settings.trigger_mode=ShortcutTriggerMode::PressToToggle;
+    }
+    Ok(settings)
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             shortcut: "Alt+Space".into(),
-            trigger_mode: ShortcutTriggerMode::HoldToTalk,
+            trigger_mode: ShortcutTriggerMode::PressToToggle,
+            trigger_mode_chosen: false,
             active_model_id: "parakeet-tdt-v3".into(),
             cleanup_mode: CleanupMode::Light,
             input_device: "default".into(),
@@ -511,10 +523,10 @@ impl Storage {
         let conn = self.conn.lock().unwrap();
         let Some(value) = Self::current(&conn)? else { return Ok(AppSettings::default()) };
         if let Some(blob) = value.strip_prefix("sealed-v1:") {
-            return Ok(serde_json::from_str(&crate::connections::unlock_settings(blob)?)?);
+            return read_shortcut_preferences(&crate::connections::unlock_settings(blob)?);
         }
         // Upgrade old plaintext rows under the same lock, only after protection succeeds.
-        let settings: AppSettings = serde_json::from_str(&value)?;
+        let settings = read_shortcut_preferences(&value)?;
         if !settings.agent.api_key.is_empty() || !settings.byok.api_key.is_empty() {
             conn.execute("UPDATE settings SET value=?1 WHERE key='app_settings' AND value=?2",
                 params![Self::encode(&settings)?, value])?;
@@ -971,6 +983,20 @@ mod tests {
         }
         .sanitized();
         assert_eq!(ok.accent_color, "#FF66AA");
+    }
+
+    #[test]
+    fn shortcut_migration_preserves_explicit_hold_and_paste() {
+        let mut s=AppSettings::default();
+        assert_eq!(s.trigger_mode,ShortcutTriggerMode::PressToToggle);
+        s.trigger_mode=ShortcutTriggerMode::HoldToTalk;
+        let read=|s:&AppSettings|read_shortcut_preferences(&serde_json::to_string(s).unwrap()).unwrap().trigger_mode;
+        assert_eq!(read(&s),ShortcutTriggerMode::PressToToggle);
+        s.agent.voice_to_agent=false;
+        assert_eq!(read(&s),ShortcutTriggerMode::HoldToTalk);
+        s.agent.voice_to_agent=true;
+        s.trigger_mode_chosen=true;
+        assert_eq!(read(&s),ShortcutTriggerMode::HoldToTalk);
     }
 
     #[test]

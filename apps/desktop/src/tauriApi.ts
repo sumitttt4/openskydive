@@ -41,7 +41,7 @@ export async function listenEvent<T>(
 
 let previewSettings: AppSettings = {
   shortcut: "Alt+Space",
-  triggerMode: "hold_to_talk",
+  triggerMode: "press_to_toggle",
   activeModelId: "parakeet-tdt-v3",
   cleanupMode: "light",
   inputDevice: "default",

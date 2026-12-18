@@ -412,22 +412,22 @@ export function SkydiveDashboard({
 
   const modeMeta: Record<AgentMode, { label: string; desc: string; icon: typeof AppWindow }> = {
     dry_run: {
-      label: "Preview",
+      label: "Preview only",
       desc: "Preview without clicking",
       icon: ScanEye,
     },
     guide: {
-      label: "Guide",
+      label: "Show me how",
       desc: "Get a hint, then act",
       icon: Compass,
     },
     drive: {
-      label: "Drive",
+      label: "Control desktop",
       desc: "Can click and type across apps.",
       icon: MousePointer2,
     },
     target_app: {
-      label: "Target App",
+      label: "Control one window",
       desc: "Input stops when you switch windows.",
       icon: AppWindow,
     },
@@ -578,9 +578,11 @@ export function SkydiveDashboard({
             <header>
               <div><time>{new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric"}).format(new Date())}</time>
               <h1 id="welcomeTitle">Welcome to OpenSkydive</h1></div>
+              <div className="flex flex-wrap items-center gap-2">
+              {ready && <button className="osAction" disabled={starting} onClick={recordDraft}><Mic size={16}/> Speak</button>}
               <button className="osAction" disabled={starting} onClick={()=>{setRevisit(false);persist({onboarded:true})}}>
                 {workspace.onboarded?"Back to Mission Control":demoMode?"Skip to Mission Control":"Finish setup"}
-              </button>
+              </button></div>
             </header>
             <section className="deskNext">
               <small>Up next</small>
@@ -636,7 +638,7 @@ export function SkydiveDashboard({
                   Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  Choose how much control to give OpenSkydive.
+                  {shortcutHelp} {settings.agent.voiceToAgent ? scoped?"Review before running.":"The shortcut starts the task." : "The shortcut pastes text."}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -668,11 +670,13 @@ export function SkydiveDashboard({
 
 
             {/* Mode Switcher */}
+            <details className="runSettings">
+              <summary><ModeIcon size={16} aria-hidden="true"/>{demoMode&&scoped?"Practice arrow keys":modeMeta[settings.agent.mode].label}<span>Customize</span></summary>
             <div className="controlChoice">
               <ModeIcon size={17} aria-hidden="true"/>
               <select aria-label="Control mode" value={settings.agent.mode}
                 disabled={isRunning||starting||liveActive||planning||listening||transcribing}
-                onChange={e=>saveAgentSettings({mode:e.target.value as AgentMode})}>
+                onChange={e=>{e.currentTarget.closest("details")?.removeAttribute("open");void saveAgentSettings({mode:e.target.value as AgentMode})}}>
                 <option value="dry_run">Preview only</option>
                 <option value="guide" disabled={demoMode}>Show me how</option>
                 <option value="target_app">{demoMode?"Practice arrow keys":"Control one window"}</option>
@@ -681,6 +685,7 @@ export function SkydiveDashboard({
               <span>{demoMode&&scoped?"Send arrow keys to the selected window.":modeMeta[settings.agent.mode].desc}</span>
             </div>
 
+            </details>
             {/* Both window modes use isolated capture. */}
             {scoped && <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider may receive this window’s contents. Changing focus stops input. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
             {scoped && (
@@ -750,37 +755,38 @@ export function SkydiveDashboard({
                 <button type="button" className="underline ml-2" onClick={()=>setFollowUp("")}>Remove</button>
               </div>}
               <div className="taskLine">
-                <input
+                {listening ? <ListeningMeter/> : <input
+                  disabled={transcribing||starting||isRunning}
                   type="text"
                   aria-label="Task" value={taskInput}
                   onChange={(e) => setTaskInput(e.target.value)}
-                  placeholder='What would you like to do?'
+                  placeholder={transcribing?"Transcribing…":"Speak or type a task…"}
                   className="flex-1 min-w-0 bg-transparent px-2 py-2 text-[14px] text-ink placeholder:text-faint focus:outline-none select-text"
-                />
+                />}
                 <button
                   type="button"
                   onClick={recordDraft}
                   disabled={liveActive || (!listening && (transcribing || starting || isRunning))}
                   aria-pressed={listening}
                   title="Record a draft for review"
-                  className="p-2.5 rounded-xl border border-line hover:bg-subtle text-muted hover:text-sky-400 transition-colors"
+                  className={!currentTask || listening ? "voicePrimary" : "rounded-xl border border-line hover:bg-subtle text-muted"}
                 >
                   {listening?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"Transcribing…":ready?"Speak":"Set up mic"}
                 </button>
-                <button
+                {currentTask && !listening && !transcribing && <button
                   type="submit"
                   disabled={(!localReminder&&settings.agent.modelSpec.startsWith("demo:")&&scoped) || liveActive || listening || transcribing || starting || isRunning || !currentTask || (teamMode && (planning || !!plan.length))}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-semibold px-4 py-2.5 text-[13px] transition-colors"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   {localReminder ? "Set local reminder" : teamMode ? planning?"Planning…":plan.length?"Plan ready":"Plan task" : settings.agent.mode === "dry_run" ? "Preview" : guide ? (background?"Get hint":"Show me") : "Run"}
-                </button>
+                </button>}
               </div>
 
               <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
                 <button type="button" className="replyToggle" aria-pressed={replies.enabled}
                   disabled={!replies.available&&!replies.enabled} onClick={()=>replies.toggle(!replies.enabled)}>
-                  {replies.available?replies.enabled?"Voice replies on":"Voice replies off":"No local voice"}
+                  {replies.available?replies.enabled?"Voice replies on":"Voice replies off":"Voice replies unavailable"}
                 </button>
                 {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
                   {[
@@ -808,12 +814,15 @@ export function SkydiveDashboard({
                   {/^(gemini:|acp:antigravity[/])/.test(settings.agent.modelSpec)&&<span className="truncate max-w-48 text-muted">{settings.agent.modelSpec.replace(/^(gemini:|acp:antigravity[/])/,"")}</span>}<ChevronDown size={13}/>
                 </button>
               </div>
-              <div className="flex flex-wrap gap-4 text-xs text-muted">
+              <details className="taskExtras">
+                <summary>Task options{attach&&!scoped?" · Screenshot enabled":""}{includeContext?" · Preferences included":""}</summary>
+                <div className="flex flex-wrap gap-4 text-xs text-muted">
                 <button type="button" className="text-sky-400 disabled:opacity-50" disabled={!taskInput.trim()}
                   onClick={() => saveTasks([taskInput.trim()])}>{workspace.saved.includes(taskInput.trim()) ? "Saved" : "Save workflow"}</button>
                 {!scoped && <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>}
                 {workspace.context.trim() && <label><input type="checkbox" checked={includeContext} onChange={e => setIncludeContext(e.target.checked)} /> Include preferences in this prompt and run history</label>}
               </div>
+              </details>
               {workspace.saved.includes(currentTask)&&<div className="mt-3 space-y-2 text-xs">
                 <label>Private workflow notes
                   <textarea aria-label="Private workflow notes" className="mt-1 w-full rounded-lg bg-subtle p-3 select-text"
@@ -835,7 +844,7 @@ export function SkydiveDashboard({
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Preview only. No clicks or typing." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Listening… Click Stop recording when finished. Esc cancels.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>
@@ -1110,6 +1119,17 @@ export function SkydiveDashboard({
               <p className="text-[13px] text-muted mt-0.5">
                 {ready?"Speech is ready.":localSpeech?.installed?"Speech engine missing. Check your installation.":"Download a speech model below and select Use."} {settings.byok.enabled?"Your speech provider receives microphone clips.":"Speech recognition runs locally."}
               </p>
+              <label className="triggerChoice">Shortcut behavior
+                <select value={settings.triggerMode} disabled={listening||transcribing||starting||isRunning||liveActive}
+                  onChange={async e=>{
+                    try {
+                      onSettingsChanged(await api.updateSettings({...settings,triggerMode:e.target.value as typeof settings.triggerMode,triggerModeChosen:true}))
+                    } catch(err){setErrorBanner(String(err))}
+                  }}>
+                  <option value="press_to_toggle">Tap to start and stop</option>
+                  <option value="hold_to_talk">Hold to talk</option>
+                </select>
+              </label>
               <p className="text-sm">{shortcutHelp} {settings.agent.voiceToAgent ? scoped?"Review the draft and select a target before running.":"The shortcut starts a task immediately in the selected mode. Use Speak in Mission Control to review first.":"The shortcut pastes dictation into the focused app."}</p>
               {workspace.onboarded && !setup && <button className="osLink" onClick={()=>setTab("console")}>Back to Mission Control</button>}
               <p className="text-xs">If no audio is detected, check Windows Settings → Privacy &amp; security → Microphone → Desktop app access.
@@ -1593,3 +1613,19 @@ export function SkydiveDashboard({
   );
 }
 
+
+function ListeningMeter(){
+  const [sample,setSample]=useState<import("../types").RmsPayload|null>(null);
+  useEffect(()=>{
+    let closed=false;
+    const off=listenEvent<import("../types").RmsPayload>("dictation://rms",value=>{
+      if(!closed)setSample(value);
+    }).catch(()=>undefined);
+    return ()=>{closed=true;void off.then(dispose=>dispose?.())};
+  },[]);
+  return <div className="micMeter">
+    <strong>Listening</strong>
+    <span aria-hidden="true">{sample?.bars.map((level,i)=><i key={i} style={{height:Math.max(3,Math.min(30,level*30))}}/>)}</span>
+    <time>{Math.floor((sample?.elapsedMs??0)/1000)}s</time>
+  </div>
+}

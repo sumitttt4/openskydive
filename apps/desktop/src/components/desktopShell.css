@@ -74,3 +74,18 @@
 .osDesktop .deskWindow main button[type=submit]:disabled{background:var(--color-subtle);color:var(--color-muted);opacity:1}
 .osDesktop .deskWindow .taskLine button[type=submit]:enabled{color:var(--accentText)}
 .osDesktop .deskWindow main .text-sky-400:not(.bg-sky-500){color:var(--focus)}
+
+.osDesktop .runSettings {padding:0;border:0;background:none}
+.osDesktop .runSettings summary,.triggerChoice,.micMeter,.micMeter span {display:flex;align-items:center;gap:10px}
+.osDesktop .runSettings summary {width:fit-content;cursor:pointer;min-height:36px;font-size:14px}
+.runSettings summary span {color:var(--accent);font-size:13px}
+.runSettings .controlChoice,.triggerChoice {margin-block:12px;flex-wrap:wrap}
+.osDesktop .deskWindow .taskLine .voicePrimary {background:var(--accent);color:var(--accentText);border-radius:10px;font-weight:650}
+.micMeter {flex:1;min-width:160px;height:44px;font-variant-numeric:tabular-nums}
+.micMeter span {gap:3px;overflow:hidden;color:var(--accent)}
+.micMeter i {background:currentColor;border-radius:3px;width:3px;flex-shrink:0}
+.osDesktop .taskComposer .taskExtras {background:none;padding:0;border:0;font-size:13px}
+.taskExtras[open]>div {margin-top:12px}
+@media (min-width:820px) {
+  .osDesktop .deskWindow .taskLine input {flex-basis:0}
+}

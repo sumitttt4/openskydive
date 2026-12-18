@@ -274,7 +274,7 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
             </div>
           )}
           <span className="font-mono-code text-[11px] tabular-nums shrink-0" style={{ color: muted }}>
-            {seconds}s
+            {message && ["Review","Tap again","Release"].includes(message) ? message+" · " : ""}{seconds}s
           </span>
         </>
       )}

@@ -687,7 +687,7 @@ async fn run_loop(
                     model_spec: req.provider.model_spec.clone(),
                     turn,
                     max_turns,
-                    message: "Paused for your input. Resume when ready, or press Esc twice to stop.".into(),
+                    message: format!("{} Resume when ready, or press Esc twice to stop.", runtime.killswitch.pause_reason()),
                     app_exe: last_app_exe.clone(),
                     is_elevated: false,
                     elapsed_ms: started.elapsed().as_millis() as u64,

@@ -48,6 +48,7 @@ export interface AgentSettings {
 export interface AppSettings {
   shortcut: string;
   triggerMode: ShortcutTriggerMode;
+  triggerModeChosen?: boolean;
   activeModelId: string;
   cleanupMode: CleanupMode;
   inputDevice: string;

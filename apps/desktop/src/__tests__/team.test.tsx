@@ -74,10 +74,11 @@ it("keeps Guide scoped to one chosen window without team execution or desktop at
   const run = vi.spyOn(api, "agentStartRun").mockResolvedValue("guide-run");
   render(<App/>);
   fireEvent.click(await screen.findByText("Finish setup"));
-  const show = await screen.findByText("Show me");
+  expect(screen.queryByText("Show me")).toBeNull();
   expect(screen.queryByText("Team mode off")).toBeNull();
   expect(screen.queryByText(/Save a local screenshot/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Task"), {target: {value: "Where is search?"}});
+  const show = await screen.findByText("Show me");
   fireEvent.click(show);
   expect(run).not.toHaveBeenCalled();
   await screen.findByText(/msedge.exe/i, {selector: "option"});

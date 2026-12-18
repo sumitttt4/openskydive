@@ -75,6 +75,7 @@ pub struct AppState {
     pub active_context: Mutex<Option<(ForegroundContext, bool)>>,
     pub shortcuts_paused: AtomicBool,
     pub is_listening: AtomicBool,
+    finishing_voice: AtomicBool,
     /// Last text we pasted, for the "paste last dictation" shortcut.
     pub last_text: Mutex<Option<String>>,
     /// What we last typed or pasted, where, and when: lets "scratch that" remove it.
@@ -110,6 +111,7 @@ impl AppState {
             active_context: Mutex::new(None),
             shortcuts_paused: AtomicBool::new(false),
             is_listening: AtomicBool::new(false),
+            finishing_voice: AtomicBool::new(false),
             last_text: Mutex::new(None),
             last_injected: Mutex::new(None),
             recent_issues: Mutex::new(std::collections::VecDeque::new()),
@@ -408,7 +410,9 @@ fn disarm_cancel_key(app: &AppHandle) {
 }
 
 fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), String> {
-    if app.state::<live::Live>().0.lock().unwrap().is_some() { return Ok(()); }
+    if state.finishing_voice.load(Ordering::SeqCst) || state.agent_runtime.running.load(Ordering::SeqCst) {
+        return Err("Finish or stop the current task before recording.".into());
+    }
     if app.state::<live::Live>().0.lock().map_err(|_|"Live session busy")?.is_some() {
         return Err("End Live before starting another recording.".into());
     }
@@ -452,7 +456,9 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         DictationStatusPayload {
             phase: "listening".into(),
             partial_text: String::new(),
-            message: None,
+            message: Some(if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
+                "Tap again"
+            } else { "Release" }.to_string()),
             app_exe: Some(fg_ctx.exe_name.clone()),
             style: Some(fg_ctx.style),
         },
@@ -464,12 +470,15 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
     let app_for_rms = app.clone();
-    let silence_ms = settings.silence_auto_stop_ms as u64;
+    // Only reviewable drafts get automatic endpoint detection by default.
+    let silence_ms = if draft && settings.silence_auto_stop_ms == 0 { 1600 } else { settings.silence_auto_stop_ms as u64 };
+    let tap_agent = !draft && settings.agent.voice_to_agent && settings.trigger_mode==ShortcutTriggerMode::PressToToggle;
     let max_ms = settings.max_recording_secs as u64 * 1000;
     let watch_release_vk = (!draft && settings.trigger_mode == ShortcutTriggerMode::HoldToTalk)
         .then(|| shortcut_primary_vk(&settings.shortcut))
         .flatten();
     let heard_voice = Arc::new(AtomicBool::new(false));
+    let voiced_frames = AtomicU64::new(0);
     let last_voice_ms = Arc::new(AtomicU64::new(0));
     let noise_floor_bits = Arc::new(AtomicU64::new((0.012f32).to_bits() as u64));
     let fired = Arc::new(AtomicBool::new(false));
@@ -484,16 +493,19 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         let floor = f32::from_bits(noise_floor_bits.load(Ordering::Relaxed) as u32);
         let speech_threshold = (floor * 2.4).clamp(0.024, 0.18).max(VOICE_LEVEL * 0.55);
         if rms_payload.rms >= speech_threshold {
-            heard_voice.store(true, Ordering::Relaxed);
+            if voiced_frames.fetch_add(1,Ordering::Relaxed)>=2 {
+                heard_voice.store(true, Ordering::Relaxed);
+            }
             last_voice_ms.store(elapsed, Ordering::Relaxed);
         } else {
+            voiced_frames.store(0, Ordering::Relaxed);
             // Smoothly adapt ambient floor on quiet frames (handles fans & mic gain differences).
             let updated = floor * 0.92 + rms_payload.rms * 0.08;
             noise_floor_bits.store(updated.to_bits() as u64, Ordering::Relaxed);
         }
         let released_missed = watch_release_vk
             .is_some_and(|vk| elapsed >= 600 && !is_vk_physically_down(vk));
-        let too_long = max_ms > 0 && elapsed >= max_ms;
+        let too_long = (max_ms > 0 && elapsed >= max_ms) || ((tap_agent || draft) && elapsed>=60000);
         let quiet = silence_ms > 0
             && heard_voice.load(Ordering::Relaxed)
             && elapsed.saturating_sub(last_voice_ms.load(Ordering::Relaxed)) >= silence_ms;
@@ -501,7 +513,10 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         if (too_long || quiet || released_missed) && !fired.swap(true, Ordering::SeqCst) {
             let still_current =
                 app_for_rms.state::<AppState>().capture_seq.load(Ordering::SeqCst) == seq;
-            if still_current {
+            if still_current && too_long && tap_agent {
+                // A forgotten toggle must not dispatch an unfinished command.
+                cancel_capture(app_for_rms.clone());
+            } else if still_current {
                 finish_capture_and_transcribe(app_for_rms.clone());
             }
         }
@@ -529,6 +544,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
 fn cancel_capture(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
+        if state.finishing_voice.swap(true, Ordering::SeqCst) { return; }
+        let _finishing = FinishingVoice(&state.finishing_voice);
         if !state.is_listening.swap(false, Ordering::SeqCst) {
             return;
         }
@@ -562,9 +579,16 @@ fn is_scratch_command(raw: &str) -> bool {
     )
 }
 
+struct FinishingVoice<'a>(&'a AtomicBool);
+impl Drop for FinishingVoice<'_> {
+    fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); }
+}
+
 fn finish_capture_and_transcribe(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
+        if state.finishing_voice.swap(true, Ordering::SeqCst) { return; }
+        let _finishing = FinishingVoice(&state.finishing_voice);
         if !state.is_listening.swap(false, Ordering::SeqCst) {
             return;
         }
@@ -621,7 +645,8 @@ fn finish_capture_and_transcribe(app: AppHandle) {
                 }
             },
             None => {
-                hide_capsule_delayed(app.clone(), 250);
+                emit_status(&app,error_status("Recording did not start. Try the microphone again."));
+                hide_capsule_delayed(app.clone(), 1500);
                 return;
             }
         };
@@ -651,8 +676,8 @@ fn finish_capture_and_transcribe(app: AppHandle) {
         };
 
         if raw_output.text.trim().is_empty() {
-            emit_status(&app, status("idle"));
-            hide_capsule_delayed(app.clone(), 200);
+            emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
+            hide_capsule_delayed(app.clone(), 1800);
             return;
         }
 
@@ -723,6 +748,7 @@ fn finish_capture_and_transcribe(app: AppHandle) {
         // Windows screen agent directly instead of pasting text into the foreground app.
         if settings.agent.voice_to_agent {
             let task_text = final_text.trim().to_string();
+            let _ = app.emit_to("main", "dictation://draft", task_text.as_str());
             emit_status(
                 &app,
                 DictationStatusPayload {
@@ -883,12 +909,20 @@ fn paste_last_dictation(app: AppHandle) {
     });
 }
 
+fn shortcut_edge(down: &AtomicBool, pressed: bool) -> bool {
+    down.swap(pressed, Ordering::SeqCst) != pressed
+}
+
 /// Registers the dictation shortcut and, if set, the "paste last dictation" shortcut.
 fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
-    gs.on_shortcut(shortcut_str, |app_handle, _shortcut, event| {
+    let down = AtomicBool::new(false);
+    gs.on_shortcut(shortcut_str, move |app_handle, _shortcut, event| {
+        // Ignore auto-repeat while the same physical press is held.
+        let pressed=event.state()==ShortcutState::Pressed;
+        if !shortcut_edge(&down, pressed) { return; }
         let state = app_handle.state::<AppState>();
         if state.shortcuts_paused.load(Ordering::SeqCst) {
             return;
@@ -902,7 +936,7 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
         match settings.trigger_mode {
             ShortcutTriggerMode::HoldToTalk => match event.state() {
                 ShortcutState::Pressed => {
-                    let _ = begin_capture(app_handle, &state, false);
+                    if let Err(message)=begin_capture(app_handle,&state,false){emit_status(app_handle,error_status(message));}
                 }
                 ShortcutState::Released => {
                     finish_capture_and_transcribe(app_handle.clone());
@@ -913,7 +947,7 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
                     if state.is_listening.load(Ordering::SeqCst) {
                         finish_capture_and_transcribe(app_handle.clone());
                     } else {
-                        let _ = begin_capture(app_handle, &state, false);
+                        if let Err(message)=begin_capture(app_handle,&state,false){emit_status(app_handle,error_status(message));}
                     }
                 }
             }
@@ -2252,6 +2286,16 @@ mod tests {
         assert!(validate_agent_request(&req).is_err());
         req.max_turns = Some(25);
         assert!(validate_agent_request(&req).is_err());
+    }
+
+    #[test]
+    fn held_shortcut_only_fires_once_per_press() {
+        let down = AtomicBool::new(false);
+        assert!(shortcut_edge(&down, true));
+        assert!(!shortcut_edge(&down, true));
+        assert!(shortcut_edge(&down, false));
+        assert!(!shortcut_edge(&down, false));
+        assert!(shortcut_edge(&down, true));
     }
 
     #[test]
