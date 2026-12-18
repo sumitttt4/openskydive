@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, Cpu, Eye, Hand, Keyboard, Mic, MousePointerClick, Shield } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Cpu, Eye, Hand, Keyboard, Mic, MousePointerClick, Shield } from "./icons";
 import "./onboarding.css";
 
 export type OnboardingStep = 0 | 1 | 2 | 3;
@@ -50,15 +50,16 @@ export function Onboarding(p: Props) {
       }}>
         <ArrowLeft size={15} /> Back
       </button>
-      <ol className="obSteps" aria-label="Setup progress">
-        {STEPS.map((label, i) => (
-          <li key={label} data-state={i + 1 < p.step ? "done" : i + 1 === p.step ? "current" : "next"}
-            aria-current={i + 1 === p.step ? "step" : undefined}>
-            <span>{i + 1 < p.step ? <Check size={12} /> : i + 1}</span>{label}
-          </li>
-        ))}
-      </ol>
+      <span className="obBrand" aria-hidden="true"><img src="/mark.svg" alt="" />OpenSkydive</span>
       <button type="button" className="obSkip" disabled={p.busy} onClick={p.skip}>{skipLabel}</button>
+    </div>
+  );
+  const progress = p.step > 0 && (
+    <div className="obProgress" role="group" aria-label={`Step ${p.step} of ${STEPS.length}: ${STEPS[p.step - 1]}`}>
+      <ol aria-hidden="true">
+        {STEPS.map((label, i) => <li key={label} data-state={i + 1 < p.step ? "done" : i + 1 === p.step ? "current" : "next"} />)}
+      </ol>
+      <span>Step {p.step} of {STEPS.length}</span>
     </div>
   );
 
@@ -105,6 +106,7 @@ export function Onboarding(p: Props) {
 
       {p.step === 1 && (
         <div className="obBody">
+          {progress}
           <h1 id="obTitle">Choose your AI</h1>
           <p className="obLead">OpenSkydive sends your request and screenshots of your screen to the AI you choose. You can change it later in Settings.</p>
           {!p.connecting && (
@@ -134,6 +136,7 @@ export function Onboarding(p: Props) {
 
       {p.step === 2 && (
         <div className="obBody">
+          {progress}
           <h1 id="obTitle">Turn on your voice</h1>
           <p className="obLead">{p.cloudSpeech
             ? "Your speech is sent to the transcription service you set up in Voice settings."
@@ -163,6 +166,7 @@ export function Onboarding(p: Props) {
 
       {p.step === 3 && (
         <div className="obBody">
+          {progress}
           <h1 id="obTitle">How should it start?</h1>
           <p className="obLead">You can change this for any task.</p>
           <div className="obChoices" role="radiogroup" aria-label="First run mode">

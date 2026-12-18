@@ -1,6 +1,6 @@
 import {goals,totals,type Stage,type Stats} from "../latency"
 import {useEffect,useRef,useState} from "react"
-import {Radio,Square} from "lucide-react"
+import {Radio,Square} from "./icons"
 import {LiveSession} from "../live"
 import {isTauriRuntime} from "../tauriApi"
 

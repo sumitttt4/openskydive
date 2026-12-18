@@ -1,4 +1,4 @@
-import { ArrowRight, Trash2 } from "lucide-react";
+import { ArrowRight, Trash2 } from "./icons";
 
 interface Props {
   steps:string[];
