@@ -3,6 +3,12 @@ import {isTauriRuntime} from "./tauriApi"
 import {useEffect, useRef, useState} from "react"
 import type {AgentStatusEvent} from "./types"
 
+/** The natural voice chosen on the Voice page, or null for the Windows voice. */
+export function replyVoice(): string|null {
+  const id=localStorage.getItem("os.replyVoice")
+  return id&&id.startsWith("voice-")?id:null
+}
+
 export function localVoice(voices: SpeechSynthesisVoice[], language: string) {
   const locale=language.toLowerCase()
   const local=voices.filter(v=>v.localService)
@@ -41,13 +47,14 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
   },[synth])
   function play(){
     if(busy||!completed||!message)return
-    const voice=synth&&localVoice(synth.getVoices(),navigator.language)
+    const natural=native?replyVoice():null
+    const voice=!natural&&synth&&localVoice(synth.getVoices(),navigator.language)
     stop()
     setError("")
     if(!voice){
       if(native){
         nativeActive.current=true
-        void invoke("speak_local_reply",{text:message.slice(0,500)}).catch(()=>{
+        void invoke("speak_local_reply",{text:message.slice(0,500),voice:natural}).catch(()=>{
           if(nativeActive.current)setError("Couldn’t play this reply. Check Windows speech voices and audio output.")
         })
       }

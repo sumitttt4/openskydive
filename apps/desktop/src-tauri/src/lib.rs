@@ -11,6 +11,7 @@ pub mod injector;
 pub mod meeting;
 pub mod sounds;
 mod local_reply;
+mod talk_voices;
 pub mod storage;
 pub mod transcribe;
 
@@ -1912,14 +1913,66 @@ async fn provider_catalog(provider: String, id: String) -> Result<Vec<connection
     connections::catalog(&provider, &id).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn speak_local_reply(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+fn speak_local_reply(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    text: String,
+    voice: Option<String>,
+) -> Result<(), String> {
     if window.label() != "main" || text.len() > 2048 || text.contains('\0') {
         return Err("Invalid speech request".into());
     }
     #[cfg(windows)]
-    return local_reply::speak(&text);
+    {
+        // Stop whichever voice is talking, then speak with the chosen one. A natural
+        // voice that cannot start falls back to the Windows voice.
+        let _ = local_reply::speak("");
+        talk_voices::stop_playback();
+        if let Some(id) = voice.filter(|id| talk_voices::is_voice_id(id)) {
+            if talk_voices::speak(&state.models_dir, state.runtimes_dir.get().map(|p| p.as_path()), &id, &text).is_ok() {
+                return Ok(());
+            }
+        }
+        local_reply::speak(&text)
+    }
     #[cfg(not(windows))]
-    Err("Windows speech unavailable".into())
+    {
+        let _ = (state, voice);
+        Err("Windows speech unavailable".into())
+    }
+}
+
+#[tauri::command]
+fn list_voices(app: AppHandle, state: State<'_, AppState>) -> Vec<talk_voices::VoiceInfo> {
+    if state.runtimes_dir.get().is_none() {
+        if let Ok(res) = app.path().resource_dir() {
+            let _ = state.runtimes_dir.set(res.join("runtimes"));
+        }
+    }
+    talk_voices::catalog(&state.models_dir, state.runtimes_dir.get().map(|p| p.as_path()))
+}
+
+#[tauri::command]
+async fn download_voice(app: AppHandle, state: State<'_, AppState>, voice_id: String) -> Result<Vec<talk_voices::VoiceInfo>, String> {
+    let _guard = MODEL_WRITE.try_lock().map_err(|_| "Another download is in progress. Try again shortly.")?;
+    let descriptor = talk_voices::descriptor(&voice_id).ok_or_else(|| format!("Unknown voice: {voice_id}"))?;
+    state.model_download_cancel.store(false, Ordering::SeqCst);
+    let app_emit = app.clone();
+    download_model_file(&state.models_dir, &descriptor, &state.model_download_cancel, move |ev| {
+        let _ = app_emit.emit("models://download-progress", ev);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(talk_voices::catalog(&state.models_dir, state.runtimes_dir.get().map(|p| p.as_path())))
+}
+
+#[tauri::command]
+fn delete_voice(state: State<'_, AppState>, voice_id: String) -> Result<Vec<talk_voices::VoiceInfo>, String> {
+    let _guard = MODEL_WRITE.try_lock().map_err(|_| "Another download is in progress. Try again shortly.")?;
+    #[cfg(windows)]
+    talk_voices::stop_playback();
+    talk_voices::delete(&state.models_dir, &voice_id);
+    Ok(talk_voices::catalog(&state.models_dir, state.runtimes_dir.get().map(|p| p.as_path())))
 }
 
 #[tauri::command]
@@ -2206,6 +2259,9 @@ pub fn run() {
             provider_catalog,
             gemini_key_page,
             speak_local_reply,
+            list_voices,
+            download_voice,
+            delete_voice,
             chatgpt_usage,
             agent_test_provider,
             agent_list_runs,

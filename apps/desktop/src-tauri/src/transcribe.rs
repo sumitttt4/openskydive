@@ -542,7 +542,9 @@ const PARAKEET_V3_BASE: &str =
 /// Parakeet is a 4-file transducer (encoder/decoder/joiner/tokens); previously only the encoder
 /// was downloaded (and from the v2 repo), so the model could never actually load.
 pub fn model_artifacts(descriptor: &ModelDescriptor) -> Vec<(String, String)> {
-    if descriptor.id == "parakeet-tdt-v3" {
+    if crate::talk_voices::is_voice_id(&descriptor.id) {
+        crate::talk_voices::artifacts(&descriptor.id)
+    } else if descriptor.id == "parakeet-tdt-v3" {
         ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
             .iter()
             .map(|f| (format!("parakeet-tdt-v3/{f}"), format!("{PARAKEET_V3_BASE}/{f}")))
@@ -931,7 +933,10 @@ where
             status: "validating".into(),
         });
         let digest = format!("{:x}", hasher.finalize());
-        let expected_hash = if artifacts.len() == 1 {
+        // The descriptor's hash belongs to its one model file: the only file, or the
+        // only .onnx among a voice's model and tokens.
+        let onnx_count = artifacts.iter().filter(|(r, _)| r.ends_with(".onnx")).count();
+        let expected_hash = if artifacts.len() == 1 || (onnx_count == 1 && rel.ends_with(".onnx")) {
             descriptor.expected_sha256.as_deref()
         } else {
             None
