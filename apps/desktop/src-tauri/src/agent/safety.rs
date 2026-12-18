@@ -223,6 +223,15 @@ pub fn evaluate_command(
     }
 }
 
+/// True when a pointer command lands on a control Windows can name, so a plan that was
+/// made without seeing the screen still points at something real.
+pub fn target_is_known_control(cmd: &AgentCommand, insp: &WindowInspection) -> bool {
+    match cmd.target_point() {
+        Some((x, y)) => nearest_uia_element(insp, x as i32, y as i32).is_some_and(|el| !el.name.trim().is_empty()),
+        None => false,
+    }
+}
+
 fn nearest_uia_element<'a>(
     insp: &'a WindowInspection,
     norm_x: i32,
@@ -244,11 +253,14 @@ fn nearest_uia_element<'a>(
         .map(|(_, el)| el)
 }
 
+/// Typing is not the irreversible step: clicking Send, Post or Pay is, and that click
+/// is confirmed on its own. So everyday words in a message ("post", "order", "send")
+/// score below the default threshold. A stricter threshold in Safety still asks.
 fn local_text_risk(text: &str) -> f32 {
     if RISKY_WORDS_RE.is_match(text) {
-        0.8
+        0.5
     } else if MILD_WORDS_RE.is_match(text) {
-        0.35
+        0.3
     } else {
         0.1
     }
@@ -261,6 +273,8 @@ fn is_confirm_combo(set: &HashSet<&str>) -> bool {
         &["ctrl", "alt", "delete"],
         &["ctrl", "shift", "q"],
         &["win", "x"],
+        // Sends or posts in many apps (mail, chat, social composers).
+        &["ctrl", "enter"],
     ];
     combos
         .iter()
@@ -419,6 +433,21 @@ mod tests {
             &cfg,
         );
         assert_eq!(nav.action, SafetyAction::Allow);
+    }
+
+    #[test]
+    fn typing_a_post_does_not_ask_but_a_strict_threshold_does() {
+        let cmd = AgentCommand::TypeText { text: "Post this update and send it to the team".into() };
+        let default_cfg = SafetyConfig::default();
+        assert_eq!(evaluate_command(&cmd, None, &default_cfg).action, SafetyAction::Allow);
+        let strict = SafetyConfig { confirm_threshold: 0.45, ..SafetyConfig::default() };
+        assert_eq!(evaluate_command(&cmd, None, &strict).action, SafetyAction::Confirm);
+    }
+
+    #[test]
+    fn ctrl_enter_needs_approval() {
+        let cmd = AgentCommand::Press { keys: vec!["ctrl".into(), "enter".into()] };
+        assert_eq!(evaluate_command(&cmd, None, &SafetyConfig::default()).action, SafetyAction::Confirm);
     }
 
     #[test]
