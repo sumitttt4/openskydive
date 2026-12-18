@@ -13,7 +13,7 @@ async function setup(modelSpec="opencode:opencode/model-free"){
   const plan=vi.spyOn(api,"teamPlan").mockResolvedValue(["Find draft","Send draft"]);
   const run=vi.spyOn(api,"agentStartRun").mockResolvedValue("team-run");
   render(<App/>);
-  fireEvent.click(await screen.findByText("Finish setup"));
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
   fireEvent.click(await screen.findByText("Team mode off"));
   fireEvent.change(screen.getByLabelText("Task"),{target:{value:"Find the draft"}});
   await screen.findByText(/msedge.exe/i,{selector:"option"});
@@ -73,7 +73,7 @@ it("keeps Guide scoped to one chosen window without team execution or desktop at
   });
   const run = vi.spyOn(api, "agentStartRun").mockResolvedValue("guide-run");
   render(<App/>);
-  fireEvent.click(await screen.findByText("Finish setup"));
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
   expect(screen.queryByText("Show me")).toBeNull();
   expect(screen.queryByText("Team mode off")).toBeNull();
   expect(screen.queryByText(/Save a local screenshot/)).toBeNull();
@@ -96,7 +96,7 @@ it("ties a background hint to the selected Guide process and clears it on target
   }})
   const run=vi.spyOn(api,"agentStartRun").mockResolvedValue("hint")
   render(<App/>)
-  fireEvent.click(await screen.findByText("Finish setup"));
+  fireEvent.click(await screen.findByText("Skip to Mission Control"));
   await screen.findByText(/msedge.exe/i,{selector:"option"})
   const target=screen.getByLabelText("Target window")
   fireEvent.change(target,{target:{value:"1001"}})

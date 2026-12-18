@@ -85,7 +85,8 @@ it("keeps first launch separate from task execution and remembers an explicit st
   expect(screen.queryByText("demo:scripted")).toBeNull();
   expect(screen.queryByText("Killswitch")).toBeNull();
   fireEvent.click(screen.getByText("Choose your AI"));
-  fireEvent.click(await screen.findByText("Back to setup"));
+  expect(await screen.findByRole("heading",{name:"Choose your AI"})).toBeTruthy();
+  fireEvent.click(screen.getByText("Back"));
   fireEvent.click(screen.getByLabelText("Show Welcome on startup"));
   fireEvent.click(await screen.findByText("Skip to Mission Control"));
   await screen.findByLabelText("Task");
@@ -144,4 +145,18 @@ it("navigates the desktop shell with back, forward and Ask",async()=>{
   expect(screen.getByLabelText("Task")).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Ask"}));
   expect(screen.getByRole("navigation").querySelector('[aria-current]')?.textContent).toBe("Assistant");
+});
+
+it("walks first-run setup in place and starts in the chosen mode",async()=>{
+  render(<App/>);
+  fireEvent.click(await screen.findByText("Choose your AI"));
+  fireEvent.click(screen.getByRole("button",{name:/Continue with the demo/}));
+  expect(screen.getByRole("heading",{name:"Turn on your voice"})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:/^Continue/}));
+  expect(screen.getByRole("heading",{name:"How should it start?"})).toBeTruthy();
+  // The offline demo cannot act on the desktop.
+  expect((screen.getByRole("radio",{name:/Do it for me/}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:/Start using OpenSkydive/}));
+  expect(await screen.findByLabelText("Task")).toBeTruthy();
+  expect((screen.getByLabelText("Control mode") as HTMLSelectElement).value).toBe("dry_run");
 });
