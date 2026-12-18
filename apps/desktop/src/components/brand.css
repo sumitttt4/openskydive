@@ -1,0 +1,116 @@
+/*
+ * OpenSkydive brand and design system. Loaded last, so it is the source of truth
+ * for the desktop window. Calm neutral surfaces (after Dayspace), one sunrise
+ * accent from the logo (after Freefall), one typeface, a 4px spacing grid.
+ *
+ *  Type       Inter Variable for everything, Geist Mono only for keys and codes.
+ *             12 caption · 13 body · 14 emphasis · 15 card title · 22 page title · 32 hero
+ *  Spacing    4 · 8 · 12 · 16 · 20 · 24 · 32 · 48
+ *  Radius     8 controls · 12 cards · 16 window · 999 pills
+ *  Color      ink fills primary buttons; sunrise marks brand moments only:
+ *             focus, the current page, progress, toggles and live state.
+ */
+.osDesktop,.osDesktop:has(.deskWindow){
+  --font-sans:"Inter Variable","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-heading:var(--font-sans);
+  --font-serif:var(--font-sans);
+  --font-mono:"Geist Mono",ui-monospace,Consolas,monospace;
+  --brand:#ff6a2b;--brand-strong:#e8520f;--brand-soft:#fff1ea;
+  --ease-out:cubic-bezier(.23,1,.32,1);
+  --r-control:8px;--r-card:12px;--r-window:16px;
+  --paper:#f4f4f5;--color-canvas:#fff;--color-surface:#fff;--color-subtle:#f4f4f5;
+  --color-line:#e7e7ea;--color-line-strong:#d4d4d8;
+  --color-ink:#18181b;--color-ink-soft:#3f3f46;--color-muted:#61616b;--color-faint:#7c7c86;
+  --accent:#18181b;--accentText:#fff;--focus:var(--brand);
+  --color-sky-400:var(--brand-strong);--color-sky-500:var(--brand);
+  --desk-shadow:0 1px 2px #0000000a,0 0 0 1px #0000000a;
+  font:13px/1.5 var(--font-sans);
+  letter-spacing:-.003em;
+  font-feature-settings:"cv11","ss01";
+}
+.dark .osDesktop,.dark .osDesktop:has(.deskWindow){
+  --brand:#ff7a3d;--brand-strong:#ff8a52;--brand-soft:#2a1409;
+  --paper:#0f0f11;--color-canvas:#09090b;--color-surface:#121215;--color-subtle:#1b1b1f;
+  --color-line:#25252a;--color-line-strong:#36363d;
+  --color-ink:#f4f4f5;--color-ink-soft:#d4d4d8;--color-muted:#a1a1aa;--color-faint:#8b8b94;
+  --accent:#f4f4f5;--accentText:#09090b;
+  --desk-shadow:0 0 0 1px #ffffff0a;
+}
+
+/* Shell */
+.osDesktop:has(.deskWindow){background:var(--paper);padding:8px;gap:8px}
+.osDesktop>aside:first-child{font-family:var(--font-sans);padding:0 6px;gap:12px}
+.deskBrand{height:44px;margin:0 4px;font-size:14px;font-weight:620;letter-spacing:-.02em}
+.deskBrand img{width:20px;height:20px}
+.deskGroup{padding:16px 8px 6px;font-size:11px;font-weight:550;letter-spacing:.04em;color:var(--color-faint)}
+.osDesktop aside nav button{min-height:32px;padding:6px 10px;gap:10px;font-size:13px;font-weight:500;color:var(--color-muted);border-radius:var(--r-control);transition:background-color .15s,color .15s}
+.osDesktop aside nav button svg{width:18px;height:18px}
+.osDesktop aside nav button[aria-current]{background:var(--color-canvas);color:var(--color-ink);box-shadow:var(--desk-shadow)}
+.osDesktop aside nav button[aria-current] svg{color:var(--brand)}
+.deskAccount{border-radius:var(--r-control);border-top:0;padding:10px 8px}
+.deskAccount>span:first-child{background:var(--brand-soft);color:var(--brand-strong);border-radius:9px}
+.deskWindow{border:0;border-radius:var(--r-window);box-shadow:var(--desk-shadow)}
+.deskTools{height:52px;padding:0 16px;gap:10px;font-family:var(--font-sans)}
+.deskBadge{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--color-subtle);color:var(--color-muted);border-radius:999px;padding:3px 10px 3px 8px;font-size:11.5px;font-weight:500;letter-spacing:0;text-transform:none}
+.deskBadge:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--brand)}
+
+/* Page frame: one width, one header rhythm for every page */
+.osDesktop .deskWindow main{padding:32px clamp(20px,4vw,48px) 56px;font-size:13px}
+.osDesktop main>div:not([hidden]){max-width:860px}
+.osDesktop .providerPage{max-width:none}
+.osDesktop .deskWindow main :is(h1,h2,h3,.font-display){font-family:var(--font-sans);letter-spacing:-.02em}
+.osDesktop .deskWindow main h1,.osDesktop .providerPage h1{font-size:22px;line-height:1.3;font-weight:620;margin:0}
+.osDesktop .deskWindow main h1+p,.osDesktop .providerPage h1+p{margin-top:4px;font-size:13px;color:var(--color-muted)}
+.osDesktop .deskWindow main h2,.osDesktop .deskWindow main .text-xl{font-size:15px;font-weight:600;line-height:1.4}
+.osDesktop .deskWindow main .text-lg{font-size:15px;font-weight:600}
+.osDesktop .eyeline,.osDesktop .moreTools{font:550 11px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--color-faint)}
+
+/* Cards */
+.osDesktop .deskWindow main :is(.rounded-2xl,.pBox,.deskList,.deskNext){border-radius:var(--r-card);border-color:var(--color-line);background:var(--color-surface)}
+.osDesktop .deskWindow main .rounded-xl{border-radius:10px;border-color:var(--color-line)}
+.osDesktop .deskWindow main .rounded-2xl.p-5,.osDesktop .deskWindow main .rounded-2xl.p-6{padding:20px}
+
+/* Buttons: primary (ink), secondary (outlined), text links */
+.osDesktop :is(.osAction,.osLink){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 14px;border-radius:var(--r-control);font-size:13px;font-weight:550;line-height:1;white-space:nowrap;transition:background-color .15s,opacity .15s,transform .16s var(--ease-out)}
+.osDesktop .osAction{background:var(--accent);color:var(--accentText);border:1px solid transparent}
+.osDesktop .osLink{background:var(--color-canvas);color:var(--color-ink);border:1px solid var(--color-line-strong)}
+.osDesktop .osAction:hover:not(:disabled){opacity:.86;filter:none}
+.osDesktop .osLink:hover:not(:disabled){background:var(--color-subtle);filter:none}
+.osDesktop :is(.osAction,.osLink,.obPrimary,.obGhost,.taskStop,.taskResume):active:not(:disabled){transform:scale(.97)}
+.osDesktop .deskTools .deskAsk{height:30px;border-radius:var(--r-control);font-weight:550}
+
+/* Form controls */
+.osDesktop .deskWindow main :is(input[type=text],input[type=search],input[type=url],input[type=password],input[type=datetime-local],input:not([type]),select,textarea){border-radius:var(--r-control);border-color:var(--color-line-strong);font-size:13px}
+.osDesktop .deskWindow main :is(input,select,textarea):focus-visible{outline:2px solid color-mix(in srgb,var(--brand) 60%,transparent);outline-offset:1px}
+.osDesktop :is(input[type=checkbox],input[type=radio],input[type=range]){accent-color:var(--brand)}
+.osDesktop :focus-visible{outline-color:var(--brand)}
+.osDesktop kbd{font-family:var(--font-mono)}
+
+/* Safety cards */
+.safetyCards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.safetyCards>div{display:grid;gap:6px;align-content:start;padding:16px;border:1px solid var(--color-line);border-radius:var(--r-card);background:var(--color-surface)}
+.safetyCards svg{color:var(--brand);margin-bottom:6px}
+.safetyCards strong{font-size:14px;font-weight:600}
+.safetyCards p{font-size:12.5px;line-height:1.5;color:var(--color-muted)}
+@media(max-width:860px){.safetyCards{grid-template-columns:1fr}}
+
+/* Run History tags */
+.runTag{border-radius:999px;padding:2px 8px;font-size:11px;font-weight:550;background:var(--color-subtle);color:var(--color-muted);text-transform:capitalize}
+.runTag[data-status=completed]{background:color-mix(in srgb,var(--color-success) 14%,transparent);color:var(--color-success)}
+.runTag:is([data-status=failed],[data-status=error],[data-status=killed]){background:var(--color-danger-bg);color:var(--color-danger)}
+
+/* Onboarding uses the same accent */
+.onboarding{--ob-accent:var(--brand)}
+
+@media (prefers-reduced-motion:reduce){
+  .osDesktop *{transition-duration:0s!important}
+}
+
+/* Setup keeps its larger display titles */
+.osDesktop .deskWindow main .onboarding h1{font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.03em}
+.osDesktop .deskWindow main .onboarding .obHero h1{font-size:clamp(30px,3.4vw,40px);letter-spacing:-.04em}
+.osDesktop .deskWindow main .onboarding h1+p{font-size:14px}
+.osDesktop .deskWindow main .onboarding .obHero h1+p{font-size:15px}
+/* Providers sits at the same width as every other page */
+.osDesktop .providerPage{max-width:860px;margin-inline:auto}
+.osDesktop .authCard .pLine{justify-content:flex-start;gap:8px}

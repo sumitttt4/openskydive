@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react"
-import {Activity, CheckCircle2, CircleAlert, Copy, Mic, Monitor, Cpu, Radio} from "lucide-react"
+import {Activity, CheckCircle2, CircleAlert, Copy, Mic, Monitor, Cpu, Radio} from "./icons"
 import {api,isTauriRuntime,listenEvent} from "../tauriApi"
 import {goals,totals,type Stats,type Stage} from "../latency"
 import type {AppSettings, ModelDescriptor, PerformanceMetrics, RmsPayload} from "../types"

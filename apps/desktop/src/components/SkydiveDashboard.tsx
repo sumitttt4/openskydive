@@ -31,7 +31,11 @@ import {
   Moon,
   Trash2,
   XCircle,
-} from "lucide-react";
+  Keyboard, Hand, Eye,
+} from "./icons";
+
+/** Plain names for the run modes stored in history. */
+const MODE_NAMES = {dry_run:"Preview",guide:"Guide",target_app:"One window",drive:"Drive"} as const;
 import templates from "../templates.json";
 import { api, listenEvent, isTauriRuntime } from "../tauriApi";
 import type {
@@ -56,6 +60,7 @@ import "./providers.css";
 import "./pickers.css";
 import "./workspace.css";
 import "./desktopShell.css";
+import "./brand.css";
 
 interface Props {
   settings: AppSettings;
@@ -1366,28 +1371,14 @@ export function SkydiveDashboard({
               <button type="button" className="osLink" onClick={()=>setTab("history")}>Review Run History</button>
             </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="rounded-xl border border-line bg-surface p-4">
-                <div className="text-[11px] font-mono text-emerald-400 uppercase">Active Hook</div>
-                <div className="text-[14px] font-semibold mt-1">Double-Esc Killswitch</div>
-                <p className="text-[11px] text-muted mt-1">
-                  Win32 WH_KEYBOARD_LL detects two Esc presses within 850ms globally and halts immediately.
-                </p>
-              </div>
-              <div className="rounded-xl border border-line bg-surface p-4">
-                <div className="text-[11px] font-mono text-sky-400 uppercase">Active Hook</div>
-                <div className="text-[14px] font-semibold mt-1">Auto-Pause on Touch</div>
-                <p className="text-[11px] text-muted mt-1">
-                  Physical mouse or keyboard input pauses Drive mode while ignoring OpenSkydive's own injected events.
-                </p>
-              </div>
-              <div className="rounded-xl border border-line bg-surface p-4">
-                <div className="text-[11px] font-mono text-violet-400 uppercase">Capture Shield</div>
-                <div className="text-[14px] font-semibold mt-1">Hide overlays from capture</div>
-                <p className="text-[11px] text-muted mt-1">
-                  OpenSkydive's overlays are excluded from screenshots, and UIA password values are never read.
-                </p>
-              </div>
+            <div className="safetyCards">
+              {([
+                [Keyboard,"Double-Esc Killswitch","Press Esc twice quickly, anywhere, to stop a task at once."],
+                [Hand,"Auto-Pause on Touch","Move the mouse or type and Drive pauses. Resume from the pill."],
+                [Eye,"Hide overlays from capture","Overlays never appear in screenshots, and password fields are never read."],
+              ] as const).map(([Icon,title,body])=>(
+                <div key={title}><Icon size={20}/><strong>{title}</strong><p>{body}</p></div>
+              ))}
             </div>
 
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
@@ -1529,12 +1520,8 @@ export function SkydiveDashboard({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[13px] font-semibold">{r.task}</span>
-                        <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
-                          {r.mode}
-                        </span>
-                        <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                          {r.status}
-                        </span>
+                        <span className="runTag">{MODE_NAMES[r.mode as keyof typeof MODE_NAMES]??r.mode}</span>
+                        <span className="runTag" data-status={r.status}>{r.status.replace(/_/g," ")}</span>
                       </div>
                       <p className="text-[12px] text-muted mt-1">{r.summary}</p>
                       {r.summary && <button className="osLink" disabled={isRunning||starting} onClick={()=>{

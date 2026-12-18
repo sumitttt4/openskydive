@@ -1,8 +1,8 @@
 import { providerProblem } from "./providerFeedback";
-import { AlertCircle, CheckCircle2, Info } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info } from "./icons";
 
 import { useState, useEffect, useRef } from "react";
-import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, MessageCircle, Terminal, AudioLines, Unplug, X } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, MessageCircle, Terminal, AudioLines, Unplug, X } from "./icons";
 import { api, isTauriRuntime } from "../tauriApi";
 import type { ProviderConfig } from "../types";
 
