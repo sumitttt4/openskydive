@@ -26,3 +26,10 @@
 @keyframes orbSpin{to{transform:rotate(360deg)}}
 @keyframes orbPulse{50%{transform:scale(1.08);box-shadow:0 0 20px #4aa8ffb0}}
 @media(prefers-reduced-motion:reduce){.taskOrb{animation:none!important}}
+/* Voice states reuse the task pill. */
+.taskOrb-idle{animation:orbBreathe 3.2s ease-in-out infinite;opacity:.9}
+.taskOrb-listening{animation:none;transition:transform 90ms linear;
+  background:radial-gradient(circle at 35% 30%,#e3f6ff 0 12%,#7fd0ff 38%,#2a7bff 70%,#173f9c);box-shadow:0 0 18px #4aa8ffa0}
+.taskKeys{flex:none;font-family:var(--font-mono);font-size:10.5px;padding:3px 7px;border-radius:6px;background:#ffffff1a;margin-right:6px}
+.taskPill-light .taskKeys{background:#0000000f}
+.taskPill-notch{border:0;border-radius:0 0 22px 22px;padding:0 18px 0 12px}
