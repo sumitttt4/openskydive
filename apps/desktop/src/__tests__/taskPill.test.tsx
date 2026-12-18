@@ -34,3 +34,11 @@ describe("task pill", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 });
+
+describe("listening pill", () => {
+  it("shows the newest words of a long transcript", async () => {
+    const { latestWords } = await import("../components/Capsule");
+    expect(latestWords("open notepad")).toBe("open notepad");
+    expect(latestWords("open notepad and write a shopping list with eggs and milk")).toBe("…a shopping list with eggs and milk");
+  });
+});
