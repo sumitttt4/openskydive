@@ -42,3 +42,6 @@ apps/desktop/src-tauri/gen/
 # Speech runtimes fetched at build time
 apps/desktop/src-tauri/runtimes/*
 !apps/desktop/src-tauri/runtimes/README.md
+
+# Launch picture renders
+marketing/launch/out-*.png

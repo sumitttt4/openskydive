@@ -47,6 +47,8 @@ jobs:
         shell: bash
         run: |
           test -f sherpa-onnx/sherpa-onnx-offline.exe
+          test -f sherpa-onnx/sherpa-onnx-offline-tts.exe
+          test -f sherpa-onnx/espeak-ng-data/phontab
           test -f whisper/whisper-cli.exe
 
       - name: Check desktop and native code

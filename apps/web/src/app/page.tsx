@@ -38,11 +38,11 @@ export default function Home() {
         </div>
       </section>
       <section className="previewNews">
-        <div><small>Windows · 0.3 testing preview</small>
-          <h2>“Hey Skydive, remind me in five minutes to stretch.”</h2>
-          <p>Draft tasks by voice, set local reminders and review up to three AI plans side by side. Add Windows Hello when approving flagged actions.</p>
+        <div><small>Windows · 0.4</small>
+          <h2>“Post this on X.” Done, without asking twice.</h2>
+          <p>Say the action once and OpenSkydive presses that button. Faster typing, approvals in the pill and free natural voices that run on your PC.</p>
         </div>
-        <a href="/windows-03">Explore the preview →</a>
+        <a href="/windows-04">See what’s new →</a>
       </section>
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>

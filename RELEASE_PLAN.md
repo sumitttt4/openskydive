@@ -55,6 +55,12 @@ Use the runtime preparation steps in [.github/workflows/ci.yml](.github/workflow
 - [ ] For community submissions, propose a plain-language task in [workflows.ts](apps/desktop/src/workflows.ts) through a pull request. Include a safe test fixture and expected result. Review for secrets and hidden instructions. A hosted public catalog, moderation and search remain future work.
 - [ ] Save a preference, restart and verify that it is included only when explicitly checked. Check the request and local history for the selected run. Clear it and confirm future requests omit it. Clear prior history separately. No automatic cross-session conversation recall is enabled.
 
-## 6. Release decision
+## 6. 0.4 additions · P0
+
+- [ ] Run every check in [WINDOWS-04.md](WINDOWS-04.md) on the candidate installer, including "say it once", money and delete prompts, and voice download, playback and fallback.
+- [ ] After the release workflow publishes `v0.4.0`, update the pinned tag, file names and SHA-256 values in `worker/index.ts` so the download button serves 0.4.0. Until then it serves the verified 0.3.0 build.
+- [ ] Post the launch pictures from [marketing/launch](marketing/launch/README.md) only after the installer is live.
+
+## 7. Release decision
 
 Record the tested commit, Windows build, model ID, installer checksum, test results and clip location. Hold the release for any unexpected input, wrong destination, credential crossover, missing stop control, broken installer or false success. Once reviewed, merge through the normal repository process. Publish a versioned installer only after release approval. If a regression appears, withdraw the affected download and restore the previous verified version.

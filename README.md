@@ -1,6 +1,6 @@
 # OpenSkydive for Windows
 
-[0.3 test guide](WINDOWS-03.md) · [Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
+[0.4 test guide](WINDOWS-04.md) · [Changelog](CHANGELOG.md) · [0.3 test guide](WINDOWS-03.md) · [Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
 
 Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
 
@@ -25,8 +25,17 @@ Speak or type what you want on Windows. OpenSkydive streams your screen and Wind
 - **Safety First**:
   - **Dry-Run by default**: plans steps and renders the live animated Stage overlay without injecting any mouse or keyboard events.
   - **Drive Mode & Target-App Mode**: live Windows `SendInput` execution or window-scoped capture.
-  - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`).
+  - **Windows Safety Gate**: hard-blocks destructive PowerShell/CMD payloads (`Remove-Item -Recurse -Force`, `rd /s /q`, `format`, `diskpart`, `reg delete`, `irm ... | iex`), requires confirmation for `Alt+F4`, `Shift+Delete`, sensitive apps (`powershell.exe`, `cmd.exe`, password managers), and risky UIA buttons (`Send`, `Delete`, `Buy`, `Pay`). A Post, Send, Reply or Share button the request itself names is allowed once per run; money, delete and account actions always ask.
   - **Emergency stop**: dedicated `WH_KEYBOARD_LL` + `WH_MOUSE_LL` hook thread. Press **`Esc` twice** within 850ms to request a stop. Move your mouse or press a key to auto-pause Drive mode.
+
+## What's new in 0.4
+
+- **Say it once**: "post this on X" or "send it" counts as approval for that one Post or Send click. Money, deletes and account changes always ask.
+- **Approvals in the task pill**, faster batched typing and a reliable stop and resume.
+- **Free natural talk-back voices** (Piper voices via sherpa-onnx, about 61 MB each) that run fully on the PC.
+- A redesigned app: one typeface, Hugeicons and a live fluid orb.
+
+See the [changelog](CHANGELOG.md) and the [0.4 test guide](WINDOWS-04.md).
 
 ## Windows 0.3 testing preview
 

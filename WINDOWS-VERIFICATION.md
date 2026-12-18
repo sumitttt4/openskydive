@@ -1,4 +1,4 @@
-# OpenSkydive 0.3.0 Windows Verification Guide
+# OpenSkydive 0.4.0 Windows Verification Guide
 
 Test the exact Windows x64 candidate installer you intend to ship (both NSIS setup EXE and WiX MSI). Keep unsigned test builds clearly labeled and test unsigned artifacts on an isolated Windows 10 or 11 x64 environment without private documents. Never instruct users to disable Microsoft Defender or SmartScreen.
 
@@ -65,7 +65,11 @@ Use disposable test applications and blank documents. Record pass, fail, or bloc
 | E27 | Missing speech runtime | Clear reinstall / repair instructions shown |
 | E28 | Switch Dark (#000000) / Light theme | All dropdowns, dialogs, and buttons remain readable and consistent |
 | E29 | Quit OpenSkydive from tray during active task | Active run stops, Codex/ACP child processes terminate, held keys released |
-| E30 | Install 0.3.0 over previous version & uninstall | Supported settings preserved; uninstall leaves clean state |
+| E30 | Install 0.4.0 over previous version & uninstall | Supported settings preserved; uninstall leaves clean state |
+| E31 | "Post this on X" with Target App on a test account | Post click runs without a prompt, once per run |
+| E32 | "Send $5" or "delete and send" | Payment and delete steps still ask |
+| E33 | Download, sample, use and delete a natural voice | Plays locally; falls back to the Windows voice after delete |
+| E34 | Installed runtimes | `sherpa-onnx-offline-tts.exe` and `espeak-ng-data/phontab` present |
 
 ## 4. Provider Verification Matrix
 
