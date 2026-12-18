@@ -18,6 +18,21 @@ describe("task pill", () => {
     expect(screen.getByRole("status").textContent).toContain("Working");
   });
 
+  it("approves or skips a step from the pill, but not with Windows Hello on", () => {
+    const onAnswer = vi.fn();
+    const asking = { ...event("awaiting_confirm"), confirm: { runId: "r", stepIndex: 4, commandLabel: 'Click "Post"', raw: "", reason: "Looks irreversible", riskScore: 0.9 } } as AgentStatusEvent;
+    const { rerender } = render(<AgentPill agent={asking} dark stopError={false} onStop={() => {}} onResume={() => {}} onAnswer={onAnswer} />);
+    expect(screen.getByRole("status").textContent).toContain('Click "Post"');
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip this step" }));
+    expect(onAnswer.mock.calls).toEqual([[true], [false]]);
+    localStorage.setItem("hello-confirm", "1");
+    rerender(<AgentPill agent={{ ...asking }} dark stopError={false} onStop={() => {}} onResume={() => {}} onAnswer={onAnswer} />);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Approve in OpenSkydive");
+    localStorage.removeItem("hello-confirm");
+  });
+
   it("offers Resume only while paused and stops from the pill", () => {
     const onStop = vi.fn(), onResume = vi.fn();
     const { rerender } = render(<AgentPill agent={event("acting")} dark stopError={false} onStop={onStop} onResume={onResume} />);

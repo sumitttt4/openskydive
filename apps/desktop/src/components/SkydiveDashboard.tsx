@@ -825,40 +825,16 @@ export function SkydiveDashboard({
               approve={()=>void handleRunTask(true)}/>}
 
 
-            {/* Interactive Safety Confirmation Banner */}
+            {/* Approval: also answerable from the floating pill */}
             {status?.phase === "awaiting_confirm" && status.confirm && (
-              <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-[13px] font-semibold text-ink">
-                      Safety Gate Confirmation Required
-                    </div>
-                    <div className="text-[12px] text-muted mt-0.5">
-                      Command:{" "}
-                      <code className="font-mono text-ink bg-subtle px-1.5 py-0.5 rounded">
-                        {status.confirm.raw}
-                      </code>{" "}
-                      - {status.confirm.reason}
-                    </div>
-                  </div>
+              <div className="approvalBar" role="alertdialog" aria-label="Approve this step">
+                <ShieldAlert size={20} />
+                <div>
+                  <strong>Approve: {status.confirm.commandLabel}</strong>
+                  <p>{status.confirm.reason}. You can also answer on the floating pill.</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => answer(false)}
-                    className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-medium hover:bg-subtle"
-                  >
-                    Deny
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => answer(true)}
-                    className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-1.5 text-[12px] font-semibold"
-                  >
-                    Approve and return to the target within 8 seconds
-                  </button>
-                </div>
+                <button type="button" className="osLink" onClick={() => answer(false)}>Deny</button>
+                <button type="button" className="osAction" onClick={() => answer(true)}>Approve</button>
               </div>
             )}
 

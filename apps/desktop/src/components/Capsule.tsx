@@ -113,7 +113,11 @@ export function Capsule() {
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
         <AgentPill agent={agent} dark={look.theme === "dark"} stopError={stopError}
           onStop={() => void api.agentStopRun().catch(() => setStopError(true))}
-          onResume={() => void api.agentResumeRun().catch(() => setStopError(true))} />
+          onResume={() => void api.agentResumeRun().catch(() => setStopError(true))}
+          onAnswer={approved => {
+            const c = agent.confirm;
+            if (c) void api.agentConfirmStep(approved, c.runId, c.stepIndex, false).catch(() => setStopError(true));
+          }} />
       ) : <OverlayPill
         look={look}
         phase={status.phase}
@@ -156,6 +160,8 @@ interface AgentPillProps {
   stopError: boolean;
   onStop: () => void;
   onResume: () => void;
+  /** Approve or skip the step waiting for approval. Absent: approval happens in the dashboard. */
+  onAnswer?: (approved: boolean) => void;
 }
 
 /**
@@ -163,12 +169,16 @@ interface AgentPillProps {
  * itself, and one control. Paused runs resume from here, without switching
  * windows, because this overlay never takes focus.
  */
-export function AgentPill({ agent, dark, stopError, onStop, onResume }: AgentPillProps) {
+export function AgentPill({ agent, dark, stopError, onStop, onResume, onAnswer }: AgentPillProps) {
   const finished = ["completed", "killed", "error"].includes(agent.phase);
   const paused = agent.phase === "paused";
-  const label = taskLabel(agent.task) || PHASE_LABEL[agent.phase];
+  // Windows Hello approvals must happen in the dashboard.
+  const asking = agent.phase === "awaiting_confirm" && !!agent.confirm && !!onAnswer
+    && localStorage.getItem("hello-confirm") !== "1";
+  const label = asking ? agent.confirm!.commandLabel : taskLabel(agent.task) || PHASE_LABEL[agent.phase];
   const phase = agent.mode === "dry_run" && agent.phase === "acting" ? "Previewing"
     : agent.mode === "dry_run" && agent.phase === "completed" ? "Preview done"
+    : asking ? "Approve this step?"
     : PHASE_LABEL[agent.phase];
   return (
     <div role="status" aria-label={`${phase}: ${label}`} data-phase={agent.phase}
@@ -179,7 +189,11 @@ export function AgentPill({ agent, dark, stopError, onStop, onResume }: AgentPil
         <strong title={agent.task}>{label}</strong>
       </span>
       {paused && <button type="button" className="taskResume" onClick={onResume}>Resume</button>}
-      {!finished && (
+      {asking && <>
+        <button type="button" className="taskSkip" onClick={() => onAnswer!(false)} title="Skip and stop the task" aria-label="Skip this step">Skip</button>
+        <button type="button" className="taskApprove" onClick={() => onAnswer!(true)} title={agent.confirm!.reason}>Approve</button>
+      </>}
+      {!finished && !asking && (
         <button type="button" className="taskStop" onClick={onStop}
           title="Stop (or press Esc twice)" aria-label={stopError ? "Press Esc twice to stop" : "Stop task"}>
           {stopError ? <span className="text-[10px] font-semibold">Esc×2</span> : <span className="taskStopIcon" />}

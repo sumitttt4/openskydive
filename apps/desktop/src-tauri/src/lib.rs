@@ -1813,7 +1813,11 @@ fn agent_resume_run(state: State<'_, AppState>) {
 
 #[tauri::command]
 async fn agent_confirm_step(window: tauri::WebviewWindow, state: State<'_, AppState>, approved: bool, run_id:String, step_index:u32, hello:bool) -> Result<bool,String> {
-    if window.label()!="main" || run_id.is_empty() { return Ok(false); }
+    // The floating pill may answer too, so an approval does not pull focus away
+    // from the app being automated. Windows Hello approvals stay in the dashboard.
+    let from_pill = window.label()=="capsule";
+    if (window.label()!="main" && !from_pill) || run_id.is_empty() { return Ok(false); }
+    if from_pill && approved && hello { return Ok(false); }
     if approved && hello {
         #[cfg(not(windows))]
         return Err("Windows Hello unavailable".into());
