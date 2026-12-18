@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-:root { --font-sans:var(--font-geist-sans); --font-mono:var(--font-geist-mono) }
+:root { --font-sans:var(--font-geist-sans); --font-mono:var(--font-sans) }
 
 * { box-sizing:border-box }
 body { margin:0; color:#101316; background:#f2f1ed; --header:76px; font:15px/1.55 var(--font-sans),Arial,sans-serif }
@@ -27,7 +27,7 @@ nav { gap:36px }
 
 .source,.primary { border-radius:11px; padding:10px 15px; border:1px solid #cacac6 }
 .hero,#install { display:grid; grid-template-columns:44fr 56fr; align-items:center; gap:4%; padding:clamp(130px,11vw,180px) 0 84px }
-small { font:600 11px/1.4 var(--font-mono),monospace; text-transform:uppercase; letter-spacing:1.3px; color:#46586c }
+small { font:600 11px/1.4 var(--font-sans),sans-serif; text-transform:uppercase; letter-spacing:1.3px; color:#46586c }
 i { background:#fb6227; width:8px; height:8px; border-radius:50% }
 h1,h2 { font:450 clamp(42px,5.35vw,74px)/1.01 var(--font-sans),Arial,sans-serif; letter-spacing:-.065em; margin:26px 0 }
 em { font-style:normal; color:#104999 }
@@ -105,7 +105,7 @@ footer { padding-block:30px }
 .filters label:focus-within{outline:2px solid #1547af}
 .filters input{width:100%;outline:none;height:44px;font:inherit;color:#18222d}
 .filters div{background:#e4e4df;border-radius:24px;padding:4px}
-.filters span,.tag{margin-left:auto;font:12px var(--font-mono),monospace;color:#56616e}
+.filters span,.tag{margin-left:auto;font:12px var(--font-sans),sans-serif;color:#56616e}
 .library details{border-bottom:1px solid #d7d8d5}
 .library summary{cursor:pointer;gap:16px;list-style:none;padding:16px 0;font-size:18px;font-weight:500;letter-spacing:-.03em}
 .library summary::-webkit-details-marker{display:none}
@@ -183,3 +183,6 @@ footer .brand{margin-top:0}
 .previewNews h2{font-size:clamp(26px,3.2vw,42px);margin:14px 0;line-height:1.1}
 .previewNews p{line-height:1.55;max-width:58ch}
 .previewNews a{color:#124ba8;font-weight:600;white-space:nowrap}
+
+/* One typeface everywhere: no monospace, even for code, keys and numbers. */
+code, pre, kbd, samp, .font-mono { font-family:var(--font-sans),sans-serif; font-variant-numeric:tabular-nums }

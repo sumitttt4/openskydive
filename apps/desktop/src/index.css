@@ -1,17 +1,10 @@
 @import "tailwindcss";
 
 /* Fonts are bundled locally so the app looks right offline (all SIL OFL 1.1).
-   Geist for body text, Geist Mono for shortcuts/code, Liberation Serif for headings. */
+   Geist for body text (no monospace anywhere), Liberation Serif for headings. */
 @font-face {
   font-family: "Geist";
   src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Geist Mono";
-  src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -53,7 +46,7 @@
   --font-serif: "Manrope", "Inter", "Segoe UI", sans-serif;
   --font-heading: "Manrope", "Inter", "Segoe UI", sans-serif;
   --font-sans: "Inter", "Geist", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-mono: var(--font-sans);
 }
 
 /* Dark theme: pure black canvas with intentional elevation. */
@@ -167,3 +160,6 @@ html.dark {
 @media (prefers-reduced-motion: reduce) {
   .pet { animation: none !important; }
 }
+
+/* No monospace anywhere in the app. */
+code, pre, kbd, samp, .font-mono, .font-mono-code { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }

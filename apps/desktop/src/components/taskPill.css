@@ -40,3 +40,8 @@
 .taskSkip:hover{opacity:1}
 .taskPill-dark .taskSkip{background:#ffffff14}
 .taskPill-light .taskSkip{background:#0000000d}
+
+/* Fluid orb drawn inside the pill orb; the gradient above stays as the fallback. */
+.taskOrb{position:relative;overflow:hidden}
+.taskOrb .fluidOrb{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;opacity:0;transition:opacity .3s}
+.taskOrb .fluidOrb[data-ready=true]{opacity:1}

@@ -12,6 +12,18 @@ import type {
 } from "../types";
 import { formatShortcut } from "../customization";
 import { voiceProblem } from "../voiceErrors";
+import { FluidOrb } from "./FluidOrb";
+
+/** Color and pace of the pill's fluid orb for each state. */
+function orbLook(phase: string, speed?: number): { color: string; speed: number } {
+  const looks: Record<string, [string, number]> = {
+    idle: ["#2a7bff", 0.8], listening: ["#1a73f2", 1.6], capturing: ["#6b5cff", 3], planning: ["#6b5cff", 3],
+    acting: ["#1a73f2", 2.4], awaiting_confirm: ["#e39a10", 1.2], paused: ["#8a929b", 0.5],
+    completed: ["#13a36a", 0.8], killed: ["#8a929b", 0.4], error: ["#d23b3b", 0.6],
+  };
+  const [color, pace] = looks[phase] ?? looks.idle;
+  return { color, speed: speed ?? pace };
+}
 
 const BAR_COUNT = 12;
 const DEFAULT_BARS = Array.from({ length: BAR_COUNT }, () => 0.14);
@@ -183,7 +195,9 @@ export function AgentPill({ agent, dark, stopError, onStop, onResume, onAnswer }
   return (
     <div role="status" aria-label={`${phase}: ${label}`} data-phase={agent.phase}
       className={`taskPill ${dark ? "taskPill-dark" : "taskPill-light"}`}>
-      <span data-tauri-drag-region title="Drag" className={`taskOrb taskOrb-${agent.phase}`} aria-hidden />
+      <span data-tauri-drag-region title="Drag" className={`taskOrb taskOrb-${agent.phase}`} aria-hidden>
+        <FluidOrb {...orbLook(agent.phase)} />
+      </span>
       <span className="taskText">
         <small>{phase}</small>
         <strong title={agent.task}>{label}</strong>
@@ -291,7 +305,9 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
         <span aria-hidden className="notch-ear notch-ear-right" />
       </>}
       {pet ?? <span aria-hidden className={`taskOrb taskOrb-${orbPhase}`}
-        style={phase === "listening" ? { transform: `scale(${(0.86 + Math.min(1, level * 1.6) * 0.3).toFixed(3)})` } : undefined} />}
+        style={phase === "listening" ? { transform: `scale(${(0.86 + Math.min(1, level * 1.6) * 0.3).toFixed(3)})` } : undefined}>
+        <FluidOrb {...orbLook(orbPhase, phase === "listening" ? 1 + Math.min(1, level * 1.6) * 3 : undefined)} />
+      </span>}
       <span className="taskText">
         <small>{label}</small>
         <strong title={phase === "error" ? message ?? "" : undefined}>{main}</strong>
