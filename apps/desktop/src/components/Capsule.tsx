@@ -1,4 +1,5 @@
 import {useBuddy} from "./Buddy"
+import "./taskPill.css"
 import { useEffect, useState, type CSSProperties } from "react";
 import { AlertCircle, Check, ClipboardCheck } from "lucide-react";
 import { api, listenEvent } from "../tauriApi";
@@ -110,30 +111,9 @@ export function Capsule() {
       style={{ opacity: Math.min(100, Math.max(30, opacity)) / 100 }}
     >
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
-        <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg border"
-          style={{
-            width: 256,
-            height: 44,
-            background: look.theme === "dark" ? "#0b0b0b" : "#ffffff",
-            borderColor: look.theme === "dark" ? "#252525" : "#e5e7eb",
-            color: look.theme === "dark" ? "#fafafa" : "#111111",
-          }}>
-          <span data-tauri-drag-region title="Drag voice companion" className="cursor-grab px-1 opacity-60">⠿</span>
-          <span className="rounded-full w-2 h-2 shrink-0" style={{ background: agent.phase === "error" ? "#f87171" : agent.phase === "awaiting_confirm" ? "#e7b34a" : agent.phase === "completed" ? "#36c98f" : "#ff7135" }} />
-          <span className="truncate font-medium">{{
-            capturing: "Reading screen", planning: "Understanding", acting: agent.mode === "dry_run" ? "Previewing" : "Working",
-            awaiting_confirm: "Waiting for approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Completed",
-            killed: "Stopped", error: "Error",
-          }[agent.phase]}</span>
-          {["completed","killed","error"].includes(agent.phase)
-            ? <span className="opacity-65 text-[11px]">History</span>
-            : <button type="button" title="Stop task (Esc twice)" aria-label="Stop task"
-                className="rounded-full px-2.5 py-1 text-xs font-semibold shrink-0"
-                style={{background:"#ff7135",color:"#111111"}}
-                onClick={()=>void api.agentStopRun().catch(()=>setStopError(true))}>
-                {stopError?"Esc × 2":"Stop"}
-              </button>}
-        </div>
+        <AgentPill agent={agent} dark={look.theme === "dark"} stopError={stopError}
+          onStop={() => void api.agentStopRun().catch(() => setStopError(true))}
+          onResume={() => void api.agentResumeRun().catch(() => setStopError(true))} />
       ) : <OverlayPill
         look={look}
         phase={status.phase}
@@ -145,6 +125,66 @@ export function Capsule() {
         shortcut={formatShortcut(shortcut)}
         dragRegion
       />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ task pill
+
+const PHASE_LABEL: Record<AgentStatusEvent["phase"], string> = {
+  idle: "Ready",
+  capturing: "Looking",
+  planning: "Thinking",
+  acting: "Working",
+  awaiting_confirm: "Approve in OpenSkydive",
+  paused: "Paused",
+  completed: "Done",
+  killed: "Stopped",
+  error: "Something went wrong",
+};
+
+/** Shortens a spoken or typed task to a short label, as in "Play 2048". */
+export function taskLabel(task: string): string {
+  const clean = task.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
+  if (!clean) return "";
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+interface AgentPillProps {
+  agent: AgentStatusEvent;
+  dark: boolean;
+  stopError: boolean;
+  onStop: () => void;
+  onResume: () => void;
+}
+
+/**
+ * The running-task pill: an orb that shows what OpenSkydive is doing, the task
+ * itself, and one control. Paused runs resume from here, without switching
+ * windows, because this overlay never takes focus.
+ */
+export function AgentPill({ agent, dark, stopError, onStop, onResume }: AgentPillProps) {
+  const finished = ["completed", "killed", "error"].includes(agent.phase);
+  const paused = agent.phase === "paused";
+  const label = taskLabel(agent.task) || PHASE_LABEL[agent.phase];
+  const phase = agent.mode === "dry_run" && agent.phase === "acting" ? "Previewing"
+    : agent.mode === "dry_run" && agent.phase === "completed" ? "Preview done"
+    : PHASE_LABEL[agent.phase];
+  return (
+    <div role="status" aria-label={`${phase}: ${label}`} data-phase={agent.phase}
+      className={`taskPill ${dark ? "taskPill-dark" : "taskPill-light"}`}>
+      <span data-tauri-drag-region title="Drag" className={`taskOrb taskOrb-${agent.phase}`} aria-hidden />
+      <span className="taskText">
+        <small>{phase}</small>
+        <strong title={agent.task}>{label}</strong>
+      </span>
+      {paused && <button type="button" className="taskResume" onClick={onResume}>Resume</button>}
+      {!finished && (
+        <button type="button" className="taskStop" onClick={onStop}
+          title="Stop (or press Esc twice)" aria-label={stopError ? "Press Esc twice to stop" : "Stop task"}>
+          {stopError ? <span className="text-[10px] font-semibold">Esc×2</span> : <span className="taskStopIcon" />}
+        </button>
+      )}
     </div>
   );
 }
