@@ -10,7 +10,7 @@ import {LiveOptions,restore} from "./LiveOptions"
 import type {Engine} from "../streamSpeech"
 import {Buddy} from "./Buddy"
 
-export function LivePanel({speechReady,setupSpeech,reminder,hwnd,busy,byok,windows,current,saveStats}:{speechReady:boolean;setupSpeech:()=>void;reminder?:(text:string)=>boolean;saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
+export function LivePanel({device,speechReady,setupSpeech,reminder,hwnd,busy,byok,windows,current,saveStats}:{device?:string;speechReady:boolean;setupSpeech:()=>void;reminder?:(text:string)=>boolean;saveStats?:(stats:Stats)=>void;current:ProviderConfig;windows:WindowTargetInfo[];hwnd:number|null,busy:boolean,byok:boolean}){
   const [continuity,setContinuity]=useState(false)
   const demo=current.modelSpec.startsWith("demo:")
   const [practice,setPractice]=useState(demo)
@@ -63,7 +63,7 @@ export function LivePanel({speechReady,setupSpeech,reminder,hwnd,busy,byok,windo
     session.current=live
     setActive(true)
     setMessage("Connecting microphone…")
-    void live.start(hwnd,share?key.trim():"",model.trim()).then(()=>{if(session.current===live)setConnected(true)})
+    void live.start(hwnd,share?key.trim():"",model.trim(),device).then(()=>{if(session.current===live)setConnected(true)})
     setKey("");setSpeechKey("")
   }
   return <section className="liveVoice">

@@ -126,8 +126,10 @@ impl KillswitchState {
             self.last_mouse_y.store(y, Ordering::Relaxed);
             return;
         }
-        let dist = x.abs_diff(px).saturating_add(y.abs_diff(py));
-        if dist >= 36 {
+        // Keep the same takeover radius in every direction.
+        let dx = x.abs_diff(px);
+        let dy = y.abs_diff(py);
+        if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) >= 36 * 36 {
             self.user_interrupted.store(true, Ordering::SeqCst);
         }
     }
@@ -307,6 +309,16 @@ mod tests {
         // Within 850ms -> kill!
         assert!(ks.record_escape_press(2400));
         assert!(ks.is_killed());
+    }
+
+    #[test]
+    fn diagonal_jitter_uses_the_same_radius_as_horizontal_motion() {
+        let ks = KillswitchState::new();
+        ks.record_motion(0,0,1000,false);
+        ks.record_motion(20,20,1010,false);
+        assert!(!ks.is_user_interrupted());
+        ks.record_motion(26,26,1020,false);
+        assert!(ks.is_user_interrupted());
     }
 
     #[test]

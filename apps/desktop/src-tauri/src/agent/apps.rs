@@ -540,7 +540,12 @@ pub async fn launch_or_focus_app(
     if !expected_exe.is_empty() {
         #[cfg(target_os = "windows")]
         if let Some((hwnd, title)) = win_apps::focus_existing_window(expected_exe) {
-            tokio::time::sleep(Duration::from_millis(80)).await;
+            // Windows can finish restoring a minimized window after the focus call returns.
+            for _ in 0..15 {
+                if cancelled() { anyhow::bail!("Stopped while restoring the window."); }
+                if crate::agent::capture::foreground_hwnd() == hwnd { break; }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
             let verified = crate::agent::capture::foreground_hwnd() == hwnd;
             return Ok(LaunchOutcome {
                 app_exe: expected_exe.to_string(),
@@ -571,6 +576,15 @@ pub async fn launch_or_focus_app(
     // 2. Launch the validated executable or shortcut without a shell.
     #[cfg(target_os = "windows")]
     win_apps::shell_open_target(&app.launch_target, None)?;
+
+    // Only URL opens may treat an unspecified executable as the default browser.
+    if expected_exe.is_empty() {
+        return Ok(LaunchOutcome {
+            app_exe: String::new(), display_name: app.display_name.clone(), hwnd: 0,
+            window_title: String::new(), already_running: false, verified: false,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
 
     // 3. Poll until the launched window appears and reaches foreground (bounded 4.5s).
     let outcome = wait_for_app_window(
@@ -665,14 +679,14 @@ async fn wait_for_app_window(
         }
         let fg = crate::agent::capture::foreground_hwnd();
         let windows = crate::agent::capture::list_visible_windows();
-        let matching = windows.iter().find(|w| {
+        let matching = windows.iter().filter(|w| {
             let exe_ok = if !expected_exe.is_empty() {
                 w.app_exe.eq_ignore_ascii_case(expected_exe)
             } else {
                 is_browser_exe(&w.app_exe)
             };
-            exe_ok && (w.hwnd == fg || best_match.is_none())
-        });
+            exe_ok
+        }).min_by_key(|w| w.hwnd != fg);
 
         if let Some(w) = matching {
             let is_fg = w.hwnd == fg;
@@ -682,7 +696,7 @@ async fn wait_for_app_window(
                 || verify_keywords
                     .iter()
                     .any(|kw| !kw.is_empty() && title_lc.contains(&kw.to_lowercase()));
-            if is_fg && destination_ok {
+            if is_fg && destination_ok && crate::agent::capture::foreground_hwnd()==w.hwnd {
                 return Ok(LaunchOutcome {
                     app_exe: w.app_exe.clone(),
                     display_name: display_name.to_string(),
@@ -699,17 +713,13 @@ async fn wait_for_app_window(
 
     if let Some((hwnd, exe, title)) = best_match {
         // Window opened, though destination title may still be loading or not foreground.
-        let destination_ok = verify_keywords.is_empty()
-            || verify_keywords
-                .iter()
-                .any(|kw| !kw.is_empty() && title.to_lowercase().contains(&kw.to_lowercase()));
         return Ok(LaunchOutcome {
             app_exe: exe,
             display_name: display_name.to_string(),
             hwnd,
             window_title: title,
             already_running: false,
-            verified: destination_ok && crate::agent::capture::foreground_hwnd() == hwnd,
+            verified: false,
             elapsed_ms: started.elapsed().as_millis() as u64,
         });
     }

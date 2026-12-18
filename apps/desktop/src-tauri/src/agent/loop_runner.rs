@@ -357,6 +357,7 @@ async fn run_loop(
 
     // --- Phase 0: Deterministic Intent Routing (avoids unnecessary VLM calls) ---
     let mut handled_locally = false;
+    let mut follow_up_window = None;
     if !team && !guide && !req.provider.model_spec.starts_with("demo:") {
         let t_route = std::time::Instant::now();
         let decision = route_request(&req.task, req.mode, &safety_cfg.sensitive_apps);
@@ -507,8 +508,8 @@ async fn run_loop(
                                         } else {
                                             format!("Launched {}, but couldn't confirm its window yet.", outcome.display_name)
                                         };
-                                        emit_local_step(step_index, format!("open \"{}\"", found.display_name), label, "executed", msg.clone(), elapsed);
-                                        final_status = if outcome.verified || outcome.hwnd != 0 { "completed".into() } else { "error".into() };
+                                        emit_local_step(step_index, format!("open \"{}\"", found.display_name), label, if outcome.verified {"executed"} else {"error"}, msg.clone(), elapsed);
+                                        final_status = if outcome.verified { "completed".into() } else { "error".into() };
                                         final_summary = msg;
                                     }
                                     Err(e) => {
@@ -567,8 +568,8 @@ async fn run_loop(
                             } else {
                                 format!("Sent {label} to the browser, but couldn't confirm the browser window opened.")
                             };
-                            emit_local_step(step_index, format!("navigate \"{url}\""), action_label, "executed", msg.clone(), elapsed);
-                            final_status = if outcome.verified || outcome.hwnd != 0 { "completed".into() } else { "error".into() };
+                            emit_local_step(step_index, format!("navigate \"{url}\""), action_label, if outcome.verified {"executed"} else {"error"}, msg.clone(), elapsed);
+                            final_status = if outcome.verified { "completed".into() } else { "error".into() };
                             final_summary = msg;
                         }
                         Err(e) => {
@@ -582,27 +583,36 @@ async fn run_loop(
             }
             RoutedPlan::CompoundLaunchThenPlan { app_name, follow_up_task } => {
                 if !dry_run {
+                    // Never fall back to a general desktop plan after an uncertain launch.
+                    handled_locally = true;
+                    final_summary = format!("Could not verify {app_name}. Open it manually and retry the remaining task.");
                     if let AppLookup::Found(found) = apps::resolve_app(&app_name) {
-                        let sensitive = found
-                            .executable_name
-                            .as_deref()
-                            .is_some_and(|e| apps::is_sensitive_app(e, &safety_cfg.sensitive_apps));
-                        if !sensitive {
-                            let rt_ref = Arc::clone(&runtime);
+                        if found.executable_name.as_deref().is_some_and(|exe| !exe.is_empty()
+                            && !apps::is_sensitive_app(exe, &safety_cfg.sensitive_apps)) {
                             let t_exec = std::time::Instant::now();
-                            if let Ok(outcome) = apps::launch_or_focus_app(&found, false, &move || rt_ref.cancelled()).await {
-                                let elapsed = t_exec.elapsed().as_millis() as u64;
-                                metrics.execution_ms += elapsed;
-                                if outcome.hwnd != 0 {
-                                    step_index += 1;
-                                    last_app_exe = outcome.app_exe.clone();
-                                    let done_msg = format!("Opened {}", outcome.display_name);
+                            let rt_ref = Arc::clone(&runtime);
+                            let outcome = apps::launch_or_focus_app(&found, false, &move ||
+                                rt_ref.cancelled() || rt_ref.killswitch.is_user_interrupted()).await;
+                            let elapsed = t_exec.elapsed().as_millis() as u64;
+                            metrics.execution_ms += elapsed;
+                            step_index += 1;
+                            let raw = format!("open \"{}\"", found.display_name);
+                            match outcome {
+                                Ok(w) if w.verified && w.hwnd != 0 && foreground_hwnd()==w.hwnd => {
+                                    follow_up_window = Some((w.hwnd,w.app_exe.clone()));
+                                    last_app_exe = w.app_exe;
+                                    let done_msg = format!("Opened {}", w.display_name);
                                     completed_steps.push(done_msg.clone());
-                                    confirmed.push(format!("open \"{}\"", outcome.display_name));
-                                    emit_local_step(step_index, format!("open \"{}\"", outcome.display_name), done_msg, "executed", format!("{} is ready; continuing with: {follow_up_task}", outcome.display_name), elapsed);
-                                    active_task = format!("{} is now open. Complete the remaining request: {follow_up_task}", outcome.display_name);
-                                    // Brief settle so the newly opened window finishes painting before screenshot.
+                                    confirmed.push(raw.clone());
+                                    emit_local_step(step_index,raw,done_msg,"executed",format!("{} is ready; continuing with: {follow_up_task}",w.display_name),elapsed);
+                                    active_task = format!("{} is now open. Complete the remaining request: {follow_up_task}",w.display_name);
+                                    final_summary.clear();
+                                    handled_locally = false;
                                     tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+                                }
+                                _ => {
+                                    if runtime.cancelled(){final_status="killed".into();}
+                                    emit_local_step(step_index,raw,format!("Open {app_name}"),"error",final_summary.clone(),elapsed);
                                 }
                             }
                         }
@@ -786,6 +796,12 @@ async fn run_loop(
                 break;
             }
         }
+        if let Some((hwnd,exe)) = &follow_up_window {
+            if last_dispatch.is_none() && !matches_launch(*hwnd,exe,inspection.hwnd,&inspection.app_exe) {
+                final_summary = "The launched app lost focus. No follow-up input was sent.".into();
+                break;
+            }
+        }
         // An action approval comes too late to protect an outbound screenshot.
         if !req.provider.model_spec.starts_with("demo:") {
             if !can_share_screen(&frame.app_exe, &inspection.app_exe, &safety_cfg.sensitive_apps)
@@ -907,17 +923,30 @@ async fn run_loop(
         let mut parser = StreamingLineParser::new();
         let mut turn_done = false;
         let mut commands_this_turn = 0u32;
+        let mut last_chunk = std::time::Instant::now();
 
         loop {
-            if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() && commands_this_turn == 0 {
-                // No action was dispatched. Resume from a fresh observation without losing a turn.
-                turn -= 1;
+            if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
+                // A partial plan may contain notes or speech without any desktop input.
+                // Keep the turn budget only if there is no input to verify.
+                if !verify_next { turn -= 1; }
                 stream_handle.abort();
                 continue 'turns;
             }
             let chunk = match tokio::time::timeout(std::time::Duration::from_millis(150), rx.recv()).await {
                 Ok(value) => value,
-                Err(_) if !runtime.cancelled() => continue,
+                Err(_) if !runtime.cancelled() => {
+                    let budget = if first_response.is_some() { 20 } else { 45 };
+                    if last_chunk.elapsed().as_secs() < budget { continue; }
+                    stream_handle.abort();
+                    final_status = "error".into();
+                    final_summary = if verify_next {
+                        "The model stopped responding after input. Check the window before retrying."
+                    } else {
+                        "The model stopped responding. Test your provider connection."
+                    }.into();
+                    break 'turns;
+                },
                 Err(_) => {
                     stream_handle.abort();
                     final_status = "killed".into();
@@ -925,6 +954,9 @@ async fn run_loop(
                     break 'turns;
                 }
             };
+            if chunk.as_ref().is_some_and(|c| !c.trim().is_empty()) {
+                last_chunk = std::time::Instant::now();
+            }
             if first_response.is_none() && chunk.as_ref().is_some_and(|c| !c.trim().is_empty()) {
                 let first_ms = inference_start.elapsed().as_millis() as u64;
                 first_response = Some(first_ms);
@@ -953,6 +985,12 @@ async fn run_loop(
                         continue;
                     }
                     ParsedLine::Command { cmd, raw } => {
+                        // A completion generated from the pre-input frame cannot verify the result.
+                        if needs_fresh_result(verify_next, &cmd) {
+                            stream_handle.abort();
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            continue 'turns;
+                        }
                         step_index += 1;
                         commands_this_turn += 1;
 
@@ -1111,6 +1149,7 @@ async fn run_loop(
 
                         if runtime.killswitch.is_user_interrupted() && !dry_run {
                             stream_handle.abort();
+                            if !verify_next { turn -= 1; }
                             feedback.push("User interrupted. Inspect the current screen before continuing.".into());
                             continue 'turns;
                         }
@@ -1282,6 +1321,8 @@ async fn run_loop(
                             stream_handle.abort();
                             break 'turns;
                         }
+                        // Exclude approval and dispatch time from the provider idle budget.
+                        last_chunk = std::time::Instant::now();
                         // Allow tight, safe micro-batches (e.g. click field -> type text -> press enter),
                         // but always stop and re-observe after screen-changing commands or 3 mutating actions.
                         if !team && !dry_run && cmd.is_mutating() {
@@ -1549,6 +1590,14 @@ fn format_turn_limit_summary(
     }
 }
 
+fn matches_launch(expected:isize,exe:&str,actual:isize,app:&str)->bool {
+    expected!=0 && actual==expected && !exe.is_empty() && exe.eq_ignore_ascii_case(app)
+}
+
+fn needs_fresh_result(pending:bool,cmd:&AgentCommand)->bool {
+    pending && matches!(cmd,AgentCommand::Done{..}|AgentCommand::Say{..})
+}
+
 fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32) -> bool {
     transient && commands == 0 && retries < 2 && turn < limit
 }
@@ -1559,6 +1608,23 @@ mod recovery_tests {
         can_retry, detect_execution_loop, format_turn_limit_summary, is_screen_changing_boundary,
         repeated_dispatch, AgentCommand,
     };
+    #[test]
+    fn follow_up_requires_original_window_and_application() {
+        assert!(super::matches_launch(7,"Notepad.exe",7,"notepad.exe"));
+        assert!(!super::matches_launch(7,"Notepad.exe",8,"Notepad.exe"));
+        assert!(!super::matches_launch(7,"Notepad.exe",7,"Chrome.exe"));
+        assert!(!super::matches_launch(0,"Notepad.exe",0,"Notepad.exe"));
+    }
+
+    #[test]
+    fn completion_and_readback_must_follow_fresh_observation() {
+        let done=AgentCommand::Done{summary:"Saved".into()};
+        assert!(super::needs_fresh_result(true,&done));
+        assert!(super::needs_fresh_result(true,&AgentCommand::Say{text:"Saved".into()}));
+        assert!(!super::needs_fresh_result(false,&done));
+        assert!(!super::needs_fresh_result(true,&AgentCommand::TypeText{text:"draft".into()}));
+    }
+
     #[test]
     fn reject_sensitive_and_unidentified_frames_before_planning() {
         let blocked = vec![String::from("Vault.exe")];

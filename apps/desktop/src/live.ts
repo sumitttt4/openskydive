@@ -1,3 +1,4 @@
+import {openMic} from "./microphone"
 import {localVoice} from "./replies"
 import {Latency,type FirstAction,type Stats} from "./latency"
 import {RealtimeCall} from "./realtime"
@@ -186,14 +187,14 @@ export class LiveSession {
     this.ended(message)
   }
 
-  async start(hwnd:number,key:string,model:string) {
+  async start(hwnd:number,key:string,model:string,device="default") {
     try {
       this.context = new AudioContext({sampleRate:16000})
       await this.context.resume()
       if(this.closed) return
       await this.context.audioWorklet.addModule("/live-mic.js")
       if(this.closed) return
-      const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
+      const stream = await openMic(device,()=>this.closed)
       if(this.closed) {stream.getTracks().forEach(t=>t.stop());return}
       this.stream = stream
       stream.getAudioTracks()[0].onended=()=>this.stop("Microphone disconnected")
@@ -235,6 +236,7 @@ export class LiveSession {
           })
       }
       this.mic = new AudioWorkletNode(this.context,"live-mic")
+      this.mic.onprocessorerror=()=>this.stop("Audio processing stopped. Restart Live.")
       this.context.createMediaStreamSource(stream).connect(this.mic).connect(this.context.destination)
       this.mic.port.onmessage=({data})=>{
         if(data instanceof Float32Array){this.audio(data);return}
@@ -323,6 +325,7 @@ export class LiveSession {
       return
     }
     const samples=this.recognizer?undefined:this.gate.push(data)
+    if(this.gate.overflow){this.stop("Speech lasted too long. Check background noise and restart Live.");return}
     const detected=this.recognizer?level>.013:this.gate.detected
     if(detected){
       const now=performance.now()

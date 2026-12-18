@@ -839,7 +839,7 @@ export function SkydiveDashboard({
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>
-            {settings.agent.mode==="target_app" && <LivePanel speechReady={!!ready} setupSpeech={()=>setTab("voice")} reminder={text=>{
+            {settings.agent.mode==="target_app" && <LivePanel device={settings.inputDevice} speechReady={!!ready} setupSpeech={()=>setTab("voice")} reminder={text=>{
               const r=parseReminder(text,Date.now());
               if(!r||!assistant.ready||assistant.problem||assistant.book.reminders.length>=50)return false;
               assistant.replace(r.id,r);return true

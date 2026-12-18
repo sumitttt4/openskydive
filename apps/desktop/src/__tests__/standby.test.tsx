@@ -51,3 +51,26 @@ it("discards delayed audio after stop",async()=>{
   expect(draft).not.toHaveBeenCalled()
   expect(stop).toHaveBeenCalledOnce()
 })
+
+it("releases the mic on a stalled recognizer and ignores its late result",async()=>{
+  const {phrase,draft,stop}=await setup()
+  vi.useFakeTimers()
+  try{
+    let finish!:(s:string)=>void
+    vi.mocked(invoke).mockImplementationOnce(()=>new Promise<string>(resolve=>{finish=resolve}))
+    phrase()
+    await act(async()=>vi.advanceTimersByTimeAsync(30001))
+    expect(stop).toHaveBeenCalledOnce()
+    expect(screen.getByText(/speech timed out/)).toBeTruthy()
+    await act(async()=>finish("Hey Skydive, open Chrome"))
+    expect(draft).not.toHaveBeenCalled()
+  }finally{vi.useRealTimers()}
+})
+
+it("does not treat later background speech as a task after an empty follow-up",async()=>{
+  const {phrase,draft}=await setup()
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive").mockResolvedValueOnce("").mockResolvedValueOnce("Open mail")
+  for(let i=0;i<3;i++){phrase();await act(async()=>{})}
+  expect(draft).not.toHaveBeenCalled()
+  expect(screen.getByText(/Speech heard/)).toBeTruthy()
+})

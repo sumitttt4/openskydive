@@ -149,6 +149,12 @@ pub fn execute_command(
     })
 }
 
+// SendInput success only means Windows queued the move. A clipped cursor,
+// display gap or physical takeover can leave the pointer elsewhere.
+fn at_target(x:i32,y:i32,tx:i32,ty:i32)->bool {
+    x.abs_diff(tx)<=1 && y.abs_diff(ty)<=1
+}
+
 /// Converts Windows physical virtual-desktop coordinates `(px, py)` into
 /// `SendInput` `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` 0..65535 units.
 pub fn physical_to_sendinput_abs(
@@ -263,11 +269,10 @@ mod win_input {
 
     pub fn smooth_move_to(tx: i32, ty: i32, frame: &CapturedFrame, allowed: &dyn Fn()->bool) -> Result<()> {
         let mut cur = POINT::default();
-        let has_cur = unsafe { GetCursorPos(&mut cur).is_ok() };
-        if !has_cur {
-            return move_abs(tx, ty, frame);
-        }
-        let steps = 8;
+        unsafe { GetCursorPos(&mut cur) }.map_err(|_|anyhow::anyhow!("Cannot locate the Windows pointer"))?;
+        if cur.x == tx && cur.y == ty {return Ok(())}
+        let distance=cur.x.abs_diff(tx).max(cur.y.abs_diff(ty));
+        let steps=distance.div_ceil(80).clamp(1,8);
         for i in 1..=steps {
             anyhow::ensure!(allowed(), "Pointer movement interrupted");
             let t = i as f64 / steps as f64;
@@ -278,6 +283,10 @@ mod win_input {
             move_abs(nx.round() as i32, ny.round() as i32, frame)?;
             std::thread::sleep(Duration::from_millis(12));
         }
+        let mut actual = POINT::default();
+        unsafe { GetCursorPos(&mut actual) }.map_err(|_|anyhow::anyhow!("Cannot verify the Windows pointer"))?;
+        anyhow::ensure!(allowed() && at_target(actual.x,actual.y,tx,ty),
+            "Pointer did not reach the target. Check the window before retrying.");
         Ok(())
     }
 
@@ -562,6 +571,13 @@ mod win_input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_clipped_or_displaced_cursor() {
+        assert!(at_target(-1920,200,-1919,201));
+        assert!(!at_target(0,200,-1920,200));
+        assert!(!at_target(400,300,400,302));
+    }
 
     #[test]
     fn maps_negative_virtual_desktop_coords_to_sendinput_range() {
