@@ -62,16 +62,15 @@ describe("Voice model self-test and Home starters", () => {
   });
 });
 
-it("offers speech first and keeps the mode picker collapsed until requested", async () => {
+it("offers speech first and keeps the mode picker in the task box", async () => {
   render(<App/>);
   fireEvent.click(await screen.findByText("Skip to Mission Control"));
   const task = await screen.findByLabelText("Task");
   expect(screen.getByRole("button",{name:"Speak"})).toBeTruthy();
   expect(screen.queryByRole("button",{name:"Preview"})).toBeNull();
-  const picker = screen.getByLabelText("Control mode").closest("details");
-  expect(picker?.open).toBe(false);
-  fireEvent.click(picker!.querySelector("summary")!);
-  expect(picker?.open).toBe(true);
+  const picker = screen.getByLabelText("Control mode") as HTMLSelectElement;
+  expect(picker.closest("form")).toBe(task.closest("form"));
+  expect(picker.selectedOptions[0].textContent).toBe("Show me first");
   fireEvent.change(task,{target:{value:"Open Chrome"}});
   expect(screen.getByRole("button",{name:"Preview"})).toBeTruthy();
 });

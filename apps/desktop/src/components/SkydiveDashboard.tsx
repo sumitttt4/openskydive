@@ -10,7 +10,7 @@ import {LivePanel} from "./LivePanel"
 import {Onboarding,type OnboardingStep,type FirstMode} from "./Onboarding"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowLeft, ArrowRight, Home,
+  Activity,
   LayoutDashboard, ScanEye, Compass, MousePointer2, ChevronDown, Search,
   AlertTriangle,
   AppWindow,
@@ -435,7 +435,6 @@ export function SkydiveDashboard({
   };
 
   const [searching,setSearching]=useState(false);
-  const [nav,setNav]=useState<{items:(TabId|"welcome")[];index:number}>({items:[],index:-1});
   const mainPane=useRef<HTMLElement>(null);
   const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
@@ -451,21 +450,6 @@ export function SkydiveDashboard({
   },[]);
   const setup = (revisit || (!workspace.onboarded && !taskInput)) && !template && !isRunning && !liveActive && !listening && !transcribing;
   const page:TabId|"welcome"=tab==="console"&&setup?"welcome":tab;
-  useEffect(()=>{
-    setNav(old=>{
-      if(old.items[old.index]===page)return old;
-      const items=[...old.items.slice(0,old.index+1),page].slice(-40);
-      return {items,index:items.length-1};
-    });
-  },[page]);
-  function travel(index:number){
-    const next=nav.items[index];
-    if(!next||!canWelcome)return;
-    setNav({...nav,index});
-    if(next==="welcome"||next==="console")setRevisit(next==="welcome");
-    setTab(next==="welcome"?"console":next);
-    filterSettings("");setSearching(false);
-  }
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   const [obStep,setObStep]=useState<OnboardingStep>(0);
   const [connecting,setConnecting]=useState(false);
@@ -505,11 +489,7 @@ export function SkydiveDashboard({
             onKeyDown={e=>{if(e.key==="Escape"){setSearching(false);filterSettings("")}}}
             onChange={e=>filterSettings(e.target.value)} placeholder="Find a page…"/>}
           <nav aria-label="Workspace">
-            {!settingsFilter&&<>
-              <div className="deskGroup">Workspace</div>
-              <button className="flex w-full items-center text-muted" disabled={!canWelcome} aria-current={page==="welcome"?"page":undefined}
-                onClick={()=>{setRevisit(true);setTab("console")}}><Home/>Welcome</button>
-            </>}
+            {!settingsFilter&&<div className="deskGroup">Workspace</div>}
             {(
               [
                 ["console", "Mission Control", LayoutDashboard],
@@ -561,8 +541,6 @@ export function SkydiveDashboard({
 
       <div className="deskWindow">
         <div className="deskTools">
-          <button disabled={!canWelcome||nav.index<=0} onClick={()=>travel(nav.index-1)} aria-label="Back"><ArrowLeft size={14}/></button>
-          <button disabled={!canWelcome||nav.index>=nav.items.length-1} onClick={()=>travel(nav.index+1)} aria-label="Forward"><ArrowRight size={14}/></button>
           <span className="deskBadge">{demoMode?"Demo mode":settings.agent.modelSpec.startsWith("swooplet:")?"Local AI":"Windows"}</span>
           <button className="deskAsk" onClick={()=>setTab("assistant")}>Ask</button>
           <button className="deskTheme" onClick={toggleTheme} aria-label={settings.appTheme==="dark"?"Switch to light mode":"Switch to dark mode"}>
@@ -625,7 +603,7 @@ export function SkydiveDashboard({
                   Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  {shortcutHelp} {settings.agent.voiceToAgent ? scoped?"Review before running.":"The shortcut starts the task." : "The shortcut pastes text."}
+                  {shortcutHelp}{settings.agent.voiceToAgent ? "" : " The shortcut pastes text."}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -656,23 +634,6 @@ export function SkydiveDashboard({
             </section>}
 
 
-            {/* Mode Switcher */}
-            <details className="runSettings">
-              <summary><ModeIcon size={16} aria-hidden="true"/>{demoMode&&scoped?"Practice arrow keys":modeMeta[settings.agent.mode].label}<span>Customize</span></summary>
-            <div className="controlChoice">
-              <ModeIcon size={17} aria-hidden="true"/>
-              <select aria-label="Control mode" value={settings.agent.mode}
-                disabled={isRunning||starting||liveActive||planning||listening||transcribing}
-                onChange={e=>{e.currentTarget.closest("details")?.removeAttribute("open");void saveAgentSettings({mode:e.target.value as AgentMode})}}>
-                <option value="dry_run">Preview only</option>
-                <option value="guide" disabled={demoMode}>Show me how</option>
-                <option value="target_app">{demoMode?"Practice arrow keys":"Control one window"}</option>
-                <option value="drive" disabled={demoMode}>Control desktop</option>
-              </select>
-              <span>{demoMode&&scoped?"Send arrow keys to the selected window.":modeMeta[settings.agent.mode].desc}</span>
-            </div>
-
-            </details>
             {/* Both window modes use isolated capture. */}
             {scoped && <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider may receive this window’s contents. Changing focus stops input. {guide && background?"Keep the window open and restored. You can stay here.":"Focus it within 5 seconds of starting."}</p>}
             {scoped && (
@@ -771,10 +732,6 @@ export function SkydiveDashboard({
               </div>
 
               <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
-                <button type="button" className="replyToggle" aria-pressed={replies.enabled}
-                  disabled={!replies.available&&!replies.enabled} onClick={()=>replies.toggle(!replies.enabled)}>
-                  {replies.available?replies.enabled?"Voice replies on":"Voice replies off":"Voice replies unavailable"}
-                </button>
                 {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
                   {[
                     ["Open Chrome", "Open Chrome"],
@@ -792,6 +749,18 @@ export function SkydiveDashboard({
                     </button>
                   ))}
                 </div>}
+                <label className="modeSwitch" title={demoMode&&scoped?"Send arrow keys to the selected window.":modeMeta[settings.agent.mode].desc}>
+                  <ModeIcon size={14} aria-hidden="true"/>
+                  <select aria-label="Control mode" value={settings.agent.mode}
+                    disabled={isRunning||starting||liveActive||planning||listening||transcribing}
+                    onChange={e=>void saveAgentSettings({mode:e.target.value as AgentMode})}>
+                    <option value="dry_run">Show me first</option>
+                    <option value="guide" disabled={demoMode}>Guide me step by step</option>
+                    <option value="target_app">{demoMode?"Practice arrow keys":"Control one window"}</option>
+                    <option value="drive" disabled={demoMode}>Do it for me</option>
+                  </select>
+                  <ChevronDown size={13} aria-hidden="true"/>
+                </label>
                 <button
                   type="button"
                   onClick={() => setTab("models")}
@@ -802,8 +771,12 @@ export function SkydiveDashboard({
                 </button>
               </div>
               <details className="taskExtras">
-                <summary>Task options{attach&&!scoped?" · Screenshot enabled":""}{includeContext?" · Preferences included":""}</summary>
+                <summary>Task options{replies.enabled?" · Voice replies on":""}{attach&&!scoped?" · Screenshot enabled":""}{includeContext?" · Preferences included":""}</summary>
                 <div className="flex flex-wrap gap-4 text-xs text-muted">
+                <button type="button" className="replyToggle" aria-pressed={replies.enabled}
+                  disabled={!replies.available&&!replies.enabled} onClick={()=>replies.toggle(!replies.enabled)}>
+                  {replies.available?replies.enabled?"Voice replies on":"Voice replies off":"Voice replies unavailable"}
+                </button>
                 <button type="button" className="text-sky-400 disabled:opacity-50" disabled={!taskInput.trim()}
                   onClick={() => saveTasks([taskInput.trim()])}>{workspace.saved.includes(taskInput.trim()) ? "Saved" : "Save workflow"}</button>
                 {!scoped && <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Save a local screenshot before this run (up to 5 retained)</label>}
@@ -911,9 +884,9 @@ export function SkydiveDashboard({
             )}
 
             {/* Two-column Workspace: Action Stream + Live Screen/UIA Inspector */}
-            <div className="runPanels grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="runPanels">
               {/* Action Timeline */}
-              <div className="lg:col-span-7 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
+              <div className="rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-[13px] font-semibold">Action timeline</h2>
                   {status && (
@@ -985,8 +958,13 @@ export function SkydiveDashboard({
                 )}
               </div>
 
+            </div>
+            <div className="taskLibrary">
+            <p className="moreTools">More tools</p>
+            <details className="rounded-2xl border border-line p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Check screen capture</summary>
               {/* Windows Vision & UIA Inspector */}
-              <div className="lg:col-span-5 rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
+              <div className="mt-3 flex flex-col">
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-[13px] font-semibold">Screen preview</h2>
                   <button
@@ -1052,8 +1030,7 @@ export function SkydiveDashboard({
                   </div>
                 )}
               </div>
-            </div>
-            <div className="taskLibrary">
+            </details>
             <details className="rounded-2xl border border-line p-4 text-sm">
               <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
               <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
