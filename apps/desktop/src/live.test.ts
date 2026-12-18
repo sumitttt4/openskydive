@@ -195,3 +195,21 @@ it("ends once under steady fan noise without starting another command",()=>{
   expect(clips).toHaveLength(1)
   expect(gate.voiced).toBe(0)
 })
+
+it.each([.018,.03,.045])("learns a fan present at mic startup and ends one phrase over it (%f)",amplitude=>{
+  const gate=new SpeechGate(25)
+  const clips:Float32Array[]=[]
+  for(let i=0;i<220;i++){
+    const frame=Float32Array.from({length:320},(_,n)=>{
+      const t=(i*320+n)/16000
+      const voice=i>=65&&i<105 ? (.08+.03*Math.sin(24*t))*Math.sin(2*Math.PI*251*t) : 0
+      return voice+amplitude*Math.sin(2*Math.PI*120*t)
+    })
+    const clip=gate.push(frame)
+    if(clip)clips.push(clip)
+    if(i===64){expect(clips).toHaveLength(0);expect(gate.voiced).toBe(0)}
+  }
+  expect(clips).toHaveLength(1)
+  expect(clips[0].length).toBeGreaterThanOrEqual(40*320)
+  expect(gate.voiced).toBe(0)
+})

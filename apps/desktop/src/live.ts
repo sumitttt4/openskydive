@@ -17,6 +17,7 @@ export class SpeechGate {
   detected = false
   endpointFrames = 0
   private ambient = 0.00004
+  private onsetPower = 0
   private peak = 0
   private steady = 0
   private baseline = 0
@@ -29,7 +30,19 @@ export class SpeechGate {
     const power = energy / frame.length
     // Learn only from idle frames. Use a lower release threshold for soft syllables.
     const threshold = Math.min(.0016,Math.max(.000036,this.ambient*4))
-    const loud = power > threshold*(this.voiced ? .55 : 1)
+    const release=Math.min(threshold,Math.max(threshold*.55,this.ambient*1.3))
+    const loud = power > (this.voiced ? release : threshold)
+    // A fan already running when the mic opens can hold the gate open forever.
+    // Only learn an uninterrupted, low-energy tone from the very start of a clip.
+    // Once speech varies, never discard or split that utterance as startup noise.
+    if (!this.voiced) this.onsetPower=loud && power<.0014 ? power : 0
+    if (!loud || Math.abs(power-this.onsetPower)>this.onsetPower*.16) this.onsetPower=0
+    if (this.onsetPower && this.voiced>=29) {
+      this.ambient=this.onsetPower
+      this.reset()
+      this.detected=false
+      return
+    }
     this.detected = loud
     if (!loud && !this.voiced) this.ambient += (power-this.ambient)*.08
     // An unchanging low hum after a clear peak can stay above the release
@@ -47,7 +60,7 @@ export class SpeechGate {
       this.voiced++
       this.quiet = 0
     } else if (!this.voiced) {
-      if (this.frames.length > 6) this.frames.shift()
+      if (this.frames.length > (this.ambient>.0001 ? 10 : 6)) this.frames.shift()
     } else this.quiet++
     if (this.frames.length > 750) this.overflow = true
     if (this.steady>=40) this.ambient=power
@@ -60,7 +73,7 @@ export class SpeechGate {
     return samples
   }
   reset() {
-    this.peak=this.steady=this.baseline=0
+    this.onsetPower=this.peak=this.steady=this.baseline=0
     this.frames = []
     this.quiet = this.voiced = 0
     this.overflow = false

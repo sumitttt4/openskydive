@@ -96,10 +96,18 @@ export function Standby({available,draft,device="default",onActive}:{available:b
       node.port.onmessage=({data})=>{
         if(closed)return
         if(Date.now()>=until){end();return}
+        const wasHearing=gate.voiced>=4
         const samples=gate.push(data.frame)
         if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.");return}
         if(gate.voiced===4&&gate.detected&&!working){received=true;setHint("Hearing speech…")}
-        if(!samples)return
+        if(!samples){
+          if(wasHearing&&!gate.voiced&&!working){
+            awake=false
+            clearTimeout(followup)
+            setHint("Steady background noise detected. Say “Hey Skydive” again.")
+          }
+          return
+        }
         if(working){
           // Keep the next phrase while the local recognizer processes the wake word.
           if(pending)end("Too many phrases. Restart standby and try again.")
