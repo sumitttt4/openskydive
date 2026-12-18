@@ -1,0 +1,47 @@
+/* Running-task pill: orb, task label, one control. Fits the 260x56 overlay window. */
+.taskPill{display:flex;align-items:center;gap:10px;width:252px;height:46px;padding:0 6px 0 7px;border-radius:999px;font-size:12px;box-shadow:0 10px 30px #0000004d}
+.taskPill-dark{background:#0b0c10f2;color:#fafafa;border:1px solid #ffffff1f}
+.taskPill-light{background:#fffffff7;color:#111;border:1px solid #0000001a}
+.taskText{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.2}
+.taskText small{font-size:10px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.taskText strong{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.taskOrb{flex:none;width:30px;height:30px;border-radius:50%;cursor:grab;
+  background:radial-gradient(circle at 35% 30%,#d9f1ff 0 12%,#6cc4ff 38%,#2a7bff 70%,#173f9c);
+  box-shadow:0 0 14px #4aa8ff80;animation:orbBreathe 2.4s ease-in-out infinite}
+.taskOrb-capturing,.taskOrb-planning{animation:orbSpin 1.1s linear infinite;
+  background:conic-gradient(from 0deg,#6cc4ff,#2a7bff,#9b7bff,#6cc4ff)}
+.taskOrb-acting{animation:orbPulse .9s ease-in-out infinite}
+.taskOrb-paused{animation:none;filter:saturate(.25);opacity:.8}
+.taskOrb-awaiting_confirm{background:radial-gradient(circle at 35% 30%,#fff4d6 0 12%,#f5c14a 45%,#c98a12);box-shadow:0 0 14px #f5c14a80}
+.taskOrb-completed{animation:none;background:radial-gradient(circle at 35% 30%,#e3fff2 0 12%,#3ad69a 45%,#13865c);box-shadow:0 0 12px #3ad69a70}
+.taskOrb-killed{animation:none;filter:grayscale(1);opacity:.6}
+.taskOrb-error{animation:none;background:radial-gradient(circle at 35% 30%,#ffe3e3 0 12%,#f87171 45%,#b42323)}
+.taskResume{flex:none;height:30px;padding:0 12px;border-radius:999px;background:#2a7bff;color:#fff;font-weight:600;font-size:12px}
+.taskResume:hover{background:#4a8fff}
+.taskStop{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#ffffff1a}
+.taskPill-light .taskStop{background:#0000000f}
+.taskStop:hover{background:#f871714d}
+.taskStopIcon{width:10px;height:10px;border-radius:2px;background:currentColor}
+@keyframes orbBreathe{50%{transform:scale(.92)}}
+@keyframes orbSpin{to{transform:rotate(360deg)}}
+@keyframes orbPulse{50%{transform:scale(1.08);box-shadow:0 0 20px #4aa8ffb0}}
+@media(prefers-reduced-motion:reduce){.taskOrb{animation:none!important}}
+/* Voice states reuse the task pill. */
+.taskOrb-idle{animation:orbBreathe 3.2s ease-in-out infinite;opacity:.9}
+.taskOrb-listening{animation:none;transition:transform 90ms linear;
+  background:radial-gradient(circle at 35% 30%,#e3f6ff 0 12%,#7fd0ff 38%,#2a7bff 70%,#173f9c);box-shadow:0 0 18px #4aa8ffa0}
+.taskKeys{flex:none;font-family:var(--font-mono);font-size:10.5px;padding:3px 7px;border-radius:6px;background:#ffffff1a;margin-right:6px}
+.taskPill-light .taskKeys{background:#0000000f}
+.taskPill-notch{border:0;border-radius:0 0 22px 22px;padding:0 18px 0 12px}
+.taskApprove,.taskSkip{flex:none;height:30px;padding:0 11px;border-radius:999px;font-size:11.5px;font-weight:600}
+.taskApprove{background:#ff7a3d;color:#1a0a02}
+.taskApprove:hover{background:#ff8f5a}
+.taskSkip{opacity:.7}
+.taskSkip:hover{opacity:1}
+.taskPill-dark .taskSkip{background:#ffffff14}
+.taskPill-light .taskSkip{background:#0000000d}
+
+/* Fluid orb drawn inside the pill orb; the gradient above stays as the fallback. */
+.taskOrb{position:relative;overflow:hidden}
+.taskOrb .fluidOrb{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;opacity:0;transition:opacity .3s}
+.taskOrb .fluidOrb[data-ready=true]{opacity:1}

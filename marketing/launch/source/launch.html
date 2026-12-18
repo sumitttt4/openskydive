@@ -1,0 +1,161 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Inter;src:url(../../../apps/desktop/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2) format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#050506;color:#f4f4f5;font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+.scene{position:relative;overflow:hidden;background:#050506}
+.grain{position:absolute;inset:-50%;pointer-events:none;z-index:50;opacity:.07;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+.vignette{position:absolute;inset:0;z-index:40;pointer-events:none;background:radial-gradient(100% 90% at 50% 50%,transparent 60%,#0006 100%)}
+.mark{position:absolute;z-index:45;width:34px;height:34px}
+.copy{position:absolute;z-index:45;font-weight:500;letter-spacing:-.022em;line-height:1.18}
+.copy b{display:block;color:#f4f4f5;font-weight:500}
+.copy span{display:block;color:#6f7078;margin-top:.55em}
+
+/* The floating pill, as in the app */
+.pill{display:inline-flex;align-items:center;gap:14px;height:64px;padding:0 10px 0 10px;border-radius:999px;background:#111214;
+  border:1px solid #ffffff12;box-shadow:inset 0 1px 0 #ffffff0d;white-space:nowrap}
+.orb{flex:none;width:44px;height:44px;border-radius:50%;background-size:cover}
+.pt{display:flex;flex-direction:column;line-height:1.15;padding-right:14px}
+.pt small{font-size:13px;color:#8b8c93;font-weight:500}
+.pt strong{font-size:19px;font-weight:600;letter-spacing:-.01em}
+.btn{height:40px;padding:0 18px;border-radius:999px;display:grid;place-items:center;font-size:15px;font-weight:600}
+.skip{background:#ffffff10;color:#c9cad0}
+.approve{background:#ff7a3d;color:#1a0a02}
+.stop{width:40px;height:40px;border-radius:50%;background:#ffffff12;position:relative}
+.stop:after{content:"";position:absolute;inset:14px;border-radius:2px;background:#e9e9ec}
+
+/* Depth of field: a blurred copy under a sharp copy masked to the focus band */
+.dof{position:absolute;inset:0}
+.dof>.layer{position:absolute;inset:0;perspective:1800px}
+.dof>.blur{filter:blur(6px) brightness(.5)}
+
+/* Run list plane */
+.plane{position:absolute;transform-style:preserve-3d}
+.runs{width:1500px;padding:44px 52px;border-radius:28px;background:#0e0f11;border:1px solid #ffffff10}
+.runs h3{font-size:30px;font-weight:600;letter-spacing:-.02em}
+.runs p.sub{font-size:17px;color:#7d7e86;margin-top:6px}
+.row{display:grid;grid-template-columns:1fr 150px 190px 150px 170px;align-items:center;gap:18px;padding:22px 0;border-top:1px solid #ffffff0c;font-size:19px}
+.row.head{font-size:15px;color:#6b6c74;border-top:0;padding-top:34px}
+.row .t{font-weight:550;color:#ececef}
+.row .m{color:#8b8c93}
+.row .a{color:#7d7e86}
+.row .n{color:#8b8c93;font-variant-numeric:tabular-nums;text-align:right}
+.chip{justify-self:start;padding:6px 13px;border-radius:999px;font-size:15px;font-weight:600}
+.done{background:#10b98122;color:#34d399}
+.asked{background:#f59e0b22;color:#fbbf24}
+.prev{background:#ffffff10;color:#b5b6bd}
+.cta{position:absolute;top:44px;right:52px;display:flex;gap:12px}
+.cta i{font-style:normal;height:46px;padding:0 22px;border-radius:999px;display:grid;place-items:center;font-size:16px;font-weight:600}
+.cta .w{background:#f4f4f5;color:#09090b}.cta .g{background:#ffffff10;color:#d4d4d8}
+</style></head>
+<body>
+<div id="root"></div>
+<script>
+const VERT=`attribute vec2 a_pos;void main(){gl_Position=vec4(a_pos,0.0,1.0);}`;
+const FRAG=`precision highp float;uniform vec2 u_resolution;uniform float u_time;uniform vec3 u_color;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
+float noise(vec2 p){vec2 i=floor(p);vec2 f=fract(p);vec2 u=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),u.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0;float a=0.6;for(int i=0;i<3;i++){v+=a*noise(p);p*=2.0;a*=0.5;}return v;}
+void main(){vec2 uv=gl_FragCoord.xy/u_resolution.xy;float t=u_time*0.22;
+vec2 drift=vec2(sin(t)+0.6*sin(t*1.7+1.3),cos(t*0.8)+0.6*cos(t*1.3+2.1));vec2 p=vec2(uv.x*1.8,uv.y)+drift*0.7;
+vec2 q=vec2(fbm(p+drift),fbm(p+vec2(3.2,1.5)-drift));float f=fbm(p+1.2*q);float g=clamp(1.0-uv.y,0.0,1.0);
+float anchor=smoothstep(0.0,0.3,uv.y);float shade=clamp(g+(f-0.5)*0.8*anchor,0.0,1.0);vec3 white=vec3(0.99,1.0,1.0);
+vec3 col=white;col=mix(col,mix(white,u_color,0.5),smoothstep(0.28,0.52,shade));col=mix(col,u_color,smoothstep(0.58,0.88,shade));
+float edge=smoothstep(0.5,0.49,distance(uv,vec2(0.5)));gl_FragColor=vec4(col*edge,edge);}`;
+const cv=document.createElement("canvas");cv.width=cv.height=256;
+const gl=cv.getContext("webgl",{preserveDrawingBuffer:true,premultipliedAlpha:false});
+const pr=gl.createProgram();for(const [t,s] of [[gl.VERTEX_SHADER,VERT],[gl.FRAGMENT_SHADER,FRAG]]){const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);gl.attachShader(pr,sh)}
+gl.linkProgram(pr);gl.useProgram(pr);const bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
+const ap=gl.getAttribLocation(pr,"a_pos");gl.enableVertexAttribArray(ap);gl.vertexAttribPointer(ap,2,gl.FLOAT,false,0,0);
+gl.uniform2f(gl.getUniformLocation(pr,"u_resolution"),256,256);
+function orb(hex,t){const n=parseInt(hex.slice(1),16);gl.uniform3f(gl.getUniformLocation(pr,"u_color"),(n>>16&255)/255,(n>>8&255)/255,(n&255)/255);
+  gl.uniform1f(gl.getUniformLocation(pr,"u_time"),t);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,6);return cv.toDataURL()}
+const COLOR={Listening:"#1a73f2",Working:"#1a73f2",Thinking:"#6b5cff",Done:"#13a36a","Approve this step?":"#e39a10"};
+function pill(state,label,extra=""){const t=(label.length*1.7)%9;
+  const right=state==="Approve this step?"?`<i class="btn skip">Skip</i><i class="btn approve">Approve</i>`:state==="Done"?"":`<i class="stop"></i>`;
+  return `<div class="pill" ${extra}><span class="orb" style="background-image:url(${orb(COLOR[state],t)})"></span><span class="pt"><small>${state}</small><strong>${label}</strong></span>${right}</div>`}
+const grain=`<div class="vignette"></div><div class="grain"></div>`;
+const mark=(x,y,s=34)=>`<img class="mark" src="mark.svg" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px">`;
+
+const scene=new URLSearchParams(location.search).get("s")||"poster";
+const root=document.getElementById("root");
+
+if(scene==="poster"){ // 1080x1350: a dense C of pills sweeping round the headline
+  const W=1080,H=1350;
+  const tasks=[["Done","Post on X"],["Working","Email Maya"],["Listening","Open Chrome"],["Approve this step?","Click “Send”"],
+    ["Done","Draft a checklist"],["Working","Rename 40 photos"],["Done","Search laptops"],["Thinking","Summarize this PDF"],
+    ["Done","Join the 3 pm call"],["Working","Fill the visa form"],["Listening","Reply to Arjun"],["Done","Save to Downloads"],
+    ["Working","Book a cab home"],["Done","Mute notifications"],["Thinking","Compare two quotes"],["Done","Open GitHub"],
+    ["Working","Clean my desktop"],["Approve this step?","Click “Post”"],["Done","Pin this window"],["Listening","Play focus music"],
+    ["Working","Export as PDF"],["Done","Set a reminder"],["Done","Translate to Hindi"],["Working","Zip the reports"]];
+  let html=`<div class="scene" style="width:${W}px;height:${H}px;perspective:1500px">`;
+  const N=46, cx=W*0.45, cy=H*0.49;
+  for(let i=0;i<N;i++){
+    const u=i/(N-1);                                   // 0 at the top end of the C, 1 at the bottom end
+    const deg=-128+u*256;                              // opening faces left
+    const a=deg*Math.PI/180;
+    const lane=i%3;                                     // three loose lanes give the ring its thickness
+    const r=350+lane*58+((i*53)%40-20);
+    const x=cx+60+Math.cos(a)*r, y=cy+Math.sin(a)*r*1.08;
+    const ends=Math.abs(deg)/128;                      // 0 on the right, 1 at the ends
+    const z=-ends*420+(lane-1)*90+((i*29)%60-30);
+    const tilt=((i*37)%30)-15;
+    const rot=deg+90+tilt;
+    const blur=Math.max(0,(ends-0.35)*9+(lane===2?1.5:0)+(z>40?2:0));
+    const light=Math.max(0.28,1-ends*0.75);
+    const [st,l]=tasks[i%tasks.length];
+    html+=`<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%) translateZ(${z}px) rotate(${rot}deg) rotateX(${(i*23)%36-18}deg) rotateY(${(i*31)%40-20}deg) scale(${0.86+lane*0.08});filter:blur(${blur.toFixed(1)}px) brightness(${light.toFixed(2)});z-index:${Math.round(100+z)}">${pill(st,l)}</div>`;
+  }
+  html+=`<div class="copy" style="left:120px;top:575px;font-size:50px;width:520px;z-index:300"><b>Say it.<br>Your PC does it.</b><span style="font-size:32px">OpenSkydive for Windows.</span></div>`;
+  html+=mark(W-100,H-104,44)+grain+`</div>`;
+  root.innerHTML=html;
+}
+
+if(scene==="runs"){ // 2000x1125, tilted run list with depth of field
+  const W=2000,H=1125;
+  const rows=[["Post the 0.4 release notes on X","Drive","done","Done","Browser","4.1 s"],
+    ["Email Maya that the build is ready","One window","asked","Asked first","Mail","6.8 s"],
+    ["Rename the 40 holiday photos by date","Drive","done","Done","Explorer","12.4 s"],
+    ["Fill the visa form from my passport scan","Guide","prev","Preview","Browser","9.2 s"],
+    ["Draft a launch checklist in Notepad","One window","done","Done","Notepad","3.3 s"],
+    ["Search laptops under 60,000 rupees","Drive","done","Done","Browser","2.7 s"],
+    ["Delete the old drafts folder","Drive","asked","Asked first","Explorer","5.0 s"],
+    ["Join the 3 pm design review","Drive","done","Done","Teams","3.9 s"],
+    ["Export the Q3 sheet as PDF","One window","done","Done","Excel","4.6 s"]];
+  const body=`<div class="runs"><h3>Run History</h3><p class="sub">Every task and every step, saved on this PC.</p>
+    <div class="cta"><i class="g">Clear history</i><i class="w">Run again</i></div>
+    <div class="row head"><span>Task</span><span>Mode</span><span>Status</span><span>App</span><span class="n">Time</span></div>
+    ${rows.map(r=>`<div class="row"><span class="t">${r[0]}</span><span class="m">${r[1]}</span><span class="chip ${r[2]}">${r[3]}</span><span class="a">${r[4]}</span><span class="n">${r[5]}</span></div>`).join("")}</div>`;
+  const plane=`<div class="plane" style="left:520px;top:-60px;transform:rotateX(50deg) rotateZ(-31deg) scale(1.25);transform-origin:50% 30%">${body}</div>`;
+  root.innerHTML=`<div class="scene" style="width:${W}px;height:${H}px">
+    <div class="dof"><div class="layer blur">${plane}</div>
+    <div class="layer" style="-webkit-mask-image:linear-gradient(150deg,transparent 18%,#000 38%,#000 62%,transparent 84%)">${plane}</div></div>
+    ${mark(W-110,H-110,44)}${grain}</div>`;
+}
+
+if(scene==="approve"){ // 2000x1125, the approval pill close up
+  const W=2000,H=1125;
+  root.innerHTML=`<div class="scene" style="width:${W}px;height:${H}px;perspective:1600px">
+    <div style="position:absolute;left:50%;top:44%;transform:translate(-50%,-50%) rotateX(18deg) rotateZ(-6deg) scale(2.3)">${pill("Approve this step?","Click “Post”")}</div>
+    <div style="position:absolute;left:50%;top:18%;transform:translate(-50%,-50%) rotateX(18deg) rotateZ(-6deg) scale(1.5);filter:blur(5px) brightness(.45)">${pill("Working","Typing your post")}</div>
+    <div style="position:absolute;left:50%;top:74%;transform:translate(-50%,-50%) rotateX(18deg) rotateZ(-6deg) scale(1.7);filter:blur(3px) brightness(.5)">${pill("Done","Posted on X")}</div>
+    <div class="copy" style="left:120px;bottom:110px;font-size:44px;width:760px"><b>It asks before the click that counts.</b><span style="font-size:30px">Unless you already said “post it”.</span></div>
+    ${mark(W-110,H-110,44)}${grain}</div>`;
+}
+
+if(scene==="voices"){ // 2000x1125: the real Talk-back voice list, tilted
+  const W=2000,H=1125;
+  const img=`<img src="voices.png" style="width:1500px;border-radius:24px;border:1px solid #ffffff14;box-shadow:none">`;
+  const plane=`<div class="plane" style="left:600px;top:-10px;transform:rotateX(42deg) rotateZ(-24deg) scale(1.02);transform-origin:50% 40%">${img}</div>`;
+  root.innerHTML=`<div class="scene" style="width:${W}px;height:${H}px">
+    <div class="dof"><div class="layer blur">${plane}</div>
+    <div class="layer" style="-webkit-mask-image:linear-gradient(140deg,transparent 26%,#000 44%,#000 70%,transparent 88%)">${plane}</div></div>
+    <div class="copy" style="left:120px;top:110px;font-size:44px;width:700px"><b>It talks back.<br>In Hindi too.</b><span style="font-size:30px">Free natural voices, on your PC.</span></div>
+    ${mark(W-110,H-110,44)}${grain}</div>`;
+}
+document.body.dataset.ready="1";
+</script>
+</body></html>

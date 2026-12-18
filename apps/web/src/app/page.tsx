@@ -1,33 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { AudioLines, Download, MousePointer2, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
+import { Download, Check, ShieldCheck, ScanEye, Mic, Cpu } from "lucide-react";
 
 import {CommandInstall, useRelease} from "./Site";
 import {FAQ, Reading} from "./Resources";
+import {DemoPlayer} from "../components/DemoPlayer";
 const repo="https://github.com/sumitttt4/openskydive";
-const examples = [
-  { name: "Email", task: "Tell Maya the Windows build is ready to test.",
-    app: "Mail", title: "Launch update", detail: "To   •   Maya",
-    body: "Hi Maya, the Windows build is ready for testing. Can you try it today?",
-    action: "Send", status: "Waiting for your approval before sending" },
-  { name: "Browser", task: "Open Chrome and search for the best laptops under ₹60,000.",
-    app: "Chrome", title: "Google Search", detail: "google.com/search?q=best+laptops+under+60000",
-    body: "Opened locally without extra model turns, then verified the destination.",
-    action: "Results", status: "Destination verified in Chrome" },
-  { name: "Notes", task: "Open Notepad and draft a checklist for the Windows launch.",
-    app: "Notepad", title: "Launch checklist", detail: "launch.txt",
-    body: "1. Test the installer\n2. Record a voice demo\n3. Publish the release notes",
-    action: "File", status: "Previewing the File menu" },
-  { name: "Interrupt", task: "Stop task. Instead, switch to the next tab.",
-    app: "Edge", title: "Mid-task redirect", detail: "Esc x2 or voice interrupt",
-    body: "Pending actions are cancelled immediately and held keys are released safely.",
-    action: "Next tab", status: "Interrupted cleanly and switched tab" },
-];
 
 export default function Home() {
-  const [index, select] = useState(0);
-  const example = examples[index];
   const {beta,installer,exe,releaseName,loaded,available}=useRelease();
   const directReady = loaded && available && !!exe;
   return (
@@ -45,25 +25,7 @@ export default function Home() {
           <div className="releaseNote">{beta ? "For isolated testing only · Respect Windows warnings · " : ""}{releaseName ? `${releaseName} · Direct download` : "Windows x64 · Open source · Apache 2.0"} · <a href="#install">All CLI options ↓</a></div>
         </div>
         <div className="sky" id="demo">
-          <div className="tabs" role="group" aria-label="Simulated tasks">
-            {examples.map((item, i) => (
-              <button key={item.name} aria-pressed={i === index} onClick={() => select(i)}>{item.name}</button>
-            ))}
-          </div>
-          <div aria-live="polite" className="stage" key={index}>
-            <div className="voice"><AudioLines size={22}/>{example.task}</div>
-            <div className="window">
-              <div className="bar">{example.app}<span aria-hidden="true">─　 □　 ×</span></div>
-              <div className="paper">
-                <div className="detail">{example.detail}</div>
-                <h3>{example.title}</h3>
-                <div className="copy">{example.body}</div>
-                <span className="target">{example.action}<MousePointer2 size={27} fill="#ff622b"/></span>
-              </div>
-            </div>
-            <div className="status"><ShieldCheck size={17}/>{example.status}</div>
-          </div>
-          <small>Interactive simulation</small>
+          <DemoPlayer/>
         </div>
       </section>
       <section id="features">
@@ -76,11 +38,11 @@ export default function Home() {
         </div>
       </section>
       <section className="previewNews">
-        <div><small>Windows · 0.3 testing preview</small>
-          <h2>“Hey Skydive, remind me in five minutes to stretch.”</h2>
-          <p>Draft tasks by voice, set local reminders and review up to three AI plans side by side. Add Windows Hello when approving flagged actions.</p>
+        <div><small>Windows · 0.4</small>
+          <h2>“Post this on X.” Done, without asking twice.</h2>
+          <p>Say the action once and OpenSkydive presses that button. Faster typing, approvals in the pill and free natural voices that run on your PC.</p>
         </div>
-        <a href="/windows-03">Explore the preview →</a>
+        <a href="/windows-04">See what’s new →</a>
       </section>
       <section id="install">
         <div><small>Getting started</small><h2>Try the offline demo.</h2>

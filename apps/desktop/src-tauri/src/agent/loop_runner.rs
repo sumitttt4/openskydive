@@ -1,6 +1,6 @@
 use crate::agent::apps::{self, AppLookup};
 use crate::agent::capture::{
-    capture_frame, capture_zoom_crop, exclude_window_from_capture, foreground_hwnd,
+    capture_frame, capture_zoom_crop, exclude_window_from_capture, focus_window, foreground_hwnd,
     set_window_click_through, verify_window_identity, FrameGate, ScreenRect,
 };
 use crate::agent::commands::{AgentCommand, ParsedLine, StreamingLineParser};
@@ -20,7 +20,7 @@ use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -117,6 +117,21 @@ pub struct AgentRuntime {
     pub superseded: AtomicBool,
     pub pending_confirm: Mutex<Option<(String, u32, oneshot::Sender<bool>)>>,
     pub active_run_id: Mutex<Option<String>>,
+    /// The window the run last worked in. Resume brings it back to the front,
+    /// because clicking Resume moves focus to OpenSkydive.
+    resume_target: AtomicIsize,
+    /// When the current approval prompt appeared, in milliseconds since the epoch.
+    confirm_opened_ms: AtomicU64,
+}
+
+/// How long pointer movement is ignored after Resume while the hand settles.
+const RESUME_GRACE_MS: u64 = 1500;
+/// Approvals that arrive sooner than this after the prompt appears are ignored,
+/// so a click already on its way cannot land on Approve by accident.
+const CONFIRM_MIN_DWELL_MS: u64 = 450;
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 impl AgentRuntime {
@@ -127,6 +142,8 @@ impl AgentRuntime {
             superseded: AtomicBool::new(false),
             pending_confirm: Mutex::new(None),
             active_run_id: Mutex::new(None),
+            resume_target: AtomicIsize::new(0),
+            confirm_opened_ms: AtomicU64::new(0),
         }
     }
 
@@ -148,8 +165,19 @@ impl AgentRuntime {
         !approved && self.answer_step("", 0, false)
     }
 
+    /// Registers the approval prompt for one exact step.
+    fn open_confirm(&self, run: &str, step: u32, tx: oneshot::Sender<bool>) {
+        self.confirm_opened_ms.store(epoch_ms(), Ordering::SeqCst);
+        if let Ok(mut slot) = self.pending_confirm.lock() {
+            *slot = Some((run.to_string(), step, tx));
+        }
+    }
+
     pub fn answer_step(&self, run: &str, step: u32, approved: bool) -> bool {
         if approved && run.is_empty() { return false; }
+        if approved && epoch_ms().saturating_sub(self.confirm_opened_ms.load(Ordering::SeqCst)) < CONFIRM_MIN_DWELL_MS {
+            return false;
+        }
         if let Ok(mut slot) = self.pending_confirm.lock() {
             if !run.is_empty() && !matches!(slot.as_ref(), Some((r,s,_)) if r==run && *s==step) { return false; }
             if let Some((_, _, tx)) = slot.take() {
@@ -161,7 +189,11 @@ impl AgentRuntime {
     }
 
     pub fn resume_from_pause(&self) {
-        self.killswitch.clear_pause();
+        let target = self.resume_target.load(Ordering::SeqCst);
+        if target != 0 && foreground_hwnd() != target {
+            let _ = focus_window(target);
+        }
+        self.killswitch.resume_with_grace(RESUME_GRACE_MS);
     }
 }
 
@@ -239,6 +271,7 @@ pub fn spawn_with_review(
 
     // Arm before handing off so a prompt Stop cannot be lost during startup.
     runtime.superseded.store(false, Ordering::SeqCst);
+    runtime.resume_target.store(0, Ordering::SeqCst);
     runtime.killswitch.arm_with_target(req.mode == AgentMode::Drive, req.mode.needs_window());
     let run_id = Uuid::new_v4().to_string();
     if let Ok(mut id) = runtime.active_run_id.lock() {
@@ -328,6 +361,7 @@ async fn run_loop(
     let mut review_labels: Option<Vec<String>> = None;
     let mut pending_crop: Option<String> = None;
     let mut active_task = req.task.clone();
+    let mut said_approval_used = false;
 
     // Helper to record a deterministic local step event.
     let emit_local_step = |step_idx: u32, raw: String, label: String, status: &str, detail: String, dispatch_ms: u64| {
@@ -697,6 +731,15 @@ async fn run_loop(
             while runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
+            // Resume refocuses the target window. Give Windows a moment to finish
+            // the switch so the focus checks below do not end the run.
+            let target = runtime.resume_target.load(Ordering::SeqCst);
+            if target != 0 && !background {
+                for _ in 0..30 {
+                    if foreground_hwnd() == target || runtime.cancelled() { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
         }
         if runtime.cancelled() {
             final_status = "killed".into();
@@ -787,6 +830,9 @@ async fn run_loop(
         sync_stage_window(&app, frame.capture_rect, !background);
         metrics.screen_capture_ms += frame.capture_ms;
         let inspection = inspect_window(target_hwnd, &frame);
+        if !background && inspection.hwnd != 0 {
+            runtime.resume_target.store(inspection.hwnd, Ordering::SeqCst);
+        }
         metrics.accessibility_ms += inspection.inspect_ms;
         if let Some(target) = &req.background {
             if frame.target_hwnd != Some(target.hwnd) || frame.window_title != target.title
@@ -1020,10 +1066,27 @@ async fn run_loop(
                         }
 
                         let mut verdict = evaluate_command(&cmd, Some(&inspection), &safety_cfg);
+                        // Text-only planners cannot see the screen. Ask only when their pointer
+                        // target is not a control Windows can name; typing and keys follow the
+                        // normal rules above.
                         if matches!(req.provider.model_spec.trim().to_ascii_lowercase().split(':').next(),Some("opencode"|"claude-cli"|"acp"|"swooplet"))
+                            && cmd.target_point().is_some() && !crate::agent::safety::target_is_known_control(&cmd, &inspection)
                             && (cmd.is_mutating() || matches!(&cmd,AgentCommand::Move{..})) && verdict.action == SafetyAction::Allow {
                             verdict.action = SafetyAction::Confirm;
                             verdict.reason = "Text-only plan. Verify the target and action.".into();
+                        }
+
+                        // "Post this on X" already approves clicking Post: ask again only
+                        // for a second such step in the same run, or for money and deleting.
+                        if verdict.action == SafetyAction::Confirm
+                            && !said_approval_used
+                            && matches!(verdict.rule.as_str(), "risky_ui_target" | "windows_confirm_combo")
+                            && crate::agent::safety::request_approves(&req.task, &cmd, Some(&inspection))
+                        {
+                            said_approval_used = true;
+                            verdict.action = SafetyAction::Allow;
+                            verdict.reason = "You asked for this in your request.".into();
+                            verdict.rule = "said_in_request".into();
                         }
 
                         if verdict.action == SafetyAction::Deny {
@@ -1053,9 +1116,7 @@ async fn run_loop(
                         // Interactive confirmation in live Drive / TargetApp mode.
                         if verdict.action == SafetyAction::Confirm && !dry_run {
                             let (c_tx, c_rx) = oneshot::channel::<bool>();
-                            if let Ok(mut slot) = runtime.pending_confirm.lock() {
-                                *slot = Some((run_id.clone(), step_index, c_tx));
-                            }
+                            runtime.open_confirm(&run_id, step_index, c_tx);
 
                             let prompt = ConfirmPromptPayload {
                                 run_id: run_id.clone(),
@@ -1119,8 +1180,11 @@ async fn run_loop(
                                 final_summary = "Approval declined, expired or cancelled.".into();
                                 break 'turns;
                             }
-                            // Approval takes focus. Require the original foreground window
-                            // and a fresh, matching capture before using the old plan.
+                            // Approving from the dashboard takes focus. Bring the target back
+                            // ourselves, then require a fresh, matching capture before acting.
+                            if inspection.hwnd != 0 && foreground_hwnd() != inspection.hwnd {
+                                let _ = focus_window(inspection.hwnd);
+                            }
                             let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
                             let mut unchanged = false;
                             while !runtime.cancelled() && std::time::Instant::now() < until {
@@ -1685,6 +1749,26 @@ mod recovery_tests {
     }
 }
 
+
+#[test]
+fn approval_is_ignored_right_after_the_prompt_appears() {
+    let runtime=AgentRuntime::new();
+    let (tx,mut rx)=oneshot::channel();
+    runtime.open_confirm("one",1,tx);
+    assert!(!runtime.answer_step("one",1,true));
+    runtime.confirm_opened_ms.store(epoch_ms()-CONFIRM_MIN_DWELL_MS-1,Ordering::SeqCst);
+    assert!(runtime.answer_step("one",1,true));
+    assert_eq!(rx.try_recv(),Ok(true));
+}
+
+#[test]
+fn declining_is_never_delayed() {
+    let runtime=AgentRuntime::new();
+    let (tx,mut rx)=oneshot::channel();
+    runtime.open_confirm("one",1,tx);
+    assert!(runtime.answer_step("one",1,false));
+    assert_eq!(rx.try_recv(),Ok(false));
+}
 
 #[test]
 fn confirmation_applies_once_to_exact_step() {

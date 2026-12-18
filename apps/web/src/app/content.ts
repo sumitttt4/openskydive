@@ -64,6 +64,12 @@ export const pages:Record<string,[string,string,string[][]]>={
   download:["OpenSkydive for Windows","Windows 10 and 11 · x64. Choose the setup EXE for a standard install or the MSI for managed devices. You only need one.",[
     ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Check the publisher in Windows before running it. Stable builds require a valid publisher signature. Unsigned previews are for isolated testing only. Never bypass a browser or Windows block."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
+  "windows-04":["What’s new in OpenSkydive 0.4","A faster, calmer Windows agent. These features are in the 0.4 build and may be missing from earlier downloads.",[
+    ["Say it once","When your request already says post, send, reply or share, OpenSkydive presses that one button without asking again. Payments, deletes and account changes still ask every time. Anything else it was not told to do still needs your approval."],
+    ["Fewer, quicker approvals","Approvals appear in the pill next to the task. Read the step and choose Allow or Deny. The prompt stays open briefly so a stray click cannot approve it."],
+    ["Faster typing","Text is typed in short batches instead of one key at a time. Typing still stops when you move the mouse, press a key or switch fields."],
+    ["Natural talk-back voices","Open Voice and download a free voice such as Amy, Ryan or Priyamvada. Voices run on your PC with no account or cloud audio. Each voice is about 60 MB and is checked against a published checksum. Windows voices remain the fallback."],
+    ["A cleaner app","Mission Control, onboarding and the task pill were redesigned with one typeface, clearer icons and a live orb that shows listening, thinking and acting."]]],
   "windows-03":["What’s new in OpenSkydive 0.3","Windows testing preview. These features are in the 0.3 build and may be missing from earlier downloads.",[
     ["Speak without opening a task","With a local speech model selected, turn on standby in the sidebar. Say “Hey Skydive, open Notepad” in one phrase. Check the draft before you run it. Standby listens locally for up to 15 minutes and processes clips even when the wake phrase is absent."],
     ["Set a reminder","In Assistant, enter “Remind me in five minutes to stretch”. Choose Set reminder. You can snooze, repeat daily or remove it. Keep OpenSkydive running. If Windows suspends the app, a reminder can appear late."],

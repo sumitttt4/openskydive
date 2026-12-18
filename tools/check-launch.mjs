@@ -56,6 +56,7 @@ assert(site("download.html").includes('href="/privacy"'));
 assert(site("download.html").includes('href="/terms"'));
 assert(site("terms.html").includes("Apache License, Version 2.0"));
 assert(site("_headers").includes("microphone=()"));
-assert(site("index.html").includes('href="/windows-03"'));
+assert(site("index.html").includes('href="/windows-04"'));
+assert(site("windows-04.html").includes("Natural talk-back voices"));
 assert(site("windows-03.html").includes("Windows Hello"));
 assert(privacy.includes("Assistant data in 0.3"));

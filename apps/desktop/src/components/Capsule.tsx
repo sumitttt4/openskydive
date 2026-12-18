@@ -1,6 +1,6 @@
 import {useBuddy} from "./Buddy"
+import "./taskPill.css"
 import { useEffect, useState, type CSSProperties } from "react";
-import { AlertCircle, Check, ClipboardCheck } from "lucide-react";
 import { api, listenEvent } from "../tauriApi";
 import type {
   AgentStatusEvent,
@@ -11,6 +11,19 @@ import type {
   RmsPayload,
 } from "../types";
 import { formatShortcut } from "../customization";
+import { voiceProblem } from "../voiceErrors";
+import { FluidOrb } from "./FluidOrb";
+
+/** Color and pace of the pill's fluid orb for each state. */
+function orbLook(phase: string, speed?: number): { color: string; speed: number } {
+  const looks: Record<string, [string, number]> = {
+    idle: ["#2a7bff", 0.8], listening: ["#1a73f2", 1.6], capturing: ["#6b5cff", 3], planning: ["#6b5cff", 3],
+    acting: ["#1a73f2", 2.4], awaiting_confirm: ["#e39a10", 1.2], paused: ["#8a929b", 0.5],
+    completed: ["#13a36a", 0.8], killed: ["#8a929b", 0.4], error: ["#d23b3b", 0.6],
+  };
+  const [color, pace] = looks[phase] ?? looks.idle;
+  return { color, speed: speed ?? pace };
+}
 
 const BAR_COUNT = 12;
 const DEFAULT_BARS = Array.from({ length: BAR_COUNT }, () => 0.14);
@@ -110,30 +123,13 @@ export function Capsule() {
       style={{ opacity: Math.min(100, Math.max(30, opacity)) / 100 }}
     >
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
-        <div role="status" className="flex items-center justify-between rounded-full px-4 text-xs shadow-lg border"
-          style={{
-            width: 256,
-            height: 44,
-            background: look.theme === "dark" ? "#0b0b0b" : "#ffffff",
-            borderColor: look.theme === "dark" ? "#252525" : "#e5e7eb",
-            color: look.theme === "dark" ? "#fafafa" : "#111111",
-          }}>
-          <span data-tauri-drag-region title="Drag voice companion" className="cursor-grab px-1 opacity-60">⠿</span>
-          <span className="rounded-full w-2 h-2 shrink-0" style={{ background: agent.phase === "error" ? "#f87171" : agent.phase === "awaiting_confirm" ? "#e7b34a" : agent.phase === "completed" ? "#36c98f" : "#ff7135" }} />
-          <span className="truncate font-medium">{{
-            capturing: "Reading screen", planning: "Understanding", acting: agent.mode === "dry_run" ? "Previewing" : "Working",
-            awaiting_confirm: "Waiting for approval", paused: "Paused", completed: agent.mode === "dry_run" ? "Preview done" : "Completed",
-            killed: "Stopped", error: "Error",
-          }[agent.phase]}</span>
-          {["completed","killed","error"].includes(agent.phase)
-            ? <span className="opacity-65 text-[11px]">History</span>
-            : <button type="button" title="Stop task (Esc twice)" aria-label="Stop task"
-                className="rounded-full px-2.5 py-1 text-xs font-semibold shrink-0"
-                style={{background:"#ff7135",color:"#111111"}}
-                onClick={()=>void api.agentStopRun().catch(()=>setStopError(true))}>
-                {stopError?"Esc × 2":"Stop"}
-              </button>}
-        </div>
+        <AgentPill agent={agent} dark={look.theme === "dark"} stopError={stopError}
+          onStop={() => void api.agentStopRun().catch(() => setStopError(true))}
+          onResume={() => void api.agentResumeRun().catch(() => setStopError(true))}
+          onAnswer={approved => {
+            const c = agent.confirm;
+            if (c) void api.agentConfirmStep(approved, c.runId, c.stepIndex, false).catch(() => setStopError(true));
+          }} />
       ) : <OverlayPill
         look={look}
         phase={status.phase}
@@ -149,15 +145,87 @@ export function Capsule() {
   );
 }
 
+// ------------------------------------------------------------------ task pill
+
+const PHASE_LABEL: Record<AgentStatusEvent["phase"], string> = {
+  idle: "Ready",
+  capturing: "Looking",
+  planning: "Thinking",
+  acting: "Working",
+  awaiting_confirm: "Approve in OpenSkydive",
+  paused: "Paused",
+  completed: "Done",
+  killed: "Stopped",
+  error: "Something went wrong",
+};
+
+/** Shortens a spoken or typed task to a short label, as in "Play 2048". */
+export function taskLabel(task: string): string {
+  const clean = task.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
+  if (!clean) return "";
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+interface AgentPillProps {
+  agent: AgentStatusEvent;
+  dark: boolean;
+  stopError: boolean;
+  onStop: () => void;
+  onResume: () => void;
+  /** Approve or skip the step waiting for approval. Absent: approval happens in the dashboard. */
+  onAnswer?: (approved: boolean) => void;
+}
+
+/**
+ * The running-task pill: an orb that shows what OpenSkydive is doing, the task
+ * itself, and one control. Paused runs resume from here, without switching
+ * windows, because this overlay never takes focus.
+ */
+export function AgentPill({ agent, dark, stopError, onStop, onResume, onAnswer }: AgentPillProps) {
+  const finished = ["completed", "killed", "error"].includes(agent.phase);
+  const paused = agent.phase === "paused";
+  // Windows Hello approvals must happen in the dashboard.
+  const asking = agent.phase === "awaiting_confirm" && !!agent.confirm && !!onAnswer
+    && localStorage.getItem("hello-confirm") !== "1";
+  const label = asking ? agent.confirm!.commandLabel : taskLabel(agent.task) || PHASE_LABEL[agent.phase];
+  const phase = agent.mode === "dry_run" && agent.phase === "acting" ? "Previewing"
+    : agent.mode === "dry_run" && agent.phase === "completed" ? "Preview done"
+    : asking ? "Approve this step?"
+    : PHASE_LABEL[agent.phase];
+  return (
+    <div role="status" aria-label={`${phase}: ${label}`} data-phase={agent.phase}
+      className={`taskPill ${dark ? "taskPill-dark" : "taskPill-light"}`}>
+      <span data-tauri-drag-region title="Drag" className={`taskOrb taskOrb-${agent.phase}`} aria-hidden>
+        <FluidOrb {...orbLook(agent.phase)} />
+      </span>
+      <span className="taskText">
+        <small>{phase}</small>
+        <strong title={agent.task}>{label}</strong>
+      </span>
+      {paused && <button type="button" className="taskResume" onClick={onResume}>Resume</button>}
+      {asking && <>
+        <button type="button" className="taskSkip" onClick={() => onAnswer!(false)} title="Skip and stop the task" aria-label="Skip this step">Skip</button>
+        <button type="button" className="taskApprove" onClick={() => onAnswer!(true)} title={agent.confirm!.reason}>Approve</button>
+      </>}
+      {!finished && !asking && (
+        <button type="button" className="taskStop" onClick={onStop}
+          title="Stop (or press Esc twice)" aria-label={stopError ? "Press Esc twice to stop" : "Stop task"}>
+          {stopError ? <span className="text-[10px] font-semibold">Esc×2</span> : <span className="taskStopIcon" />}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ shared pill
 
 const NOTCH_SIZES: Record<Phase, { w: number; h: number }> = {
-  idle: { w: 236, h: 38 },
-  listening: { w: 340, h: 46 },
-  transcribing: { w: 260, h: 40 },
-  pasted: { w: 270, h: 40 },
-  copied: { w: 300, h: 40 },
-  error: { w: 360, h: 46 },
+  idle: { w: 260, h: 50 },
+  listening: { w: 340, h: 54 },
+  transcribing: { w: 280, h: 50 },
+  pasted: { w: 300, h: 50 },
+  copied: { w: 300, h: 50 },
+  error: { w: 360, h: 54 },
 };
 
 const PET_ANIMATION: Record<Phase, string> = {
@@ -181,154 +249,70 @@ export interface OverlayPillProps {
   dragRegion?: boolean;
 }
 
+/** Keeps the end of a live transcript, where the newest words are. */
+export function latestWords(text?: string, max = 34): string {
+  const clean = (text ?? "").replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const tail = clean.slice(-max);
+  // Drop a cut-off first word, but keep it when the cut falls between words.
+  const cutMidWord = clean[clean.length - max - 1] !== " ";
+  return "…" + (cutMidWord ? tail.slice(tail.indexOf(" ") + 1) : tail);
+}
+
 export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, appExe, message, dragRegion }: OverlayPillProps) {
   const dark = look.theme === "dark";
   const notch = look.style === "notch";
-  const bg = dark ? (notch ? "#050505" : "rgba(17,17,17,0.95)") : notch ? "#FFFFFF" : "rgba(255,255,255,0.97)";
-  const fg = dark ? "#FFFFFF" : "#111111";
-  const muted = dark ? "rgba(255,255,255,0.58)" : "rgba(17,17,17,0.55)";
-  const chip = dark ? "rgba(255,255,255,0.10)" : "rgba(17,17,17,0.06)";
   const app = formatApp(appExe);
   const size = NOTCH_SIZES[phase] ?? NOTCH_SIZES.idle;
+  const level = bars.length ? bars.reduce((a, b) => a + b, 0) / bars.length : 0;
+  const problem = phase === "error" ? voiceProblem(message) : null;
+  const finishHint = message === "Review" ? "Pause to review"
+    : message === "Tap again" ? `${shortcut} to finish`
+    : message === "Release" ? "Release to finish" : "Listening";
 
-  const style: CSSProperties & Record<string, string | number> = {
-    backgroundColor: bg,
-    color: fg,
-    "--notch-bg": bg,
-    ...(notch
-      ? {
-          width: size.w,
-          height: size.h,
-          transition: "width 420ms cubic-bezier(0.32,0.72,0,1), height 420ms cubic-bezier(0.32,0.72,0,1)",
-        }
-      : { width: 252, height: 48 }),
-    boxShadow:
-      phase === "listening"
-        ? `0 8px 28px rgba(0,0,0,0.28), 0 0 0 1px ${look.accent}55`
-        : "0 8px 28px rgba(0,0,0,0.25)",
-  };
+  const [label, main] = {
+    idle: ["Ready", "Say a task"],
+    listening: [`${finishHint} · ${seconds}s`, latestWords(partial) || "Listening…"],
+    transcribing: ["One moment", "Transcribing…"],
+    pasted: ["Done", message || (app ? `Ready for ${app}` : "OpenSkydive ready")],
+    copied: ["Copied", "Press Ctrl + V to paste"],
+    error: [problem?.hint ?? "", problem?.title ?? "Voice command failed"],
+  }[phase] ?? ["", ""];
 
+  const orbPhase = { idle: "idle", listening: "listening", transcribing: "planning", pasted: "completed", copied: "completed", error: "error" }[phase];
   const pet = look.petImage ? (
-    <img
-      src={look.petImage}
-      alt=""
-      aria-hidden
-      draggable={false}
-      className={`pet ${PET_ANIMATION[phase]} h-[22px] w-[22px] rounded-full object-cover shrink-0`}
-    />
+    <img src={look.petImage} alt="" aria-hidden draggable={false}
+      className={`pet ${PET_ANIMATION[phase]} h-[30px] w-[30px] rounded-full object-cover shrink-0`} />
   ) : look.pet ? (
-    <span className={`pet ${PET_ANIMATION[phase]} text-[17px] leading-none shrink-0`} aria-hidden>
-      {look.pet}
-    </span>
+    <span className={`pet ${PET_ANIMATION[phase]} text-[22px] leading-none shrink-0`} aria-hidden>{look.pet}</span>
   ) : null;
 
-  const liveDot = (
-    <span className="relative flex h-2.5 w-2.5 shrink-0">
-      <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ backgroundColor: look.accent }} />
-      <span className="relative inline-flex rounded-full h-2.5 w-2.5" style={{ backgroundColor: look.accent }} />
-    </span>
-  );
-
-  const check = (
-    <span className="flex h-4 w-4 items-center justify-center rounded-full shrink-0" style={{ backgroundColor: look.accent, color: dark ? "#050505" : "#FFFFFF" }}>
-      <Check className="h-3 w-3 stroke-[3]" />
-    </span>
-  );
+  const style: CSSProperties & Record<string, string | number> = notch
+    ? {
+        "--notch-bg": dark ? "#050505" : "#FFFFFF",
+        width: size.w,
+        height: size.h,
+        transition: "width 420ms cubic-bezier(0.32,0.72,0,1), height 420ms cubic-bezier(0.32,0.72,0,1)",
+      }
+    : {};
 
   return (
-    <div
-      className={`relative flex items-center justify-between gap-3 ${notch ? "notch-shape px-5" : "rounded-full px-4"} ${
-        !notch && !dark ? "border border-black/10" : !notch ? "border border-white/10" : ""
-      }`}
-      style={style}
-      data-tauri-drag-region={dragRegion ? true : undefined}
-    >
-      {notch && (
-        <>
-          <span aria-hidden className="notch-ear notch-ear-left" />
-          <span aria-hidden className="notch-ear notch-ear-right" />
-        </>
-      )}
-
-      {phase === "listening" && (
-        <>
-          <div className="flex items-center gap-2 shrink-0">
-            {pet ?? liveDot}
-            {notch && app && <span className="text-[11px] max-w-[72px] truncate" style={{ color: muted }}>{app}</span>}
-          </div>
-          {partial ? (
-            <p className="text-[12px] truncate flex-1 font-medium text-center">{partial}</p>
-          ) : (
-            <div className="flex-1 flex items-center justify-center gap-[3px]" aria-label="Live audio waveform">
-              {bars.map((level, idx) => (
-                <span
-                  key={idx}
-                  className="w-[3px] rounded-full transition-[height] duration-75"
-                  style={{
-                    height: `${Math.max(4, Math.round(level * (notch ? 20 : 22)))}px`,
-                    opacity: 0.35 + level * 0.65,
-                    backgroundColor: idx % 4 === 1 ? look.accent : fg,
-                  }}
-                />
-              ))}
-            </div>
-          )}
-          <span className="font-mono-code text-[11px] tabular-nums shrink-0" style={{ color: muted }}>
-            {message && ["Review","Tap again","Release"].includes(message) ? message+" · " : ""}{seconds}s
-          </span>
-        </>
-      )}
-
-      {phase === "transcribing" && (
-        <div className="flex items-center justify-center gap-2.5 w-full">
-          {pet}
-          <span
-            className="h-3.5 w-3.5 rounded-full border-[1.75px] animate-spin"
-            style={{ borderColor: chip, borderTopColor: look.accent }}
-          />
-          <span className="text-[12px] font-medium">Transcribing…</span>
-        </div>
-      )}
-
-      {phase === "pasted" && (
-        <div className="flex items-center justify-center gap-2 w-full">
-          {pet ?? check}
-          {pet && check}
-          <span className="text-[12px] font-medium truncate">
-            {message || (app ? `Ready for ${app}` : "OpenSkydive ready")}
-          </span>
-        </div>
-      )}
-
-      {phase === "copied" && (
-        <div className="flex items-center justify-center gap-2 w-full">
-          {pet}
-          <ClipboardCheck className="h-3.5 w-3.5 shrink-0" style={{ color: look.accent }} />
-          <span className="text-[12px] font-medium">Copied, press Ctrl + V</span>
-        </div>
-      )}
-
-      {phase === "error" && (
-        <div className="flex items-center gap-2 w-full overflow-hidden" title={message || ""}>
-          {pet}
-          <AlertCircle className="h-3.5 w-3.5 text-[#F87171] shrink-0" />
-          <span className="text-[11.5px] truncate" style={{ color: muted }}>
-            {message || "Voice command failed"}
-          </span>
-        </div>
-      )}
-
-      {phase === "idle" && (
-        <div className="flex items-center justify-between w-full gap-2">
-          <span className="flex items-center gap-2 text-[12px]" style={{ color: muted }}>
-            {pet ?? <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: look.accent }} />}
-            Ready
-          </span>
-          <span className="font-mono-code text-[10.5px] px-1.5 py-0.5 rounded truncate" style={{ backgroundColor: chip }}>
-            {shortcut}
-          </span>
-        </div>
-      )}
+    <div role="status" aria-label={`${main}. ${label}`} data-phase={phase}
+      className={`taskPill ${dark ? "taskPill-dark" : "taskPill-light"} ${notch ? "notch-shape taskPill-notch" : ""}`}
+      style={style} data-tauri-drag-region={dragRegion ? true : undefined}>
+      {notch && <>
+        <span aria-hidden className="notch-ear notch-ear-left" />
+        <span aria-hidden className="notch-ear notch-ear-right" />
+      </>}
+      {pet ?? <span aria-hidden className={`taskOrb taskOrb-${orbPhase}`}
+        style={phase === "listening" ? { transform: `scale(${(0.86 + Math.min(1, level * 1.6) * 0.3).toFixed(3)})` } : undefined}>
+        <FluidOrb {...orbLook(orbPhase, phase === "listening" ? 1 + Math.min(1, level * 1.6) * 3 : undefined)} />
+      </span>}
+      <span className="taskText">
+        <small>{label}</small>
+        <strong title={phase === "error" ? message ?? "" : undefined}>{main}</strong>
+      </span>
+      {phase === "idle" && <span className="taskKeys">{shortcut}</span>}
     </div>
   );
 }

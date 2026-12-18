@@ -1,0 +1,221 @@
+/*
+ * OpenSkydive brand and design system. Loaded last, so it is the source of truth
+ * for the desktop window. Calm neutral surfaces (after Dayspace), one sunrise
+ * accent from the logo (after Freefall), one typeface, a 4px spacing grid.
+ *
+ *  Type       Inter Variable for everything, keys and codes included (no monospace).
+ *             12 caption · 13 body · 14 emphasis · 15 card title · 22 page title · 32 hero
+ *  Spacing    4 · 8 · 12 · 16 · 20 · 24 · 32 · 48
+ *  Radius     8 controls · 12 cards · 16 window · 999 pills
+ *  Color      ink fills primary buttons; sunrise marks brand moments only:
+ *             focus, the current page, progress, toggles and live state.
+ */
+.osDesktop,.osDesktop:has(.deskWindow){
+  --font-sans:"Inter Variable","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-heading:var(--font-sans);
+  --font-serif:var(--font-sans);
+  --font-mono:var(--font-sans);
+  --brand:#ff6a2b;--brand-strong:#e8520f;--brand-soft:#fff1ea;
+  --ease-out:cubic-bezier(.23,1,.32,1);
+  --r-control:8px;--r-card:12px;--r-window:16px;
+  --paper:#f4f4f5;--color-canvas:#fff;--color-surface:#fff;--color-subtle:#f4f4f5;
+  --color-line:#e7e7ea;--color-line-strong:#d4d4d8;
+  --color-ink:#18181b;--color-ink-soft:#3f3f46;--color-muted:#61616b;--color-faint:#7c7c86;
+  --accent:#18181b;--accentText:#fff;--focus:var(--brand);
+  --color-sky-400:var(--brand-strong);--color-sky-500:var(--brand);
+  --desk-shadow:0 1px 2px #0000000a,0 0 0 1px #0000000a;
+  font:13px/1.5 var(--font-sans);
+  letter-spacing:-.003em;
+  font-feature-settings:"cv11","ss01";
+}
+.dark .osDesktop,.dark .osDesktop:has(.deskWindow){
+  --brand:#ff7a3d;--brand-strong:#ff8a52;--brand-soft:#2a1409;
+  --paper:#0f0f11;--color-canvas:#09090b;--color-surface:#121215;--color-subtle:#1b1b1f;
+  --color-line:#25252a;--color-line-strong:#36363d;
+  --color-ink:#f4f4f5;--color-ink-soft:#d4d4d8;--color-muted:#a1a1aa;--color-faint:#8b8b94;
+  --accent:#f4f4f5;--accentText:#09090b;
+  --desk-shadow:0 0 0 1px #ffffff0a;
+}
+
+/* Shell */
+.osDesktop:has(.deskWindow){background:var(--paper);padding:8px;gap:8px}
+.osDesktop>aside:first-child{font-family:var(--font-sans);padding:0 6px;gap:12px}
+.deskBrand{height:44px;margin:0 4px;font-size:14px;font-weight:620;letter-spacing:-.02em}
+.deskBrand img{width:20px;height:20px}
+.deskGroup{padding:16px 8px 6px;font-size:11px;font-weight:550;letter-spacing:.04em;color:var(--color-faint)}
+.osDesktop aside nav button{min-height:32px;padding:6px 10px;gap:10px;font-size:13px;font-weight:500;color:var(--color-muted);border-radius:var(--r-control);transition:background-color .15s,color .15s}
+.osDesktop aside nav button svg{width:18px;height:18px}
+.osDesktop aside nav button[aria-current]{background:var(--color-canvas);color:var(--color-ink);box-shadow:var(--desk-shadow)}
+.osDesktop aside nav button[aria-current] svg{color:var(--brand)}
+.deskAccount{border-radius:var(--r-control);border-top:0;padding:10px 8px}
+.deskAccount>span:first-child{background:var(--brand-soft);color:var(--brand-strong);border-radius:9px}
+.deskWindow{border:0;border-radius:var(--r-window);box-shadow:var(--desk-shadow)}
+.deskTools{height:52px;padding:0 16px;gap:10px;font-family:var(--font-sans)}
+.deskBadge{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--color-subtle);color:var(--color-muted);border-radius:999px;padding:3px 10px 3px 8px;font-size:11.5px;font-weight:500;letter-spacing:0;text-transform:none}
+.deskBadge:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--brand)}
+
+/* Page frame: one width, one header rhythm for every page */
+.osDesktop .deskWindow main{padding:32px clamp(20px,4vw,48px) 56px;font-size:13px}
+.osDesktop main>div:not([hidden]){max-width:860px}
+.osDesktop .providerPage{max-width:none}
+.osDesktop .deskWindow main :is(h1,h2,h3,.font-display){font-family:var(--font-sans);letter-spacing:-.02em}
+.osDesktop .deskWindow main h1,.osDesktop .providerPage h1{font-size:22px;line-height:1.3;font-weight:620;margin:0}
+.osDesktop .deskWindow main h1+p,.osDesktop .providerPage h1+p{margin-top:4px;font-size:13px;color:var(--color-muted)}
+.osDesktop .deskWindow main h2,.osDesktop .deskWindow main .text-xl{font-size:15px;font-weight:600;line-height:1.4}
+.osDesktop .deskWindow main .text-lg{font-size:15px;font-weight:600}
+.osDesktop .eyeline,.osDesktop .moreTools{font:550 11px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--color-faint)}
+
+/* Cards */
+.osDesktop .deskWindow main :is(.rounded-2xl,.pBox,.deskList,.deskNext){border-radius:var(--r-card);border-color:var(--color-line);background:var(--color-surface)}
+.osDesktop .deskWindow main .rounded-xl{border-radius:10px;border-color:var(--color-line)}
+.osDesktop .deskWindow main .rounded-2xl.p-5,.osDesktop .deskWindow main .rounded-2xl.p-6{padding:20px}
+
+/* Buttons: primary (ink), secondary (outlined), text links */
+.osDesktop :is(.osAction,.osLink){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 14px;border-radius:var(--r-control);font-size:13px;font-weight:550;line-height:1;white-space:nowrap;transition:background-color .15s,opacity .15s,transform .16s var(--ease-out)}
+.osDesktop .osAction{background:var(--accent);color:var(--accentText);border:1px solid transparent}
+.osDesktop .osLink{background:var(--color-canvas);color:var(--color-ink);border:1px solid var(--color-line-strong)}
+.osDesktop .osAction:hover:not(:disabled){opacity:.86;filter:none}
+.osDesktop .osLink:hover:not(:disabled){background:var(--color-subtle);filter:none}
+.osDesktop :is(.osAction,.osLink,.obPrimary,.obGhost,.taskStop,.taskResume):active:not(:disabled){transform:scale(.97)}
+.osDesktop .deskTools .deskAsk{height:30px;border-radius:var(--r-control);font-weight:550}
+
+/* Form controls */
+.osDesktop .deskWindow main :is(input[type=text],input[type=search],input[type=url],input[type=password],input[type=datetime-local],input:not([type]),select,textarea){border-radius:var(--r-control);border-color:var(--color-line-strong);font-size:13px}
+.osDesktop .deskWindow main :is(input,select,textarea):focus-visible{outline:2px solid color-mix(in srgb,var(--brand) 60%,transparent);outline-offset:1px}
+.osDesktop :is(input[type=checkbox],input[type=radio],input[type=range]){accent-color:var(--brand)}
+.osDesktop :focus-visible{outline-color:var(--brand)}
+.osDesktop kbd{font-family:var(--font-mono)}
+
+/* Safety cards */
+.safetyCards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.safetyCards>div{display:grid;gap:6px;align-content:start;padding:16px;border:1px solid var(--color-line);border-radius:var(--r-card);background:var(--color-surface)}
+.safetyCards svg{color:var(--brand);margin-bottom:6px}
+.safetyCards strong{font-size:14px;font-weight:600}
+.safetyCards p{font-size:12.5px;line-height:1.5;color:var(--color-muted)}
+@media(max-width:860px){.safetyCards{grid-template-columns:1fr}}
+
+/* Run History tags */
+.runTag{border-radius:999px;padding:2px 8px;font-size:11px;font-weight:550;background:var(--color-subtle);color:var(--color-muted);text-transform:capitalize}
+.runTag[data-status=completed]{background:color-mix(in srgb,var(--color-success) 14%,transparent);color:var(--color-success)}
+.runTag:is([data-status=failed],[data-status=error],[data-status=killed]){background:var(--color-danger-bg);color:var(--color-danger)}
+
+/* Onboarding uses the same accent */
+.onboarding{--ob-accent:var(--brand)}
+
+@media (prefers-reduced-motion:reduce){
+  .osDesktop *{transition-duration:0s!important}
+}
+
+/* Setup keeps its larger display titles */
+.osDesktop .deskWindow main .onboarding h1{font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.03em}
+.osDesktop .deskWindow main .onboarding .obHero h1{font-size:clamp(30px,3.4vw,40px);letter-spacing:-.04em}
+.osDesktop .deskWindow main .onboarding h1+p{font-size:14px}
+.osDesktop .deskWindow main .onboarding .obHero h1+p{font-size:15px}
+/* Providers sits at the same width as every other page */
+.osDesktop .providerPage{max-width:860px;margin-inline:auto}
+.osDesktop .authCard .pLine{justify-content:flex-start;gap:8px}
+
+/* Page header and settings groups: label and help on the left, control on the right */
+.pageHead h1+p{margin-top:4px;color:var(--color-muted)}
+.setGroup{border:1px solid var(--color-line);border-radius:var(--r-card);background:var(--color-surface);padding:4px 20px}
+.osDesktop .deskWindow main .setGroup>h2{font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--color-muted);padding:14px 0 6px;margin:0}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:14px 0;border-top:1px solid var(--color-line)}
+.setGroup>h2+.setRow,.setGroup>.setRow:first-child{border-top:0}
+.setRow>div:first-child{min-width:0;flex:1}
+.setRow strong{display:block;font-size:13px;font-weight:550}
+.setRow p{margin-top:2px;font-size:12px;line-height:1.5;color:var(--color-muted)}
+.setRow>select,.setControl{flex:none;width:min(280px,45%)}
+.setControl{display:flex;gap:8px}
+.setControl input{flex:1;min-width:0}
+.osDesktop .deskWindow main .setRow :is(select,input[type=text]){height:34px;padding:0 10px;background:var(--color-canvas);border:1px solid var(--color-line-strong)}
+.setGroup>.space-y-2\.5{padding-bottom:16px}
+@media(max-width:720px){.setRow{flex-direction:column;align-items:stretch;gap:10px}.setRow>select,.setControl{width:100%}}
+
+/* A checkbox drawn as a switch */
+.osDesktop main input.setSwitch{appearance:none;flex:none;width:34px;height:20px;margin:0;vertical-align:middle;border-radius:999px;background:var(--color-line-strong);position:relative;cursor:pointer;transition:background-color .18s var(--ease-out)}
+.setSwitch:before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .18s var(--ease-out)}
+.osDesktop main input.setSwitch:checked{background:var(--brand)}
+.osDesktop main input.setSwitch:checked:before{transform:translateX(14px)}
+.setSwitch:disabled{opacity:.45;cursor:not-allowed}
+
+/* Speech model rows */
+.modelRow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--color-line)}
+.modelRow:first-child{border-top:0}
+.osDesktop .osLink[data-active]{border-color:color-mix(in srgb,var(--color-success) 40%,transparent);color:var(--color-success);background:color-mix(in srgb,var(--color-success) 10%,transparent)}
+.osDesktop .osLink.iconOnly{padding:0;width:32px}
+.osDesktop .osLink.iconOnly svg{width:16px;height:16px}
+
+/* Generic card used by Assistant and other simple pages */
+.osDesktop .card{display:grid;gap:12px;padding:20px;border:1px solid var(--color-line);border-radius:var(--r-card);background:var(--color-surface)}
+.osDesktop .card>h2{display:flex;align-items:baseline;gap:8px;margin:0}
+.cardMeta{font-size:12px;font-weight:450;color:var(--color-muted);letter-spacing:0}
+.cardHelp{margin-top:-6px;font-size:12.5px;color:var(--color-muted)}
+.cardActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cardActions .field{flex:1;min-width:180px}
+.osDesktop .field{width:100%;min-height:34px;padding:7px 10px;border:1px solid var(--color-line-strong);border-radius:var(--r-control);background:var(--color-canvas);color:var(--color-ink);font-size:13px;user-select:text}
+.osDesktop .field.w-auto{width:auto;flex:none}
+.osDesktop .field.w-28{width:7rem;flex:none}
+.inlineCheck{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.osDesktop .textBtn{min-height:32px;padding:0 8px;border-radius:var(--r-control);font-size:13px;font-weight:500;color:var(--color-muted)}
+.osDesktop .textBtn:hover:not(:disabled){color:var(--color-ink);background:var(--color-subtle)}
+.itemList{list-style:none;margin:0;padding:0;border-top:1px solid var(--color-line)}
+.itemList li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-line)}
+.card .setRow{padding:10px 0}
+.card>h2+.cardHelp+.setRow,.card>h2+.setRow{border-top:0}
+.statRow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.statRow span{display:grid;padding:12px;border-radius:10px;background:var(--color-subtle);font-size:12px;color:var(--color-muted)}
+.statRow b{font-size:20px;font-weight:600;color:var(--color-ink);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.logList{max-height:220px;overflow:auto;font:12px/1.6 var(--font-mono);color:var(--color-muted)}
+.planJob{display:grid;gap:6px;padding-top:12px;border-top:1px solid var(--color-line)}
+
+/* Safety: access summary and blocked apps */
+.accessList{display:grid;margin:0;border-top:1px solid var(--color-line)}
+.accessList>div{display:grid;grid-template-columns:140px 1fr;gap:16px;padding:12px 0;border-bottom:1px solid var(--color-line)}
+.accessList dt{font-weight:550}
+.accessList dd{margin:0;color:var(--color-muted);font-size:12.5px;line-height:1.55}
+@media(max-width:720px){.accessList>div{grid-template-columns:1fr;gap:4px}}
+.appChip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 10px;border-radius:999px;background:var(--color-subtle);font:12px var(--font-mono)}
+.appChip button{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;color:var(--color-muted)}
+.appChip button:hover{background:var(--color-line);color:var(--color-danger)}
+
+/* Run History */
+.runCard{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 18px;border:1px solid var(--color-line);border-radius:var(--r-card);background:var(--color-surface)}
+.runCard>div:first-child{min-width:0;display:grid;gap:4px;justify-items:start}
+.runTitle{font-size:14px;font-weight:600}
+.runSummary{font-size:12.5px;color:var(--color-muted)}
+.runMeta{font-size:11.5px;color:var(--color-faint);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.osDesktop .textBtn.followUp{margin-left:-8px;color:var(--brand-strong)}
+.osDesktop .dangerLink:hover:not(:disabled){color:var(--color-danger)}
+.emptyState{display:grid;justify-items:center;gap:6px;padding:56px 24px;text-align:center;border:1px dashed var(--color-line-strong);border-radius:var(--r-card);color:var(--color-muted)}
+.emptyState svg{color:var(--color-faint);margin-bottom:4px}
+.emptyState strong{color:var(--color-ink);font-size:14px;font-weight:600}
+
+/* Diagnostics */
+.setRow.checkRow{justify-content:flex-start;gap:14px}
+.setRow.checkRow>div{min-width:0;flex:1}
+.iconTile{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:var(--color-subtle);color:var(--color-ink-soft)}
+.checkResult{display:flex;align-items:center;gap:6px;margin-top:6px!important;color:var(--color-warn)!important}
+.checkResult[data-ok=true]{color:var(--color-success)!important}
+.reportText{user-select:text;white-space:pre-wrap;max-height:320px;overflow:auto;font:12px/1.55 var(--font-mono);padding:14px;border-radius:10px;background:var(--color-subtle)}
+.osDesktop progress{width:100%;height:6px;margin-top:8px;accent-color:var(--brand)}
+.osDesktop .deskWindow main :is(.max-w-4xl,.max-w-3xl){max-width:860px;margin-inline:auto}
+
+/* Approval bar */
+.approvalBar{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:var(--r-card);border:1px solid color-mix(in srgb,var(--brand) 45%,transparent);background:color-mix(in srgb,var(--brand) 8%,var(--color-surface))}
+.approvalBar>svg{flex:none;color:var(--brand)}
+.approvalBar>div{flex:1;min-width:0}
+.approvalBar strong{display:block;font-size:13px;font-weight:600}
+.approvalBar p{font-size:12px;color:var(--color-muted);margin-top:2px}
+
+/* One typeface everywhere: no monospace, even for keys, code and numbers. */
+.osDesktop code,.osDesktop pre,.osDesktop kbd,.osDesktop samp,.osDesktop .font-mono,.osDesktop .font-mono-code,
+.osDesktop .font-mono{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
+
+/* Talk-back voices */
+.voiceName{font-size:13px;font-weight:600}
+.voiceName span{margin-left:6px;font-weight:450;color:var(--color-muted)}
+.voiceInfo{margin-top:2px;font-size:12px;color:var(--color-muted)}
+.voiceActions{display:flex;align-items:center;gap:8px;flex:none}
+.voiceBar{margin-top:8px;height:4px;border-radius:999px;background:var(--color-line);overflow:hidden;max-width:260px}
+.voiceBar span{display:block;height:100%;border-radius:inherit;background:var(--brand);transition:width .15s}
+.osDesktop .modelRow[data-active=true] .voiceName{color:var(--color-ink, inherit)}

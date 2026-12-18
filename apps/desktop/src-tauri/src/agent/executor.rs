@@ -368,6 +368,25 @@ mod win_input {
         Ok(())
     }
 
+    /// Characters per SendInput batch while typing, and the pause after each batch.
+    const TYPE_BATCH_CHARS: usize = 6;
+    const TYPE_BATCH_PAUSE_MS: u64 = 12;
+
+    fn unicode_key(unit: u16, up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: unit,
+                    dwFlags: if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE },
+                    time: 0,
+                    dwExtraInfo: OUR_INPUT_TAG,
+                },
+            },
+        }
+    }
+
     pub fn type_unicode(text: &str, allowed: &dyn Fn() -> bool) -> Result<()> {
         use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
         let focus = || {
@@ -394,48 +413,38 @@ mod win_input {
                 Ok(!current.CurrentIsPassword()?.as_bool() && uia.CompareElements(&original,&current)?.as_bool())
             }
         };
-        for (count,ch) in text.chars().enumerate() {
+        // Characters go out in small batches. The focus and field checks run before
+        // every batch instead of every character: those are cross-process UI Automation
+        // calls and made long text crawl in browsers. A short pause between batches
+        // still keeps Notepad and RichEdit from dropping characters.
+        let chars: Vec<char> = text.chars().collect();
+        let mut sent = 0usize;
+        while sent < chars.len() {
             if initial.is_none() || !same_field().unwrap_or(false) || !allowed() || focus()!=initial {
-                return Err(anyhow!("Typing interrupted after {count} characters sent. Review before continuing."));
+                return Err(anyhow!("Typing interrupted after {sent} characters sent. Review before continuing."));
             }
-            if ch == '\n' {
-                press_vk(VK_RETURN)?;
+            let ch = chars[sent];
+            if ch == '\n' || ch == '\t' {
+                press_vk(if ch == '\n' { VK_RETURN } else { VK_TAB })?;
+                sent += 1;
+                std::thread::sleep(Duration::from_millis(TYPE_BATCH_PAUSE_MS));
                 continue;
             }
-            if ch == '\t' {
-                press_vk(VK_TAB)?;
-                continue;
+            let mut batch: Vec<INPUT> = Vec::with_capacity(TYPE_BATCH_CHARS * 4);
+            let mut taken = 0usize;
+            while taken < TYPE_BATCH_CHARS && sent + taken < chars.len() {
+                let c = chars[sent + taken];
+                if c == '\n' || c == '\t' { break; }
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf).iter().copied() {
+                    batch.push(unicode_key(unit, false));
+                    batch.push(unicode_key(unit, true));
+                }
+                taken += 1;
             }
-            let mut buf = [0u16; 2];
-            for unit in ch.encode_utf16(&mut buf).iter().copied() {
-                let down = INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VIRTUAL_KEY(0),
-                            wScan: unit,
-                            dwFlags: KEYEVENTF_UNICODE,
-                            time: 0,
-                            dwExtraInfo: OUR_INPUT_TAG,
-                        },
-                    },
-                };
-                let up = INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VIRTUAL_KEY(0),
-                            wScan: unit,
-                            dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: OUR_INPUT_TAG,
-                        },
-                    },
-                };
-                send_inputs(&[down, up])?;
-            }
-            // 15ms inter-character cadence prevents character drops in Windows 11 Notepad / RichEdit.
-            std::thread::sleep(Duration::from_millis(15));
+            send_inputs(&batch)?;
+            sent += taken;
+            std::thread::sleep(Duration::from_millis(TYPE_BATCH_PAUSE_MS));
         }
         Ok(())
     }

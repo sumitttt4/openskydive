@@ -22,6 +22,7 @@ pub struct KillswitchState {
     live_active: AtomicBool,
     last_esc_ms: AtomicU64,
     motion_start_ms: AtomicU64,
+    motion_grace_until_ms: AtomicU64,
     last_mouse_x: std::sync::atomic::AtomicI32,
     last_mouse_y: std::sync::atomic::AtomicI32,
 }
@@ -36,6 +37,7 @@ impl KillswitchState {
             live_active: AtomicBool::new(false),
             last_esc_ms: AtomicU64::new(0),
             motion_start_ms: AtomicU64::new(0),
+            motion_grace_until_ms: AtomicU64::new(0),
             last_mouse_x: std::sync::atomic::AtomicI32::new(i32::MIN),
             last_mouse_y: std::sync::atomic::AtomicI32::new(i32::MIN),
         })
@@ -81,6 +83,15 @@ impl KillswitchState {
         self.armed.store(false, Ordering::SeqCst);
         self.live_active.store(false, Ordering::SeqCst);
         win_hooks::disable_hooks();
+    }
+
+    /// Resume after a pause. Pointer movement is ignored for `grace_ms` so the
+    /// hand that just clicked Resume can settle without pausing the run again.
+    /// Clicks and key presses still pause immediately.
+    pub fn resume_with_grace(&self, grace_ms: u64) {
+        self.motion_grace_until_ms
+            .store(now_ms().saturating_add(grace_ms), Ordering::SeqCst);
+        self.clear_pause();
     }
 
     pub fn clear_pause(&self) {
@@ -139,19 +150,40 @@ impl KillswitchState {
     fn record_motion(&self, x: i32, y: i32, now: u64, injected: bool) {
         let px = self.last_mouse_x.load(Ordering::Relaxed);
         let py = self.last_mouse_y.load(Ordering::Relaxed);
-        if injected || px == i32::MIN || now.saturating_sub(self.motion_start_ms.load(Ordering::Relaxed)) > 350 {
+        let in_grace = !injected && now < self.motion_grace_until_ms.load(Ordering::Relaxed);
+        if injected || in_grace || px == i32::MIN || now.saturating_sub(self.motion_start_ms.load(Ordering::Relaxed)) > 350 {
             self.motion_start_ms.store(now, Ordering::Relaxed);
             self.last_mouse_x.store(x, Ordering::Relaxed);
             self.last_mouse_y.store(y, Ordering::Relaxed);
             return;
         }
-        // Keep the same takeover radius in every direction.
+        // Keep the same takeover radius in every direction. A small nudge of the
+        // mouse is not a takeover; a deliberate grab moves well past this radius.
         let dx = x.abs_diff(px);
         let dy = y.abs_diff(py);
-        if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) >= 36 * 36 {
+        if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) >= PAUSE_RADIUS_PX * PAUSE_RADIUS_PX {
             self.interrupt(2);
         }
     }
+}
+
+/// Physical pointer travel within 350ms that counts as the user taking over.
+const PAUSE_RADIUS_PX: u32 = 80;
+
+/// Whether a physical key press should pause Drive mode. Modifier keys on their
+/// own (for example holding Alt for the Alt+Space voice shortcut), volume and
+/// media keys, and Esc (handled by the double-Esc stop) do not pause.
+pub fn key_pauses(vk: u32) -> bool {
+    !matches!(
+        vk,
+        0x10..=0x12      // Shift, Ctrl, Alt
+            | 0x14       // Caps Lock
+            | 0x1B       // Esc
+            | 0x5B | 0x5C // Left and right Windows keys
+            | 0x90 | 0x91 // Num Lock, Scroll Lock
+            | 0xA0..=0xA5 // Left and right Shift, Ctrl, Alt
+            | 0xAD..=0xB3 // Volume and media keys
+    )
 }
 
 fn now_ms() -> u64 {
@@ -201,7 +233,7 @@ mod win_hooks {
                     if let Some(state) = GLOBAL_STATE.get() {
                         if info.vkCode == VK_ESCAPE.0 as u32 {
                             state.record_escape_press(now_ms());
-                        } else if state.armed.load(Ordering::Relaxed) {
+                        } else if state.armed.load(Ordering::Relaxed) && key_pauses(info.vkCode) {
                             state.interrupt(3);
                         }
                     }
@@ -347,9 +379,9 @@ mod tests {
     fn diagonal_jitter_uses_the_same_radius_as_horizontal_motion() {
         let ks = KillswitchState::new();
         ks.record_motion(0,0,1000,false);
-        ks.record_motion(20,20,1010,false);
+        ks.record_motion(50,50,1010,false);
         assert!(!ks.is_user_interrupted());
-        ks.record_motion(26,26,1020,false);
+        ks.record_motion(58,58,1020,false);
         assert!(ks.is_user_interrupted());
     }
 
@@ -363,7 +395,7 @@ mod tests {
         ks.record_motion(900, 600, 1900, true);
         ks.record_motion(901, 603, 1910, false);
         assert!(!ks.is_user_interrupted());
-        ks.record_motion(950, 603, 1940, false);
+        ks.record_motion(990, 603, 1940, false);
         ks.record_motion(300, 400, 1960, true);
         assert!(ks.is_user_interrupted());
         ks.clear_pause();
@@ -385,5 +417,40 @@ mod tests {
         ks.record_physical_mouse(200, 200, false);
         assert!(ks.is_user_interrupted());
         ks.disarm();
+    }
+
+    #[test]
+    fn small_nudges_do_not_pause() {
+        let ks = KillswitchState::new();
+        ks.armed.store(true, Ordering::SeqCst);
+        ks.record_motion(500, 500, 1000, false);
+        ks.record_motion(540, 530, 1100, false);
+        assert!(!ks.is_user_interrupted());
+    }
+
+    #[test]
+    fn resume_grace_ignores_settling_motion_but_not_clicks() {
+        let ks = KillswitchState::new();
+        ks.armed.store(true, Ordering::SeqCst);
+        ks.record_physical_mouse(0, 0, true);
+        assert!(ks.is_user_interrupted());
+        ks.resume_with_grace(60_000);
+        assert!(!ks.is_user_interrupted());
+        let now = now_ms();
+        ks.record_motion(0, 0, now, false);
+        ks.record_motion(400, 400, now + 20, false);
+        assert!(!ks.is_user_interrupted());
+        ks.record_physical_mouse(400, 400, true);
+        assert!(ks.is_user_interrupted());
+    }
+
+    #[test]
+    fn modifier_and_media_keys_do_not_pause() {
+        for vk in [0x10, 0x11, 0x12, 0x1B, 0x5B, 0xA4, 0xAD, 0xB3] {
+            assert!(!key_pauses(vk), "vk {vk:#x} should not pause");
+        }
+        for vk in [0x20, 0x41, 0x0D, 0x09, 0x2E] {
+            assert!(key_pauses(vk), "vk {vk:#x} should pause");
+        }
     }
 }

@@ -182,7 +182,7 @@ impl TranscriptionEngine for ParakeetEngine {
 
             if !self.is_ready() {
                 return Err(anyhow!(
-                    "Parakeet TDT v3 weights are not downloaded yet. Open Dashboard -> Models to download them locally."
+                    "Parakeet TDT v3 weights are not downloaded yet. Download them in Voice & Hotkey."
                 ));
             }
 
@@ -216,7 +216,7 @@ impl TranscriptionEngine for ParakeetEngine {
                 if !output.status.success() {
                     return Err(anyhow!(
                         "Parakeet local runner failed: {}",
-                        String::from_utf8_lossy(&output.stderr)
+                        runner_error_tail(&output.stderr)
                     ));
                 }
                 let stdout = String::from_utf8_lossy(&output.stdout);
@@ -291,7 +291,7 @@ impl TranscriptionEngine for WhisperEngine {
 
             if !self.is_ready() {
                 return Err(anyhow!(
-                    "Whisper weights are not downloaded yet. Open Dashboard -> Models to download them locally."
+                    "Whisper weights are not downloaded yet. Download them in Voice & Hotkey."
                 ));
             }
 
@@ -321,7 +321,7 @@ impl TranscriptionEngine for WhisperEngine {
                 if !output.status.success() {
                     return Err(anyhow!(
                         "Whisper local runner failed: {}",
-                        String::from_utf8_lossy(&output.stderr)
+                        runner_error_tail(&output.stderr)
                     ));
                 }
                 String::from_utf8_lossy(&output.stdout).trim().to_string()
@@ -420,6 +420,19 @@ impl TranscriptionEngine for ByokHttpEngine {
 }
 
 /// Encodes 16kHz mono f32 samples into a standard RIFF WAV (PCM 16-bit) byte buffer.
+/// The last meaningful line of a speech runner's stderr, at most 200 characters.
+/// The full output is a long configuration dump that must not reach the overlay.
+fn runner_error_tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .last()
+        .unwrap_or("no error output");
+    line.chars().take(200).collect()
+}
+
 pub fn encode_wav_pcm16(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     let data_bytes = (samples.len() * 2) as u32;
     let file_size = 36 + data_bytes;
@@ -529,7 +542,9 @@ const PARAKEET_V3_BASE: &str =
 /// Parakeet is a 4-file transducer (encoder/decoder/joiner/tokens); previously only the encoder
 /// was downloaded (and from the v2 repo), so the model could never actually load.
 pub fn model_artifacts(descriptor: &ModelDescriptor) -> Vec<(String, String)> {
-    if descriptor.id == "parakeet-tdt-v3" {
+    if crate::talk_voices::is_voice_id(&descriptor.id) {
+        crate::talk_voices::artifacts(&descriptor.id)
+    } else if descriptor.id == "parakeet-tdt-v3" {
         ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
             .iter()
             .map(|f| (format!("parakeet-tdt-v3/{f}"), format!("{PARAKEET_V3_BASE}/{f}")))
@@ -918,7 +933,10 @@ where
             status: "validating".into(),
         });
         let digest = format!("{:x}", hasher.finalize());
-        let expected_hash = if artifacts.len() == 1 {
+        // The descriptor's hash belongs to its one model file: the only file, or the
+        // only .onnx among a voice's model and tokens.
+        let onnx_count = artifacts.iter().filter(|(r, _)| r.ends_with(".onnx")).count();
+        let expected_hash = if artifacts.len() == 1 || (onnx_count == 1 && rel.ends_with(".onnx")) {
             descriptor.expected_sha256.as_deref()
         } else {
             None
@@ -955,6 +973,15 @@ pub async fn self_test_engine(engine: &dyn TranscriptionEngine) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn runner_errors_keep_only_the_last_line() {
+        let dump = b"OfflineRecognizerConfig(feat_config=FeatureExtractorConfig(sampling_rate=16000))\n\n  /csrc/offline-stream.cc:Run:42 Failed to load encoder.int8.onnx  \n";
+        assert_eq!(runner_error_tail(dump), "/csrc/offline-stream.cc:Run:42 Failed to load encoder.int8.onnx");
+        assert_eq!(runner_error_tail(b""), "no error output");
+        assert_eq!(runner_error_tail(&[b'x'; 500]).len(), 200);
+    }
+
     use super::*;
 
     #[test]

@@ -1,0 +1,84 @@
+/* First-run setup. Uses the app theme tokens so it follows light and dark mode. */
+.onboarding{--ob-accent:#ff7a3d;max-width:760px;margin:0 auto;padding:8px 4px 40px;color:var(--color-ink)}
+.onboarding h1{font-family:var(--font-heading);font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.01em}
+.obLead{margin-top:8px;color:var(--color-muted);font-size:14px;max-width:560px}
+
+.obTop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;margin-bottom:clamp(28px,7vh,64px)}
+.obTop .obBack{justify-self:start}.obTop .obSkip{justify-self:end}
+.obBack,.obSkip{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--color-muted);padding:6px 8px;border-radius:8px}
+.obBack:hover,.obSkip:hover{color:var(--color-ink);background:var(--color-subtle)}
+.obBrand{display:inline-flex;align-items:center;gap:8px;margin:0 auto;font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--color-ink)}
+.obBrand img{width:18px;height:18px}
+.obProgress{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.obProgress ol{display:flex;gap:6px;list-style:none;margin:0;padding:0}
+.obProgress li{width:22px;height:4px;border-radius:2px;background:var(--color-line);transition:background-color .2s var(--ease-out)}
+.obProgress li[data-state=done]{background:color-mix(in srgb,var(--ob-accent) 45%,transparent)}
+.obProgress li[data-state=current]{background:var(--ob-accent)}
+.obProgress span{font-size:12px;font-weight:500;color:var(--color-muted);font-variant-numeric:tabular-nums}
+
+.obHero{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:740px;margin:clamp(0px,3vh,40px) auto 0}
+.obHero>p{margin-top:10px;color:var(--color-muted);font-size:15px}
+.obSunrise{position:relative;display:grid;place-items:center;width:100%;height:clamp(84px,16vh,150px);overflow:hidden;margin-bottom:8px}
+.obSunrise:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 61% 125% at 50% 176%,var(--color-canvas) 64%,#ff641922 69%,#ffbb72 70%,#ff6324 70.5%,#ff521644 73%,transparent 96%);mask-image:linear-gradient(90deg,transparent,#000 32%,#000 68%,transparent)}
+.obSunrise img{position:relative;z-index:1;width:clamp(52px,8vh,78px);transform:translateY(-22%)}
+.onboarding .obHero h1{font-size:clamp(28px,3.2vw,40px);letter-spacing:-.045em}
+.obRows{width:100%;margin-top:32px;border-block:1px solid var(--color-line);text-align:left}
+.obRows button{display:flex;align-items:center;gap:18px;width:100%;padding:19px 16px;text-align:left}
+.obRows button+button{border-top:1px solid var(--color-line)}
+.obRows button:hover{background:var(--color-surface)}
+.obRows svg{width:21px;flex:none;stroke-width:1.65}
+.obRows span{flex:1;min-width:0}
+.obRows strong,.obTry strong{display:block;font:680 16px var(--font-heading);letter-spacing:-.02em}
+.obRows small{display:block;margin-top:4px;font-size:13px;line-height:1.55;color:var(--color-muted)}
+.obRows b{margin-left:auto;font-size:13px;font-weight:600;color:var(--ob-accent);white-space:nowrap}
+.obTry{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;margin-top:24px;padding:22px 26px;text-align:left;border:1px solid var(--color-line);border-radius:16px;background:var(--color-surface)}
+.obTry p{margin-top:4px;font-size:13.5px;color:var(--color-muted)}
+.obTry .obPrimary{flex:none}
+.obSkipLink{margin-top:28px;font-size:13.5px;color:var(--color-muted);padding:6px 10px;border-radius:8px}
+.obSkipLink:hover{color:var(--color-ink)}
+.obKeys{display:inline-flex;gap:4px;vertical-align:middle}
+.onboarding kbd{font-family:var(--font-mono);font-size:11.5px;padding:2px 7px;border-radius:6px;border:1px solid var(--color-line-strong);border-bottom-width:2px;background:var(--color-surface);color:var(--color-ink)}
+
+.obActions{display:flex;align-items:center;gap:10px;margin-top:28px;flex-wrap:wrap}
+.obHero .obActions{justify-content:center}
+.obPrimary{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:12px;background:var(--color-ink);color:var(--color-canvas);font-size:14px;font-weight:600}
+.obGhost{display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 16px;border-radius:12px;border:1px solid var(--color-line);color:var(--color-ink);font-size:13.5px;font-weight:500;background:var(--color-surface)}
+.obPrimary:hover{filter:brightness(1.1)}
+.obGhost:hover{background:var(--color-subtle)}
+.obPrimary:disabled,.obGhost:disabled,.obChoice:disabled{opacity:.5;cursor:not-allowed}
+.obStartup{display:inline-flex;align-items:center;gap:8px;margin-top:14px;font-size:12.5px;color:var(--color-muted);cursor:pointer}
+
+.obBody{max-width:600px;margin:0 auto;padding-top:4px}
+.obChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:24px}
+.obChoice{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:18px;border-radius:14px;border:1.5px solid var(--color-line);background:var(--color-surface)}
+.obChoice strong{font-size:15px;font-weight:600}
+.obChoice span{font-size:13px;color:var(--color-muted);line-height:1.45}
+.obChoice svg{color:var(--ob-accent)}
+.obChoice:not(:disabled):hover{border-color:var(--color-line-strong)}
+.obChoice[data-selected=true]{border-color:var(--ob-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ob-accent) 18%,transparent)}
+.obTick{position:absolute;top:16px;right:16px;color:var(--ob-accent)}
+.obProviders{margin-top:20px}
+.obProviders .providerPage>.pLine:first-child h1{font-size:18px}
+
+.obCard{display:flex;align-items:center;gap:14px;margin-top:24px;padding:18px;border:1px solid var(--color-line);border-radius:14px;background:var(--color-surface)}
+.obCard>div{flex:1}
+.obCard strong{font-size:15px}
+.obCard p{margin-top:4px;font-size:13px;color:var(--color-muted)}
+.obStatus{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--color-subtle);color:var(--color-muted);flex:none}
+.obStatus-ok{background:color-mix(in srgb,var(--color-live) 18%,transparent);color:var(--color-live)}
+
+.obRules{list-style:none;padding:0;margin:24px 0 0;display:grid;gap:10px}
+.obRules li{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--color-ink-soft)}
+.obRules li svg{color:var(--color-muted);flex:none}
+.obRules li span{flex:1}
+
+@media(max-width:810px){.obTry{flex-direction:column;align-items:flex-start}.obRows button{padding-inline:4px;gap:12px}}
+@media(max-width:760px){.obChoices{grid-template-columns:1fr}.obBrand{display:none}}
+.obProviders .providerPage>.pLine:first-child{display:none}
+.osDesktop .obProviders .providerPage{padding:0;max-width:none;margin:0}
+.moreProviders{width:100%;margin-top:14px;justify-content:flex-start}
+.moreProviders span{font-weight:400;color:var(--color-muted);flex:1;text-align:left}
+/* Setup is full screen: no sidebar or window toolbar while it is open. */
+.osDesktop[data-welcome] aside,.osDesktop[data-welcome] .deskTools{display:none}
+.osDesktop[data-welcome]:has(.deskWindow){padding:0;background:var(--color-canvas)}
+.osDesktop[data-welcome] .deskWindow{border:0;margin:0;border-radius:0;box-shadow:none}
