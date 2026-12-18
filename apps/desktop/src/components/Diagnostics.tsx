@@ -117,20 +117,20 @@ export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refre
     ["provider",Cpu,"Task provider",demo?"Offline demo only. Connect a model to perform tasks.":"Tests your selected provider. API charges may apply.",demo?"Connect":"Test provider",provider],
     ["screen",Monitor,"Screen capture","Captures one desktop frame locally. Nothing is saved or sent.","Test capture",capture]
   ] as const
-  return <section className="max-w-3xl mx-auto space-y-5 text-sm">
-    <header><h1 className="font-display text-[26px]">Diagnostics</h1>
-      <p className="text-muted mt-1">Check one thing at a time. These tests never click or type in another app.</p></header>
-    <div className="border border-line rounded-2xl bg-surface divide-y divide-line">
+  return <section className="max-w-4xl mx-auto space-y-4">
+    <header className="pageHead"><h1>Diagnostics</h1>
+      <p>Check one thing at a time. These tests never click or type in another app.</p></header>
+    <div className="setGroup">
       {rows.map(([key,Icon,title,hint,label,work])=>{
         const r=results[key]
-        return <div key={key} className="flex gap-3 items-center p-4">
-          <Icon size={18} className="text-muted"/>
-          <div className="flex-1 min-w-0"><strong>{title}</strong>
-            <p className="text-xs text-muted mt-1">{hint}</p>
+        return <div key={key} className="setRow checkRow">
+          <span className="iconTile"><Icon size={18}/></span>
+          <div><strong>{title}</strong>
+            <p>{hint}</p>
             {job==="mic"&&key==="mic"&&<progress aria-label="Mic level" max={100} value={level}/>}
-            {r&&<p role="status" className="mt-2 flex items-center gap-1 text-xs">{r.ok?<CheckCircle2 size={14} className="text-emerald-500"/>:<CircleAlert size={14} className="text-orange-500"/>}{r.detail}</p>}
+            {r&&<p role="status" className="checkResult" data-ok={r.ok}>{r.ok?<CheckCircle2 size={14}/>:<CircleAlert size={14}/>}{r.detail}</p>}
           </div>
-          <button className="osLink disabled:opacity-50" disabled={locked} onClick={()=>{
+          <button className="osLink" disabled={locked} onClick={()=>{
             if(key==="provider"&&demo)return go("models")
             if(key==="speech"&&(ready||!recommended))return go("voice")
             void test(key,work)
@@ -139,7 +139,7 @@ export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refre
       })}
     </div>
     {lastMetrics && (
-      <div className="rounded-2xl border border-line bg-surface p-4 space-y-2">
+      <div className="card">
         <strong className="flex items-center justify-between gap-2">
           <span>Last task timing</span>
           <span className="font-mono text-xs text-muted">{lastMetrics.strategy} · {lastMetrics.totalMs} ms</span>
@@ -154,19 +154,21 @@ export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refre
         </div>
       </div>
     )}
-    <div className="rounded-2xl border border-line p-4 space-y-2">
-      <strong className="flex items-center gap-2"><Activity size={16}/> Last Live session</strong>
-      <p>{totals(stats)}</p>
-      {!Object.keys(stats).length?<p className="text-muted">In Mission Control, select Target App and a window. Start Live, focus that window and say “scroll down”. Say “stop” to end.</p>:
-        (Object.keys(goals) as Stage[]).map(k=>stats[k]&&<div className="flex justify-between" key={k}><span>{goals[k][0]}</span><span>P95 {stats[k]!.p95} ms · {stats[k]!.n} samples</span></div>)}
-      <button className="osLink" disabled={locked} onClick={()=>go("console")}>Open Mission Control →</button>
-    </div>
-    <button className="osLink" disabled={locked} onClick={async()=>{
+    {Object.keys(stats).length>0&&<div className="card">
+      <h2 className="flex items-center gap-2"><Activity size={18}/> Last Live session</h2>
+      <p className="cardHelp">{totals(stats)}</p>
+      {(Object.keys(goals) as Stage[]).map(k=>stats[k]&&<div className="flex justify-between" key={k}><span>{goals[k][0]}</span><span className="runMeta">P95 {stats[k]!.p95} ms · {stats[k]!.n} samples</span></div>)}
+    </div>}
+    <div className="card">
+      <h2>Diagnostics report</h2>
+      <p className="cardHelp">A text summary to attach when you report a problem. Review it before sharing.</p>
+      <div className="cardActions"><button className="osLink" disabled={locked} onClick={async()=>{
       try {show(await api.diagnosticsReport()+"\n"+safeReport(results,stats));say("")}
       catch{say("Report unavailable. Open the Windows app.")}
     }}>Preview diagnostics report</button>
-    {report&&<><pre className="select-text whitespace-pre-wrap text-xs rounded-xl bg-subtle p-4">{report}</pre>
-      <button className="osAction" onClick={async()=>{try{await navigator.clipboard.writeText(report);say("Copied.")}catch{say("Select the report above and copy it manually.")}}}><Copy size={14}/> Copy report</button></>}
-    <p role="status" className="text-muted">{feedback}</p>
+      {report&&<button className="osAction" onClick={async()=>{try{await navigator.clipboard.writeText(report);say("Copied.")}catch{say("Select the report above and copy it manually.")}}}><Copy size={15}/> Copy report</button>}</div>
+      {report&&<pre className="reportText">{report}</pre>}
+      {feedback&&<p role="status" className="cardHelp">{feedback}</p>}
+    </div>
   </section>
 }
