@@ -2,6 +2,7 @@ import {Standby} from "./Standby"
 import {useBook,parseReminder} from "../assistant"
 import {AssistantPanel,ReminderBar} from "./Assistant"
 import {useReplies} from "../replies"
+import {TalkBackVoices} from "./TalkBackVoices"
 import {Diagnostics} from "./Diagnostics"
 import type {Stats} from "../latency"
 import {TeamPlan} from "./TeamPlan";
@@ -1117,11 +1118,13 @@ export function SkydiveDashboard({
               </label>
               <label className="setRow">
                 <div><strong>Speak results aloud</strong>
-                  <p>{replies.available?"Reads finished tasks and Guide hints with a Windows voice. Press Esc here to silence it.":"No Windows speech voice is installed, so replies are off."}</p></div>
+                  <p>{replies.available?"Reads finished tasks and Guide hints in the voice you pick below. Press Esc here to silence it.":"No Windows speech voice is installed, so replies are off."}</p></div>
                 <input type="checkbox" className="setSwitch" checked={replies.enabled} disabled={!replies.available&&!replies.enabled}
                   onChange={e=>replies.toggle(e.target.checked)}/>
               </label>
             </section>
+
+            <TalkBackVoices disabled={liveActive} />
 
             <section className="setGroup">
               <h2>Offline speech models</h2>

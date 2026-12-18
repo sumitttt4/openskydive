@@ -210,3 +210,12 @@
 /* One typeface everywhere: no monospace, even for keys, code and numbers. */
 .osDesktop code,.osDesktop pre,.osDesktop kbd,.osDesktop samp,.osDesktop .font-mono,.osDesktop .font-mono-code,
 .osDesktop .font-mono{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
+
+/* Talk-back voices */
+.voiceName{font-size:13px;font-weight:600}
+.voiceName span{margin-left:6px;font-weight:450;color:var(--color-muted)}
+.voiceInfo{margin-top:2px;font-size:12px;color:var(--color-muted)}
+.voiceActions{display:flex;align-items:center;gap:8px;flex:none}
+.voiceBar{margin-top:8px;height:4px;border-radius:999px;background:var(--color-line);overflow:hidden;max-width:260px}
+.voiceBar span{display:block;height:100%;border-radius:inherit;background:var(--brand);transition:width .15s}
+.osDesktop .modelRow[data-active=true] .voiceName{color:var(--color-ink, inherit)}

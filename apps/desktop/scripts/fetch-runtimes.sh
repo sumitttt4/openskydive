@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Downloads the Windows x64 speech runtimes that ship inside the OpenSkydive installer:
 #   - sherpa-onnx  (sherpa-onnx-offline.exe + DLLs)  -> runs Parakeet TDT v3
+#                  (sherpa-onnx-offline-tts.exe + espeak-ng-data) -> speaks natural Piper voices
 #   - whisper.cpp  (whisper-cli.exe + DLLs)          -> runs Whisper models
 # and places them in src-tauri/runtimes/{sherpa-onnx,whisper}/, which tauri.conf.json bundles.
 #
 # Usage (from apps/desktop, e.g. in CI with GH_TOKEN set):
 #   bash scripts/fetch-runtimes.sh
-# Pin versions with SHERPA_VERSION=v1.12.x / WHISPER_VERSION=v1.7.x (default: newest release
+# Pin versions with SHERPA_VERSION=v1.13.x / WHISPER_VERSION=v1.7.x (sherpa defaults to v1.13.8,
+# whisper to the newest release
 # that has the asset). For offline testing, point SHERPA_ARCHIVE / WHISPER_ARCHIVE at local files.
 set -euo pipefail
 
@@ -16,6 +18,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 SHERPA_REPO="k2-fsa/sherpa-onnx"
+# Pinned: sherpa-onnx 2.x dropped the built-in espeak frontend that Piper voices need.
+SHERPA_DEFAULT="v1.13.8"
 SHERPA_ASSET_RE='win-x64-shared.*[.]tar[.]bz2$'
 WHISPER_REPO="ggml-org/whisper.cpp"
 WHISPER_ASSET_RE='^whisper-bin-x64[.]zip$'
@@ -77,7 +81,7 @@ extract_zip() {
 echo "==> sherpa-onnx"
 sherpa_archive="${SHERPA_ARCHIVE:-}"
 if [[ -z "$sherpa_archive" ]]; then
-  url="$(resolve_asset "$SHERPA_REPO" "${SHERPA_VERSION:-latest}" "$SHERPA_ASSET_RE")"
+  url="$(resolve_asset "$SHERPA_REPO" "${SHERPA_VERSION:-$SHERPA_DEFAULT}" "$SHERPA_ASSET_RE")"
   [[ -n "$url" ]] || { echo "error: no sherpa-onnx Windows asset found" >&2; exit 1; }
   sherpa_archive="$WORK/sherpa.tar.bz2"
   download "$url" "$sherpa_archive"
@@ -86,6 +90,26 @@ fi
 mkdir -p "$WORK/sherpa"
 tar -xjf "$sherpa_archive" -C "$WORK/sherpa"
 install_runner "$WORK/sherpa" "sherpa-onnx-offline.exe" "$DEST/sherpa-onnx"
+
+# Natural talk-back voices: the text-to-speech runner from the same archive (same DLLs),
+# plus the pronunciation data every Piper voice needs. Voices download in the app.
+tts_exe="$(find "$WORK/sherpa" -type f -iname 'sherpa-onnx-offline-tts.exe' | head -n 1)"
+if [[ -n "$tts_exe" ]]; then
+  cp "$tts_exe" "$DEST/sherpa-onnx/"
+else
+  echo "warning: sherpa-onnx-offline-tts.exe not in archive; natural voices will be unavailable" >&2
+fi
+espeak_archive="${ESPEAK_ARCHIVE:-}"
+if [[ -z "$espeak_archive" ]]; then
+  espeak_archive="$WORK/espeak-ng-data.tar.bz2"
+  download "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2" "$espeak_archive"
+fi
+mkdir -p "$WORK/espeak"
+tar -xjf "$espeak_archive" -C "$WORK/espeak"
+espeak_dir="$(dirname "$(find "$WORK/espeak" -type f -name phontab | head -n 1)")"
+[[ -d "$espeak_dir" ]] || { echo "error: espeak-ng-data not found in archive" >&2; exit 1; }
+rm -rf "$DEST/sherpa-onnx/espeak-ng-data"
+cp -r "$espeak_dir" "$DEST/sherpa-onnx/espeak-ng-data"
 
 echo "==> whisper.cpp"
 whisper_archive="${WHISPER_ARCHIVE:-}"

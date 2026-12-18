@@ -25,6 +25,28 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+/** A natural talk-back voice that runs on this PC (see talk_voices.rs). */
+export interface TalkVoice {
+  id: string;
+  name: string;
+  language: string;
+  description: string;
+  diskSizeMb: number;
+  installed: boolean;
+  runtimeReady: boolean;
+}
+
+const voiceSeed = (id: string, name: string, language: string, description: string): TalkVoice =>
+  ({ id, name, language, description, diskSizeMb: 61, installed: false, runtimeReady: true });
+let previewVoices: TalkVoice[] = [
+  voiceSeed("voice-en-us-amy", "Amy", "English (US)", "Warm, clear female voice. A good default."),
+  voiceSeed("voice-en-us-ryan", "Ryan", "English (US)", "Calm male voice."),
+  voiceSeed("voice-en-us-lessac", "Lessac", "English (US)", "Expressive female voice."),
+  voiceSeed("voice-en-gb-alba", "Alba", "English (UK)", "Soft Scottish English female voice."),
+  voiceSeed("voice-hi-in-priyamvada", "Priyamvada", "Hindi", "Female Hindi voice."),
+  voiceSeed("voice-hi-in-pratham", "Pratham", "Hindi", "Male Hindi voice."),
+];
+
 export async function listenEvent<T>(
   event: string,
   handler: (payload: T) => void,
@@ -206,6 +228,27 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("delete_model", { modelId });
     previewModels = previewModels.map((m) => (m.id === modelId ? { ...m, installed: false } : m));
     return structuredClone(previewModels);
+  },
+
+  async listVoices(): Promise<TalkVoice[]> {
+    if (isTauriRuntime()) return tauriInvoke("list_voices");
+    return structuredClone(previewVoices);
+  },
+
+  async downloadVoice(voiceId: string): Promise<TalkVoice[]> {
+    if (isTauriRuntime()) return tauriInvoke("download_voice", { voiceId });
+    previewVoices = previewVoices.map((v) => (v.id === voiceId ? { ...v, installed: true } : v));
+    return structuredClone(previewVoices);
+  },
+
+  async deleteVoice(voiceId: string): Promise<TalkVoice[]> {
+    if (isTauriRuntime()) return tauriInvoke("delete_voice", { voiceId });
+    previewVoices = previewVoices.map((v) => (v.id === voiceId ? { ...v, installed: false } : v));
+    return structuredClone(previewVoices);
+  },
+
+  async speakWith(text: string, voice: string | null): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("speak_local_reply", { text, voice });
   },
 
   async listInputDevices(): Promise<AudioDeviceInfo[]> {
