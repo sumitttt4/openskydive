@@ -297,9 +297,22 @@ impl WhisperEngine {
     }
 }
 
+impl WhisperEngine {
+    fn server_exe(&self) -> Option<PathBuf> {
+        let exe = self.runner.as_ref()?.parent()?.join(crate::whisper_server::SERVER_EXE);
+        exe.exists().then_some(exe)
+    }
+}
+
 impl TranscriptionEngine for WhisperEngine {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn prewarm(&self) {
+        if let (Some(exe), true) = (self.server_exe(), self.is_ready()) {
+            crate::whisper_server::prewarm(exe, self.model_path.clone());
+        }
     }
 
     fn transcribe<'a>(
@@ -324,6 +337,23 @@ impl TranscriptionEngine for WhisperEngine {
             }
 
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
+
+            // Fast path: the model stays loaded in whisper-server (see whisper_server).
+            if let Some(exe) = self.server_exe() {
+                match crate::whisper_server::transcribe(
+                    &exe, &self.model_path, wav_bytes.clone(), pcm_16k_mono.len(), language, self.translate,
+                ).await {
+                    Ok(text) => {
+                        return Ok(TranscriptionOutput {
+                            text,
+                            engine_used: self.id().to_string(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Err(e) => log::warn!("Whisper server skipped: {e:#}"),
+                }
+            }
+
             let tmp_wav = std::env::temp_dir().join(format!(
                 "openskydive-whisper-{}.wav",
                 uuid::Uuid::new_v4()
@@ -332,7 +362,8 @@ impl TranscriptionEngine for WhisperEngine {
 
             let text = if let Some(sidecar) = self.runner.as_ref() {
                 let mut cmd = runner_command(sidecar);
-                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np"]);
+                let ctx = crate::whisper_server::audio_ctx(pcm_16k_mono.len()).to_string();
+                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np", "-bo", "1", "-ac", &ctx]);
                 if self.translate {
                     cmd.arg("-tr");
                 }

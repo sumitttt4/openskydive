@@ -9,7 +9,7 @@ $dir = Join-Path $env:RUNNER_TEMP ("OpenSkydive-" + [guid]::NewGuid())
 $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
 if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
 $exe = Join-Path $dir 'openskydive.exe'
-foreach ($relative in @("openskydive.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline-tts.exe", "runtimes/sherpa-onnx/espeak-ng-data/phontab", "runtimes/whisper/whisper-cli.exe")) {
+foreach ($relative in @("openskydive.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline.exe", "runtimes/sherpa-onnx/sherpa-onnx-offline-tts.exe", "runtimes/sherpa-onnx/espeak-ng-data/phontab", "runtimes/whisper/whisper-cli.exe", "runtimes/whisper/whisper-server.exe")) {
   if (!(Test-Path (Join-Path $dir $relative))) { Get-ChildItem $dir -Recurse; throw "Missing installed $relative" }
 }
 foreach ($rtDir in @("runtimes/sherpa-onnx", "runtimes/whisper")) {
