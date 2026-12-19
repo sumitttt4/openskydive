@@ -669,17 +669,31 @@ fn finish_capture_and_transcribe(app: AppHandle) {
         // Dispatch to active local engine or BYOK fallback
         let engine = build_engine(&state, &settings);
 
-        let raw_output = match engine
-            .transcribe(&captured.samples_16k, &settings.language_for(&fg_ctx.exe_name))
-            .await
-        {
-            Ok(out) => out,
-            Err(err) => {
+        let language = settings.language_for(&fg_ctx.exe_name);
+        let speech = engine.transcribe(&captured.samples_16k, &language);
+        // Never leave "Transcribing" on screen: every engine path has its own limit,
+        // this one covers anything else.
+        let raw_output = match tokio::time::timeout(std::time::Duration::from_secs(60), speech).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) => {
                 emit_status(&app, error_status(err.to_string()));
                 hide_capsule_delayed(app.clone(), 3000);
                 return;
             }
+            Err(_) => {
+                emit_status(&app, error_status("Speech took over a minute. Choose Parakeet in Voice & Hotkey for the fastest English."));
+                hide_capsule_delayed(app.clone(), 4000);
+                return;
+            }
         };
+        log::info!(
+            "Transcribed {} ms of audio with {} in {} ms",
+            captured.duration_ms, raw_output.engine_used, raw_output.latency_ms
+        );
+        let _ = app.emit(
+            "dictation://timing",
+            serde_json::json!({"engine": raw_output.engine_used, "ms": raw_output.latency_ms}),
+        );
 
         if raw_output.text.trim().is_empty() {
             emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
@@ -2089,6 +2103,9 @@ pub fn run() {
                 .storage
                 .get_settings()
                 .unwrap_or_else(|_| AppSettings::default());
+            // Load the local speech model now, so the first phrase does not wait for it
+            // (a cold first load can take 10 s or more).
+            build_engine(&state, &settings).prewarm();
 
             // Overlay must never take focus, and must be excluded from AI screenshots.
             if let Some(overlay) = app.get_webview_window("capsule") {

@@ -5,7 +5,7 @@
 //! `sherpa-onnx-c-api` library once, keeps one recognizer in memory and decodes each
 //! phrase in-process. It loads only the exact pinned version, because the config
 //! structs in `sherpa_ffi` are tied to it. Any failure returns an error so the caller
-//! can fall back to the one-shot runner. The model is released after ten idle minutes.
+//! can fall back to the one-shot runner. The model is released after 30 idle minutes.
 
 use crate::sherpa_ffi::*;
 use anyhow::{anyhow, Result};
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// Must match `SHERPA_DEFAULT` in `scripts/fetch-runtimes.sh`.
 pub const PINNED_VERSION: &str = "1.13.8";
-const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+const IDLE_UNLOAD: Duration = Duration::from_secs(30 * 60);
 
 #[cfg(windows)]
 const LIB_NAME: &str = "sherpa-onnx-c-api.dll";

@@ -2,7 +2,7 @@
 //!
 //! `whisper-cli.exe` reloads the model for every phrase. This module starts the bundled
 //! `whisper-server.exe` once per model, bound to 127.0.0.1 on a free port, and sends each
-//! phrase to it over HTTP. The server is stopped after ten idle minutes, when the model
+//! phrase to it over HTTP. The server is stopped after 30 idle minutes, when the model
 //! changes and when the app exits. Errors are returned so the caller can fall back to
 //! the CLI.
 
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
-const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
+const IDLE_STOP: Duration = Duration::from_secs(30 * 60);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 pub const SERVER_EXE: &str = if cfg!(windows) { "whisper-server.exe" } else { "whisper-server" };
 
@@ -145,7 +145,12 @@ pub async fn transcribe(
         .text("audio_ctx", audio_ctx(samples).to_string())
         .text("best_of", "1")
         .text("beam_size", "-1")
-        .text("temperature", "0");
+        .text("temperature", "0")
+        // No temperature-fallback retries (each retry is another full decode),
+        // no text carried over from the previous phrase, no timestamps.
+        .text("temperature_inc", "0")
+        .text("no_context", "true")
+        .text("no_timestamps", "true");
     let res = client()
         .post(format!("http://127.0.0.1:{port}/inference"))
         .multipart(form)

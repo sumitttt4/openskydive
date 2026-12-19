@@ -75,6 +75,15 @@ interface Props {
 export function defaultModeFor(modelSpec:string):AgentMode{return modelSpec.startsWith("demo:")?"dry_run":"drive"}
 const modeDefaultKey="os.modeDefault.v2";
 
+/** Short name of the speech engine for the timing note. */
+export function engineName(id:string){
+  if(id.startsWith("parakeet"))return "Parakeet";
+  if(id.includes("large"))return "Whisper Large v3 Turbo";
+  if(id.startsWith("whisper"))return "Whisper Small";
+  if(id.startsWith("byok:"))return "cloud speech";
+  return id;
+}
+
 export function SkydiveDashboard({
   settings,
   models,
@@ -144,6 +153,7 @@ export function SkydiveDashboard({
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
   const [settingsFilter, filterSettings] = useState("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [heard,setHeard]=useState<{engine:string;ms:number}|null>(null);
   const [speech,setSpeech]=useState<DictationStatusPayload["phase"]|"live">("idle");
   const liveActive=speech==="live";
   const listening=speech==="listening";
@@ -165,6 +175,7 @@ export function SkydiveDashboard({
       if(ev.phase==="error")setErrorBanner(ev.message || "Check microphone access and your speech model.");
     }).then(subscribe).catch(unavailable);
     listenEvent<null>("assistant://open",()=>setTab("assistant")).then(subscribe).catch(unavailable);
+    listenEvent<{engine:string;ms:number}>("dictation://timing",t=>setHeard(t)).then(subscribe).catch(unavailable);
     listenEvent<string>("dictation://draft",text=>{
       receiveVoice(text);
       setRevisit(false);setTab("console");
@@ -172,6 +183,7 @@ export function SkydiveDashboard({
     return ()=>{closed=true;off.forEach(fn=>fn())};
   },[]);
   async function recordDraft(){
+    setHeard(null);
     setErrorBanner(null);
     try {
       if(listening){await api.stopManualRecording();return}
@@ -790,7 +802,7 @@ export function SkydiveDashboard({
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Show me first. No clicks or typing." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Turning your speech into text…":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>
