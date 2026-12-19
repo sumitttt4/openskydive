@@ -11,7 +11,10 @@ pub mod injector;
 pub mod meeting;
 pub mod sounds;
 mod local_reply;
+mod sherpa_ffi;
+mod sherpa_native;
 mod talk_voices;
+mod whisper_server;
 pub mod storage;
 pub mod transcribe;
 
@@ -467,6 +470,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     if settings.sound_cues {
         sounds::play(Cue::Start, settings.sound_volume);
     }
+    // Load the speech model while the user talks, so the phrase decodes right away.
+    build_engine(state, &settings).prewarm();
 
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
@@ -2161,6 +2166,7 @@ pub fn run() {
                         live::close(app_handle, None);
                         app_handle.state::<AppState>().agent_runtime.stop_active();
                         agent_bridge::shutdown_sync();
+                        whisper_server::shutdown_sync();
                         agent::executor::release_all_modifiers_and_buttons();
                         app_handle.exit(0);
                     }
@@ -2267,8 +2273,15 @@ pub fn run() {
             agent_list_runs,
             agent_clear_runs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenSkydive for Windows");
+        .build(tauri::generate_context!())
+        .expect("error while running OpenSkydive for Windows")
+        .run(|_, event| {
+            // However the app ends, stop helper processes that keep models loaded.
+            if let tauri::RunEvent::Exit = event {
+                agent_bridge::shutdown_sync();
+                whisper_server::shutdown_sync();
+            }
+        });
 }
 
 #[cfg(test)]

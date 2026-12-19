@@ -2,7 +2,7 @@
 # Downloads the Windows x64 speech runtimes that ship inside the OpenSkydive installer:
 #   - sherpa-onnx  (sherpa-onnx-offline.exe + DLLs)  -> runs Parakeet TDT v3
 #                  (sherpa-onnx-offline-tts.exe + espeak-ng-data) -> speaks natural Piper voices
-#   - whisper.cpp  (whisper-cli.exe + DLLs)          -> runs Whisper models
+#   - whisper.cpp  (whisper-cli.exe, whisper-server.exe + DLLs) -> runs Whisper models
 # and places them in src-tauri/runtimes/{sherpa-onnx,whisper}/, which tauri.conf.json bundles.
 #
 # Usage (from apps/desktop, e.g. in CI with GH_TOKEN set):
@@ -19,7 +19,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 SHERPA_REPO="k2-fsa/sherpa-onnx"
 # Pinned: sherpa-onnx 2.x dropped the built-in espeak frontend that Piper voices need.
-SHERPA_DEFAULT="v1.13.8"
+SHERPA_DEFAULT="v1.13.8"  # keep in step with PINNED_VERSION in src-tauri/src/sherpa_native.rs
 SHERPA_ASSET_RE='win-x64-shared.*[.]tar[.]bz2$'
 WHISPER_REPO="ggml-org/whisper.cpp"
 WHISPER_ASSET_RE='^whisper-bin-x64[.]zip$'
@@ -122,6 +122,13 @@ if [[ -z "$whisper_archive" ]]; then
 fi
 extract_zip "$whisper_archive" "$WORK/whisper"
 install_runner "$WORK/whisper" "whisper-cli.exe" "$DEST/whisper"
+# whisper-server keeps a Whisper model loaded between phrases (127.0.0.1 only).
+server_exe="$(find "$WORK/whisper" -type f -iname 'whisper-server.exe' | head -n 1)"
+if [[ -n "$server_exe" ]]; then
+  cp "$server_exe" "$DEST/whisper/"
+else
+  echo "warning: whisper-server.exe not in archive; Whisper will reload per phrase" >&2
+fi
 
 {
   echo "sherpa-onnx: ${SHERPA_URL:-$sherpa_archive}"

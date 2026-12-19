@@ -110,6 +110,7 @@ jobs:
         run: |
           test -f sherpa-onnx/sherpa-onnx-offline.exe
           test -f whisper/whisper-cli.exe
+          test -f whisper/whisper-server.exe
           test -f sherpa-onnx/sherpa-onnx-offline-tts.exe
           test -f sherpa-onnx/espeak-ng-data/phontab
           ls sherpa-onnx/*.dll >/dev/null

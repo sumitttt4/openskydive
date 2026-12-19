@@ -15,7 +15,7 @@ describe("OpenSkydive Windows Desktop UI", () => {
     });
 
     expect(screen.getByText("OpenSkydive")).toBeTruthy();
-    expect((screen.getByLabelText("Control mode") as HTMLSelectElement).value).toBe("dry_run");
+    expect(screen.getByLabelText("Control mode").getAttribute("data-mode")).toBe("dry_run");
 
     // Switch to Providers tab
     fireEvent.click(screen.getByText("Providers"));
@@ -158,5 +158,5 @@ it("walks first-run setup in place and starts in the chosen mode",async()=>{
   expect((screen.getByRole("radio",{name:/Do it for me/}) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button",{name:/Start using OpenSkydive/}));
   expect(await screen.findByLabelText("Task")).toBeTruthy();
-  expect((screen.getByLabelText("Control mode") as HTMLSelectElement).value).toBe("dry_run");
+  expect(screen.getByLabelText("Control mode").getAttribute("data-mode")).toBe("dry_run");
 });

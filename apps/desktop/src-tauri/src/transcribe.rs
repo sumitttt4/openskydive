@@ -80,6 +80,8 @@ pub trait TranscriptionEngine: Send + Sync {
     fn supports_live_partials(&self) -> bool {
         false
     }
+    /// Starts loading the model in the background, if the engine keeps one in memory.
+    fn prewarm(&self) {}
     fn transcribe<'a>(
         &'a self,
         pcm_16k_mono: &'a [f32],
@@ -165,6 +167,14 @@ impl TranscriptionEngine for ParakeetEngine {
         true
     }
 
+    fn prewarm(&self) {
+        if let (Some(runner), true) = (self.runner.as_ref(), self.is_ready()) {
+            if let Some(dir) = runner.parent() {
+                crate::sherpa_native::prewarm(dir.to_path_buf(), self.model_dir.clone());
+            }
+        }
+    }
+
     fn transcribe<'a>(
         &'a self,
         pcm_16k_mono: &'a [f32],
@@ -186,10 +196,28 @@ impl TranscriptionEngine for ParakeetEngine {
                 ));
             }
 
-            // Native sherpa-onnx feature gate hook.
-            // When compiled with `--features sherpa-native` and ONNX Runtime libs, invoke
-            // sherpa_rs::transducer::TransducerRecognizer directly on `pcm_16k_mono`.
-            // Otherwise, check for a local sherpa-onnx-offline sidecar binary in the model dir.
+            // Fast path: decode with the model kept in memory (see sherpa_native).
+            // If it cannot load, fall back to the one-shot runner below.
+            if let Some(dir) = self.runner.as_ref().and_then(|r| r.parent()).map(Path::to_path_buf) {
+                let model_dir = self.model_dir.clone();
+                let pcm = pcm_16k_mono.to_vec();
+                let native = tokio::task::spawn_blocking(move || {
+                    crate::sherpa_native::get(&dir, &model_dir)?.transcribe(&pcm)
+                })
+                .await;
+                match native {
+                    Ok(Ok(text)) => {
+                        return Ok(TranscriptionOutput {
+                            text,
+                            engine_used: self.id().to_string(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Ok(Err(e)) => log::debug!("In-memory Parakeet skipped: {e:#}"),
+                    Err(e) => log::warn!("In-memory Parakeet task failed: {e}"),
+                }
+            }
+
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
             let tmp_wav = std::env::temp_dir().join(format!(
                 "openskydive-parakeet-{}.wav",
@@ -269,9 +297,22 @@ impl WhisperEngine {
     }
 }
 
+impl WhisperEngine {
+    fn server_exe(&self) -> Option<PathBuf> {
+        let exe = self.runner.as_ref()?.parent()?.join(crate::whisper_server::SERVER_EXE);
+        exe.exists().then_some(exe)
+    }
+}
+
 impl TranscriptionEngine for WhisperEngine {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn prewarm(&self) {
+        if let (Some(exe), true) = (self.server_exe(), self.is_ready()) {
+            crate::whisper_server::prewarm(exe, self.model_path.clone());
+        }
     }
 
     fn transcribe<'a>(
@@ -296,6 +337,23 @@ impl TranscriptionEngine for WhisperEngine {
             }
 
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
+
+            // Fast path: the model stays loaded in whisper-server (see whisper_server).
+            if let Some(exe) = self.server_exe() {
+                match crate::whisper_server::transcribe(
+                    &exe, &self.model_path, wav_bytes.clone(), pcm_16k_mono.len(), language, self.translate,
+                ).await {
+                    Ok(text) => {
+                        return Ok(TranscriptionOutput {
+                            text,
+                            engine_used: self.id().to_string(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Err(e) => log::warn!("Whisper server skipped: {e:#}"),
+                }
+            }
+
             let tmp_wav = std::env::temp_dir().join(format!(
                 "openskydive-whisper-{}.wav",
                 uuid::Uuid::new_v4()
@@ -304,7 +362,8 @@ impl TranscriptionEngine for WhisperEngine {
 
             let text = if let Some(sidecar) = self.runner.as_ref() {
                 let mut cmd = runner_command(sidecar);
-                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np"]);
+                let ctx = crate::whisper_server::audio_ctx(pcm_16k_mono.len()).to_string();
+                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np", "-bo", "1", "-ac", &ctx]);
                 if self.translate {
                     cmd.arg("-tr");
                 }
