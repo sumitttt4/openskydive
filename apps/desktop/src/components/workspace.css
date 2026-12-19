@@ -167,3 +167,25 @@
 .taskLibrary details[open]{grid-column:1/-1}
 .osDesktop .modeSwitch select{field-sizing:content;width:auto;min-width:0;max-width:none;padding:0 2px 0 0;height:auto;border:0;background:transparent}
 @media(max-width:900px){.taskLibrary{grid-template-columns:1fr}}
+
+/* Mode menu: replaces the native select in the task box. */
+.modeMenu{position:relative;margin-left:auto}
+.modeTrigger{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px 0 9px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--color-ink);font:inherit;font-size:13px;font-weight:550;cursor:pointer;transition:background .15s,border-color .15s}
+.modeTrigger:hover:not(:disabled),.modeTrigger[aria-expanded=true]{background:var(--color-subtle);border-color:var(--color-line)}
+.modeTrigger:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.modeTrigger:disabled{opacity:.5;cursor:default}
+.modeTrigger[data-mode=drive] svg:first-child,.modeTrigger[data-mode=target_app] svg:first-child{color:var(--brand)}
+.modeChevron{color:var(--color-muted);transition:transform .15s}
+.modeTrigger[aria-expanded=true] .modeChevron{transform:rotate(180deg)}
+.modeList{position:absolute;z-index:40;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:300px;padding:6px;border-radius:14px;border:1px solid var(--color-line);background:var(--color-surface);box-shadow:0 12px 32px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.08);animation:modeIn .14s ease-out}
+@keyframes modeIn{from{opacity:0;transform:translate(-50%,-4px)}to{opacity:1;transform:translate(-50%,0)}}
+@media (prefers-reduced-motion:reduce){.modeList{animation:none}.modeChevron{transition:none}}
+.modeItem{display:flex;align-items:flex-start;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:9px;background:transparent;color:var(--color-ink);text-align:left;font:inherit;cursor:pointer}
+.modeItem:hover:not(:disabled),.modeItem:focus-visible{background:var(--color-subtle);outline:none}
+.modeItem:disabled{opacity:.45;cursor:not-allowed}
+.modeItem[aria-checked=true] .modeItemIcon{color:var(--brand)}
+.modeItemIcon{flex:none;margin-top:1px;color:var(--color-muted)}
+.modeItemText{display:grid;gap:2px;flex:1;min-width:0}
+.modeItemText strong{font-size:13px;font-weight:600}
+.modeItemText small{font-size:12px;line-height:1.35;color:var(--color-muted)}
+.modeItemCheck{flex:none;margin-top:1px;color:var(--brand)}

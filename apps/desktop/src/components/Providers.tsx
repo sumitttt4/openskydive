@@ -296,7 +296,7 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
       </div>
     </div>
     {rows.length>0 && <div className="pBox pLine pDefault">
-      <div><strong>Default provider</strong><p>Used for typed and voice tasks. Switching resets to Dry-Run.</p></div>
+      <div><strong>Default provider</strong><p>Used for typed and voice tasks. Tasks run in Do it for me and ask before anything risky.</p></div>
       <select aria-label="Default provider" disabled={busy||pending} value={active} onChange={e=>choose(rows.find(a=>a.id===e.target.value)??demo)}>
         {[demo,...rows].map(a=><option value={a.id} key={a.id}>{a.name}</option>)}
       </select>
@@ -305,7 +305,7 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
     {installed.includes("opencode") && !draft && !rows.some(a=>vendor(a.modelSpec)==="opencode"||a.name.trim().toLowerCase()==="opencode") &&
       <div className="authCard">
         <strong>Try a free text model</strong>
-        <p>Requires the native OpenCode CLI. Tests the first available free model and sets it as your default in Dry-Run. Tasks and visible control labels go to the remote model.</p>
+        <p>Requires the native OpenCode CLI. Tests the first available free model and sets it as your default. Tasks and visible control labels go to the remote model.</p>
         <button className="osLink" disabled={busy||pending||signing} onClick={quickOpenCode}>Set up OpenCode Free</button>
       </div>}
     {message&&!draft&&<Feedback text={message} tone={tone}/>}
@@ -343,7 +343,7 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
           <p>Use short English commands like “Click Search”. Only the task and control labels go to your local server. Speech uses your existing recognizer.</p>
           <p>Install llama.cpp and run this command in a terminal. The first start downloads about 1.4 GB under the LFM Open License. Keep the terminal open.</p>
           <code className="block select-text break-all">llama-server -hf kareemgameel/Swooplet-Omni-2B:Q4_K_M --alias swooplet --host 127.0.0.1 --port 8091 -c 4096 -np 1</code>
-          <p>Test the connection, then start with Preview only. Choose another provider for longer tasks.</p>
+          <p>Test the connection, then start with Show me first. Choose another provider for longer tasks.</p>
         </>:kind==="codex"?<>
           <strong>Codex CLI</strong>
           {!installed.includes("codex") ? <>
@@ -394,7 +394,7 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
         }}>Open Claude Code ↗</button>
         <strong>Automated desktop tasks</strong>
         <p>Set ANTHROPIC_API_KEY in your Windows user environment, then restart OpenSkydive. Testing and tasks incur API usage. The planner receives task text and accessibility labels without screenshots. For vision, choose Claude in Providers.</p>
-      </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : isChat ? null : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Dry-Run.</p>}
+      </div> : kind==="opencode" ? <p>Install the native OpenCode CLI on PATH and restart this app. No login or key required. Tasks and accessibility text go to a remote model without screenshots. Free limits apply.</p> : isChat ? null : <p>Choose a vision model. Cloud providers receive screenshots and window controls during tasks, even in Show me first.</p>}
       {(isChat||kind==="openrouter")&&<div className="authCard">
         <strong>{signing?"Connecting…":ref?"Signed in":isChat?"Connect your account":"Connect OpenRouter"}</strong>
         <p>{signing?"Finish in your browser within 3 minutes. If it doesn’t open, cancel and choose manual browser sign-in.":isChat?"Approve access in your browser, then choose a model here. No CLI or API key needed. Plan limits apply. Tasks can send screenshots to ChatGPT.":"Authorize in your browser or enter your own OpenRouter key below."}</p>

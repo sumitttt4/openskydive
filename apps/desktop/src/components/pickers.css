@@ -43,9 +43,11 @@
 @supports (appearance: base-select) {
   .osDesktop select, .osDesktop select::picker(select) { appearance: base-select; }
   .osDesktop main select {
-    display: block;
+    display: flex;
+    align-items: center;
     position: relative;
     overflow: hidden;
+    padding-block: 0;
     padding-inline-end: 34px;
   }
   .osDesktop select::picker-icon {

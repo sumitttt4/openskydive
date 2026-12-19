@@ -68,9 +68,9 @@ it("offers speech first and keeps the mode picker in the task box", async () => 
   const task = await screen.findByLabelText("Task");
   expect(screen.getByRole("button",{name:"Speak"})).toBeTruthy();
   expect(screen.queryByRole("button",{name:"Preview"})).toBeNull();
-  const picker = screen.getByLabelText("Control mode") as HTMLSelectElement;
+  const picker = screen.getByLabelText("Control mode");
   expect(picker.closest("form")).toBe(task.closest("form"));
-  expect(picker.selectedOptions[0].textContent).toBe("Show me first");
+  expect(picker.textContent).toBe("Show me first");
   fireEvent.change(task,{target:{value:"Open Chrome"}});
   expect(screen.getByRole("button",{name:"Preview"})).toBeTruthy();
 });

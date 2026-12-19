@@ -85,7 +85,7 @@ export function Onboarding(p: Props) {
             </button>
             <button type="button" disabled={p.busy} onClick={() => p.go(3)}>
               <Shield aria-hidden /><span><strong>Review privacy and controls</strong>
-              <small>Hosted AI can receive screen images and task text, even in Preview.</small></span>
+              <small>Hosted AI can receive screen images and task text, even in Show me first.</small></span>
               <b>Review</b>
             </button>
           </div>
@@ -174,7 +174,7 @@ export function Onboarding(p: Props) {
               data-selected={p.firstMode === "dry_run"} onClick={() => p.chooseFirstMode("dry_run")}>
               <Eye size={18} aria-hidden />
               <strong>Show me first</strong>
-              <span>It points at what it would click. Nothing on your PC changes. Recommended to start.</span>
+              <span>It points at what it would click. Nothing on your PC changes.</span>
             </button>
             <button type="button" role="radio" aria-checked={p.firstMode === "drive"} className="obChoice"
               data-selected={p.firstMode === "drive"} disabled={p.demoMode} onClick={() => p.chooseFirstMode("drive")}>

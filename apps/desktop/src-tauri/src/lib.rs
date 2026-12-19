@@ -11,6 +11,8 @@ pub mod injector;
 pub mod meeting;
 pub mod sounds;
 mod local_reply;
+mod sherpa_ffi;
+mod sherpa_native;
 mod talk_voices;
 pub mod storage;
 pub mod transcribe;
@@ -467,6 +469,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     if settings.sound_cues {
         sounds::play(Cue::Start, settings.sound_volume);
     }
+    // Load the speech model while the user talks, so the phrase decodes right away.
+    build_engine(state, &settings).prewarm();
 
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).

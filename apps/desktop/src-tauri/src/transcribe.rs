@@ -80,6 +80,8 @@ pub trait TranscriptionEngine: Send + Sync {
     fn supports_live_partials(&self) -> bool {
         false
     }
+    /// Starts loading the model in the background, if the engine keeps one in memory.
+    fn prewarm(&self) {}
     fn transcribe<'a>(
         &'a self,
         pcm_16k_mono: &'a [f32],
@@ -165,6 +167,14 @@ impl TranscriptionEngine for ParakeetEngine {
         true
     }
 
+    fn prewarm(&self) {
+        if let (Some(runner), true) = (self.runner.as_ref(), self.is_ready()) {
+            if let Some(dir) = runner.parent() {
+                crate::sherpa_native::prewarm(dir.to_path_buf(), self.model_dir.clone());
+            }
+        }
+    }
+
     fn transcribe<'a>(
         &'a self,
         pcm_16k_mono: &'a [f32],
@@ -186,10 +196,28 @@ impl TranscriptionEngine for ParakeetEngine {
                 ));
             }
 
-            // Native sherpa-onnx feature gate hook.
-            // When compiled with `--features sherpa-native` and ONNX Runtime libs, invoke
-            // sherpa_rs::transducer::TransducerRecognizer directly on `pcm_16k_mono`.
-            // Otherwise, check for a local sherpa-onnx-offline sidecar binary in the model dir.
+            // Fast path: decode with the model kept in memory (see sherpa_native).
+            // If it cannot load, fall back to the one-shot runner below.
+            if let Some(dir) = self.runner.as_ref().and_then(|r| r.parent()).map(Path::to_path_buf) {
+                let model_dir = self.model_dir.clone();
+                let pcm = pcm_16k_mono.to_vec();
+                let native = tokio::task::spawn_blocking(move || {
+                    crate::sherpa_native::get(&dir, &model_dir)?.transcribe(&pcm)
+                })
+                .await;
+                match native {
+                    Ok(Ok(text)) => {
+                        return Ok(TranscriptionOutput {
+                            text,
+                            engine_used: self.id().to_string(),
+                            latency_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Ok(Err(e)) => log::debug!("In-memory Parakeet skipped: {e:#}"),
+                    Err(e) => log::warn!("In-memory Parakeet task failed: {e}"),
+                }
+            }
+
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
             let tmp_wav = std::env::temp_dir().join(format!(
                 "openskydive-parakeet-{}.wav",

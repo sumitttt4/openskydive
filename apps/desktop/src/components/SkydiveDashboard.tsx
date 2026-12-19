@@ -9,6 +9,7 @@ import {TeamPlan} from "./TeamPlan";
 import {UpdateNotice} from "./UpdateNotice"
 import {LivePanel} from "./LivePanel"
 import {Onboarding,type OnboardingStep,type FirstMode} from "./Onboarding"
+import {ModeMenu} from "./ModeMenu"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -69,6 +70,10 @@ interface Props {
   onSettingsChanged: (next: AppSettings) => void;
   onModelsChanged: (next: ModelDescriptor[]) => void;
 }
+
+/** A connected AI starts in "Do it for me"; the offline demo can only preview. */
+export function defaultModeFor(modelSpec:string):AgentMode{return modelSpec.startsWith("demo:")?"dry_run":"drive"}
+const modeDefaultKey="os.modeDefault.v2";
 
 export function SkydiveDashboard({
   settings,
@@ -417,33 +422,16 @@ export function SkydiveDashboard({
     onSettingsChanged(saved);
   };
 
-  const modeMeta: Record<AgentMode, { label: string; desc: string; icon: typeof AppWindow }> = {
-    dry_run: {
-      label: "Preview only",
-      desc: "Preview without clicking",
-      icon: ScanEye,
-    },
-    guide: {
-      label: "Show me how",
-      desc: "Get a hint, then act",
-      icon: Compass,
-    },
-    drive: {
-      label: "Control desktop",
-      desc: "Can click and type across apps.",
-      icon: MousePointer2,
-    },
-    target_app: {
-      label: "Control one window",
-      desc: "Input stops when you switch windows.",
-      icon: AppWindow,
-    },
-  };
 
   const [searching,setSearching]=useState(false);
   const mainPane=useRef<HTMLElement>(null);
-  const ModeIcon = modeMeta[settings.agent.mode].icon;
   const demoMode = settings.agent.modelSpec.startsWith("demo:");
+  useEffect(()=>{
+    if(demoMode||settings.agent.mode!=="dry_run")return;
+    try{if(localStorage.getItem(modeDefaultKey))return;localStorage.setItem(modeDefaultKey,"1")}catch{return}
+    void saveAgentSettings({mode:"drive"}).catch(()=>{});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[demoMode]);
   const canWelcome=!template&&!starting&&!planning&&!isRunning&&!liveActive&&!listening&&!transcribing&&!standby;
   const reopenWelcome=useRef(false);
   reopenWelcome.current=showWelcome&&canWelcome&&!taskInput&&tab==="console";
@@ -459,7 +447,8 @@ export function SkydiveDashboard({
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   const [obStep,setObStep]=useState<OnboardingStep>(0);
   const [connecting,setConnecting]=useState(false);
-  const [firstMode,chooseFirstMode]=useState<FirstMode>("dry_run");
+  const [pickedFirstMode,chooseFirstMode]=useState<FirstMode|null>(null);
+  const firstMode:FirstMode=pickedFirstMode??(demoMode?"dry_run":"drive");
   const wasSetup=useRef(setup);
   useEffect(()=>{
     // Each fresh visit to Welcome starts at the first step.
@@ -586,7 +575,7 @@ export function SkydiveDashboard({
             shortcut={settings.shortcut} holdToTalk={settings.triggerMode!=="press_to_toggle"} busy={starting||planning}
             connecting={connecting} setConnecting={setConnecting}
             providers={<Providers current={settings.agent} busy={isRunning || starting}
-              apply={config => saveAgentSettings({...config, mode:"dry_run"})}
+              apply={config => saveAgentSettings({...config, mode:defaultModeFor(config.modelSpec)})}
               onboarding compact done={() => {setConnecting(false);setObStep(2)}}/>}
             showOnStartup={showWelcome} setShowOnStartup={enabled=>{
               try{localStorage.setItem(welcomeKey,enabled?"on":"off");setShowWelcome(enabled)}
@@ -635,7 +624,7 @@ export function SkydiveDashboard({
                   setTeam(false);setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
                   setTaskInput(template[1]);offer(null);
                 }catch(e){setErrorBanner(String(e))}
-              }}>{taskInput?"Replace draft":"Load draft"} in Preview</button>
+              }}>{taskInput?"Replace draft":"Load draft"} in Show me first</button>
               <button className="osLink" onClick={()=>offer(null)}>Dismiss</button>
             </section>}
 
@@ -755,18 +744,9 @@ export function SkydiveDashboard({
                     </button>
                   ))}
                 </div>}
-                <label className="modeSwitch" title={demoMode&&scoped?"Send arrow keys to the selected window.":modeMeta[settings.agent.mode].desc}>
-                  <ModeIcon size={14} aria-hidden="true"/>
-                  <select aria-label="Control mode" value={settings.agent.mode}
-                    disabled={isRunning||starting||liveActive||planning||listening||transcribing}
-                    onChange={e=>void saveAgentSettings({mode:e.target.value as AgentMode})}>
-                    <option value="dry_run">Show me first</option>
-                    <option value="guide" disabled={demoMode}>Guide me step by step</option>
-                    <option value="target_app">{demoMode?"Practice arrow keys":"Control one window"}</option>
-                    <option value="drive" disabled={demoMode}>Do it for me</option>
-                  </select>
-                  <ChevronDown size={13} aria-hidden="true"/>
-                </label>
+                <ModeMenu value={settings.agent.mode} demo={demoMode}
+                  disabled={isRunning||starting||liveActive||planning||listening||transcribing}
+                  onChange={mode=>void saveAgentSettings({mode})}/>
                 <button
                   type="button"
                   onClick={() => setTab("models")}
@@ -806,9 +786,9 @@ export function SkydiveDashboard({
             </form>
             <div className="taskHelp" role="status">
               {settings.agent.modelSpec.startsWith("demo:") ?
-                <>{scoped?"Rapid arrows only. Switch to Preview for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
+                <>{scoped?"Rapid arrows only. Switch to Show me first for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
-                settings.agent.mode==="dry_run" ? "Preview only. No clicks or typing." :
+                settings.agent.mode==="dry_run" ? "Show me first. No clicks or typing." :
                 "Keep your target window in focus during the task."}
               <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Turning your speech into text…":ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
@@ -1052,7 +1032,7 @@ export function SkydiveDashboard({
         )}
 
         {tab === "models" && <Providers current={settings.agent} busy={isRunning || starting}
-          apply={config => saveAgentSettings({...config, mode:"dry_run"})}
+          apply={config => saveAgentSettings({...config, mode:defaultModeFor(config.modelSpec)})}
           onboarding={setup}
           done={() => {setRevisit(true);setTab("console")}}
         />}
@@ -1292,7 +1272,7 @@ export function SkydiveDashboard({
             <section className="card">
               <h2>What OpenSkydive can access</h2>
               <dl className="accessList">
-                <div><dt>Screen and AI</dt><dd>{scoped ? "Task screenshots use the selected window." : "Desktop tasks can capture the screen."} The window picker reads window titles. Hosted AI can receive images, control text and your request, even in Preview. Installed agents may use cloud services.</dd></div>
+                <div><dt>Screen and AI</dt><dd>{scoped ? "Task screenshots use the selected window." : "Desktop tasks can capture the screen."} The window picker reads window titles. Hosted AI can receive images, control text and your request, even in Show me first. Installed agents may use cloud services.</dd></div>
                 <div><dt>Audio</dt><dd>{settings.byok.enabled ? "Your speech API can receive audio clips." : "Speech recognition runs locally."} Your AI may still receive the transcript. Live listens between tasks. Meeting capture can include PC audio.</dd></div>
                 <div><dt>Input and files</dt><dd>Shortcuts and pause controls monitor input. Drive can click, type and open files through apps. Pasting may leave text in clipboard history.</dd></div>
                 <div><dt>Storage</dt><dd>Manually entered keys are encrypted. Saved screenshots are unencrypted on this PC. Clearing runs and screenshots does not delete transcripts, exports or provider records.</dd></div>
