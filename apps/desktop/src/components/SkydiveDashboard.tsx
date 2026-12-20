@@ -8,7 +8,7 @@ import type {Stats} from "../latency"
 import {TeamPlan} from "./TeamPlan";
 import {UpdateNotice} from "./UpdateNotice"
 import {LivePanel} from "./LivePanel"
-import {Onboarding,type OnboardingStep,type FirstMode} from "./Onboarding"
+import {Onboarding,type OnboardingStep} from "./Onboarding"
 import {ModeMenu} from "./ModeMenu"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -459,8 +459,26 @@ export function SkydiveDashboard({
   useEffect(()=>{mainPane.current?.scrollTo?.(0,0)},[tab,setup]);
   const [obStep,setObStep]=useState<OnboardingStep>(0);
   const [connecting,setConnecting]=useState(false);
-  const [pickedFirstMode,chooseFirstMode]=useState<FirstMode|null>(null);
-  const firstMode:FirstMode=pickedFirstMode??(demoMode?"dry_run":"drive");
+  const [voiceIssue,setVoiceIssue]=useState<string|null>(null);
+  const setupModel=localSpeech?.runtimeReady!==false&&localSpeech
+    ? localSpeech
+    : models.find(m=>m.recommended&&m.runtimeReady!==false)??models.find(m=>m.runtimeReady!==false);
+  /** Download and switch on the speech model without leaving setup. */
+  async function setUpVoiceInPlace(){
+    const m=setupModel;
+    if(!m||downloadingId)return;
+    setVoiceIssue(null);setDownloadingId(m.id);
+    try{
+      const got=m.installed?m:await api.downloadModel(m.id);
+      if(!got.installed)throw Error("Incomplete speech files");
+      onModelsChanged(await api.listModels());
+      const latest=await api.getSettings();
+      if(latest.activeModelId!==got.id)onSettingsChanged(await api.updateSettings({...latest,activeModelId:got.id}));
+    }catch(e){
+      setVoiceIssue(/cancelled/i.test(String(e))?"Download cancelled. Press Retry when you are ready."
+        :"Download did not finish. Check your internet connection and disk space, then retry.");
+    }finally{setDownloadingId(null);setDownloadProgress(null)}
+  }
   const wasSetup=useRef(setup);
   useEffect(()=>{
     // Each fresh visit to Welcome starts at the first step.
@@ -588,15 +606,16 @@ export function SkydiveDashboard({
             connecting={connecting} setConnecting={setConnecting}
             providers={<Providers current={settings.agent} busy={isRunning || starting}
               apply={config => saveAgentSettings({...config, mode:defaultModeFor(config.modelSpec)})}
-              onboarding compact done={() => {setConnecting(false);setObStep(2)}}/>}
+              onboarding compact done={() => {setConnecting(false);setObStep(0)}}/>}
             showOnStartup={showWelcome} setShowOnStartup={enabled=>{
               try{localStorage.setItem(welcomeKey,enabled?"on":"off");setShowWelcome(enabled)}
               catch{setErrorBanner("Could not save your startup preference.")}
             }}
-            setUpVoice={()=>setTab("voice")} testMicrophone={()=>setTab("diagnostics")}
+            voice={{percent:downloadingId?(downloadProgress?.modelId===downloadingId?downloadProgress.percent:0):null,
+              sizeMb:setupModel?.diskSizeMb??null,issue:voiceIssue}}
+            setUpVoice={()=>void setUpVoiceInPlace()}
             loadExample={loadExample}
             skip={()=>{setRevisit(false);persist({onboarded:true})}}
-            firstMode={firstMode} chooseFirstMode={chooseFirstMode}
             finish={async mode=>{
               try{await saveAgentSettings({mode});setRevisit(false);persist({onboarded:true})}
               catch(err){setErrorBanner(String(err))}
