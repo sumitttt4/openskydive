@@ -459,9 +459,13 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
     let app_for_rms = app.clone();
-    // Only reviewable drafts get automatic endpoint detection by default.
-    let silence_ms = if draft && settings.silence_auto_stop_ms == 0 { 2200 } else { settings.silence_auto_stop_ms as u64 };
     let tap_agent = !draft && settings.agent.voice_to_agent && settings.trigger_mode==ShortcutTriggerMode::PressToToggle;
+    // When you stop talking, finish on your own: the in-app mic and a tapped hotkey
+    // both end after 2.5 s of silence, long enough for a pause mid-sentence.
+    let silence_ms = match settings.silence_auto_stop_ms {
+        0 if draft || tap_agent => 2500,
+        ms => ms as u64,
+    };
     let max_ms = settings.max_recording_secs as u64 * 1000;
     let watch_release_vk = (!draft && settings.trigger_mode == ShortcutTriggerMode::HoldToTalk)
         .then(|| shortcut_primary_vk(&settings.shortcut))
@@ -712,8 +716,10 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
 
         // Dashboard recordings are drafts. A global shortcut cannot identify the
         // dashboard's selected window, so Target App also requires review.
-        if draft || (settings.agent.voice_to_agent &&
-            settings.agent.mode.needs_window()) {
+        // A mode tied to one selected window needs that window picked first, so
+        // its voice text waits for review. Otherwise a spoken task runs at once.
+        if (settings.agent.mode.needs_window() && (draft || settings.agent.voice_to_agent))
+            || (draft && !settings.agent.voice_to_agent) {
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.show();
                 let _ = main.set_focus();

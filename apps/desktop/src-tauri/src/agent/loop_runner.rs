@@ -796,6 +796,17 @@ async fn run_loop(
             final_summary = "Stopped before capture.".into();
             break;
         }
+        if let Some((hwnd, _)) = &follow_up_window {
+            if last_dispatch.is_none() && !background && foreground_hwnd() != *hwnd {
+                // A fresh launch can lose focus for a moment (splash screen, our own
+                // overlay). Bring the launched app back instead of giving up.
+                let _ = focus_window(*hwnd);
+                for _ in 0..10 {
+                    if foreground_hwnd() == *hwnd || runtime.cancelled() { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        }
         let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
         if captured.is_err() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1654,8 +1665,10 @@ fn format_turn_limit_summary(
     }
 }
 
+/// The follow-up must go to the launched app. Browsers often swap to a new
+/// top-level window after start-up, so any window of the same executable counts.
 fn matches_launch(expected:isize,exe:&str,actual:isize,app:&str)->bool {
-    expected!=0 && actual==expected && !exe.is_empty() && exe.eq_ignore_ascii_case(app)
+    expected!=0 && actual!=0 && !exe.is_empty() && exe.eq_ignore_ascii_case(app)
 }
 
 fn needs_fresh_result(pending:bool,cmd:&AgentCommand)->bool {
@@ -1673,9 +1686,10 @@ mod recovery_tests {
         repeated_dispatch, AgentCommand,
     };
     #[test]
-    fn follow_up_requires_original_window_and_application() {
+    fn follow_up_requires_the_launched_application() {
         assert!(super::matches_launch(7,"Notepad.exe",7,"notepad.exe"));
-        assert!(!super::matches_launch(7,"Notepad.exe",8,"Notepad.exe"));
+        assert!(super::matches_launch(7,"Notepad.exe",8,"Notepad.exe"));
+        assert!(!super::matches_launch(7,"Notepad.exe",0,"Notepad.exe"));
         assert!(!super::matches_launch(7,"Notepad.exe",7,"Chrome.exe"));
         assert!(!super::matches_launch(0,"Notepad.exe",0,"Notepad.exe"));
     }
