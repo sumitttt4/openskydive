@@ -44,3 +44,10 @@ it("starts a connected AI in Do it for me", () => {
   expect(defaultModeFor("openai:gpt-4o")).toBe("drive");
   expect(defaultModeFor("demo:scripted")).toBe("dry_run");
 });
+
+it("names the speech engine in the timing note", async () => {
+  const { engineName } = await import("../components/SkydiveDashboard");
+  expect(engineName("parakeet-tdt-v3")).toBe("Parakeet");
+  expect(engineName("whisper-large-v3-turbo")).toBe("Whisper Large v3 Turbo");
+  expect(engineName("whisper-small-en")).toBe("Whisper Small");
+});

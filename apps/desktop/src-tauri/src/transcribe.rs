@@ -3,6 +3,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -141,6 +142,12 @@ fn runner_command(exe: &Path) -> tokio::process::Command {
     cmd
 }
 
+/// Longest a kept-loaded engine may take (first load included) before the app
+/// falls back to the one-shot runner and stops using that engine for the session.
+const FAST_PATH_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+static FAST_PARAKEET_OFF: AtomicBool = AtomicBool::new(false);
+static FAST_WHISPER_OFF: AtomicBool = AtomicBool::new(false);
+
 pub struct ParakeetEngine {
     pub model_dir: PathBuf,
     pub runner: Option<PathBuf>,
@@ -198,13 +205,22 @@ impl TranscriptionEngine for ParakeetEngine {
 
             // Fast path: decode with the model kept in memory (see sherpa_native).
             // If it cannot load, fall back to the one-shot runner below.
-            if let Some(dir) = self.runner.as_ref().and_then(|r| r.parent()).map(Path::to_path_buf) {
+            let fast_dir = self.runner.as_ref().and_then(|r| r.parent()).map(Path::to_path_buf)
+                .filter(|_| !FAST_PARAKEET_OFF.load(Ordering::Relaxed));
+            if let Some(dir) = fast_dir {
                 let model_dir = self.model_dir.clone();
                 let pcm = pcm_16k_mono.to_vec();
-                let native = tokio::task::spawn_blocking(move || {
+                let task = tokio::task::spawn_blocking(move || {
                     crate::sherpa_native::get(&dir, &model_dir)?.transcribe(&pcm)
-                })
-                .await;
+                });
+                let native = match tokio::time::timeout(FAST_PATH_LIMIT, task).await {
+                    Ok(joined) => joined,
+                    Err(_) => {
+                        // Too slow on this PC: use the runner for the rest of the session.
+                        FAST_PARAKEET_OFF.store(true, Ordering::Relaxed);
+                        Ok(Err(anyhow!("timed out after {} s", FAST_PATH_LIMIT.as_secs())))
+                    }
+                };
                 match native {
                     Ok(Ok(text)) => {
                         return Ok(TranscriptionOutput {
@@ -339,10 +355,19 @@ impl TranscriptionEngine for WhisperEngine {
             let wav_bytes = encode_wav_pcm16(pcm_16k_mono, 16_000);
 
             // Fast path: the model stays loaded in whisper-server (see whisper_server).
-            if let Some(exe) = self.server_exe() {
-                match crate::whisper_server::transcribe(
+            if let Some(exe) = self.server_exe().filter(|_| !FAST_WHISPER_OFF.load(Ordering::Relaxed)) {
+                let fast = crate::whisper_server::transcribe(
                     &exe, &self.model_path, wav_bytes.clone(), pcm_16k_mono.len(), language, self.translate,
-                ).await {
+                );
+                match tokio::time::timeout(FAST_PATH_LIMIT, fast)
+                    .await
+                    .unwrap_or_else(|_| {
+                        // Too slow on this PC: use the CLI for the rest of the session.
+                        FAST_WHISPER_OFF.store(true, Ordering::Relaxed);
+                        crate::whisper_server::shutdown_sync();
+                        Err(anyhow!("timed out after {} s", FAST_PATH_LIMIT.as_secs()))
+                    })
+                {
                     Ok(text) => {
                         return Ok(TranscriptionOutput {
                             text,
@@ -363,7 +388,7 @@ impl TranscriptionEngine for WhisperEngine {
             let text = if let Some(sidecar) = self.runner.as_ref() {
                 let mut cmd = runner_command(sidecar);
                 let ctx = crate::whisper_server::audio_ctx(pcm_16k_mono.len()).to_string();
-                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np", "-bo", "1", "-ac", &ctx]);
+                cmd.args(["-m", &self.model_path.to_string_lossy(), "-l", language, "-nt", "-np", "-bo", "1", "-nf", "-ac", &ctx]);
                 if self.translate {
                     cmd.arg("-tr");
                 }

@@ -387,8 +387,6 @@ fn pretty_app_name(exe: &str) -> String {
     }
 }
 
-/// Speech level (0-1, as reported by the meter) treated as "you're talking".
-const VOICE_LEVEL: f32 = 0.06;
 const CANCEL_KEY: &str = "Escape";
 
 /// While recording, Esc cancels. Registered only for the duration of a recording so Esc
@@ -455,21 +453,6 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     let seq = state.capture_seq.fetch_add(1, Ordering::SeqCst) + 1;
 
     show_capsule_no_focus(app, &settings);
-    emit_status(
-        app,
-        DictationStatusPayload {
-            phase: "listening".into(),
-            partial_text: String::new(),
-            message: Some(if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
-                "Tap again"
-            } else { "Release" }.to_string()),
-            app_exe: Some(fg_ctx.exe_name.clone()),
-            style: Some(fg_ctx.style),
-        },
-    );
-    if settings.sound_cues {
-        sounds::play(Cue::Start, settings.sound_volume);
-    }
     // Load the speech model while the user talks, so the phrase decodes right away.
     build_engine(state, &settings).prewarm();
 
@@ -477,7 +460,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
     let app_for_rms = app.clone();
     // Only reviewable drafts get automatic endpoint detection by default.
-    let silence_ms = if draft && settings.silence_auto_stop_ms == 0 { 1600 } else { settings.silence_auto_stop_ms as u64 };
+    let silence_ms = if draft && settings.silence_auto_stop_ms == 0 { 2200 } else { settings.silence_auto_stop_ms as u64 };
     let tap_agent = !draft && settings.agent.voice_to_agent && settings.trigger_mode==ShortcutTriggerMode::PressToToggle;
     let max_ms = settings.max_recording_secs as u64 * 1000;
     let watch_release_vk = (!draft && settings.trigger_mode == ShortcutTriggerMode::HoldToTalk)
@@ -497,7 +480,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     match AudioCaptureHandle::start(device, move |rms_payload| {
         let elapsed = rms_payload.elapsed_ms;
         let floor = f32::from_bits(noise_floor_bits.load(Ordering::Relaxed) as u32);
-        let speech_threshold = (floor * 2.4).clamp(0.024, 0.18).max(VOICE_LEVEL * 0.55);
+        // Low enough for soft speech on laptop mics; the adaptive floor still ignores fans.
+        let speech_threshold = (floor * 2.2).clamp(0.010, 0.12);
         if rms_payload.rms >= speech_threshold {
             if voiced_frames.fetch_add(1,Ordering::Relaxed)>=2 {
                 heard_voice.store(true, Ordering::Relaxed);
@@ -523,7 +507,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
                 // A forgotten toggle must not dispatch an unfinished command.
                 cancel_capture(app_for_rms.clone());
             } else if still_current {
-                finish_capture_and_transcribe(app_for_rms.clone());
+                finish_capture_and_transcribe_with(app_for_rms.clone(), false);
             }
         }
     }) {
@@ -531,6 +515,23 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
             if let Ok(mut rec_guard) = state.recorder.lock() {
                 *rec_guard = Some(handle);
             }
+            // Say "listening" only once the microphone is running, so first words are kept.
+            emit_status(
+                app,
+                DictationStatusPayload {
+                    phase: "listening".into(),
+                    partial_text: String::new(),
+                    message: Some(if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
+                        "Tap again"
+                    } else { "Release" }.to_string()),
+                    app_exe: Some(fg_ctx.exe_name.clone()),
+                    style: Some(fg_ctx.style),
+                },
+            );
+            if settings.sound_cues {
+                sounds::play(Cue::Start, settings.sound_volume);
+            }
+
             if settings.cancel_with_escape {
                 arm_cancel_key(app);
             }
@@ -591,10 +592,18 @@ impl Drop for FinishingVoice<'_> {
 }
 
 fn finish_capture_and_transcribe(app: AppHandle) {
+    finish_capture_and_transcribe_with(app, true)
+}
+
+/// `tail`: keep recording a moment after a key release or Stop, so the last word is not cut.
+fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         if state.finishing_voice.swap(true, Ordering::SeqCst) { return; }
         let _finishing = FinishingVoice(&state.finishing_voice);
+        if tail && state.is_listening.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
         if !state.is_listening.swap(false, Ordering::SeqCst) {
             return;
         }
@@ -669,17 +678,31 @@ fn finish_capture_and_transcribe(app: AppHandle) {
         // Dispatch to active local engine or BYOK fallback
         let engine = build_engine(&state, &settings);
 
-        let raw_output = match engine
-            .transcribe(&captured.samples_16k, &settings.language_for(&fg_ctx.exe_name))
-            .await
-        {
-            Ok(out) => out,
-            Err(err) => {
+        let language = settings.language_for(&fg_ctx.exe_name);
+        let speech = engine.transcribe(&captured.samples_16k, &language);
+        // Never leave "Transcribing" on screen: every engine path has its own limit,
+        // this one covers anything else.
+        let raw_output = match tokio::time::timeout(std::time::Duration::from_secs(60), speech).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) => {
                 emit_status(&app, error_status(err.to_string()));
                 hide_capsule_delayed(app.clone(), 3000);
                 return;
             }
+            Err(_) => {
+                emit_status(&app, error_status("Speech took over a minute. Choose Parakeet in Voice & Hotkey for the fastest English."));
+                hide_capsule_delayed(app.clone(), 4000);
+                return;
+            }
         };
+        log::info!(
+            "Transcribed {} ms of audio with {} in {} ms",
+            captured.duration_ms, raw_output.engine_used, raw_output.latency_ms
+        );
+        let _ = app.emit(
+            "dictation://timing",
+            serde_json::json!({"engine": raw_output.engine_used, "ms": raw_output.latency_ms}),
+        );
 
         if raw_output.text.trim().is_empty() {
             emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
@@ -2089,6 +2112,9 @@ pub fn run() {
                 .storage
                 .get_settings()
                 .unwrap_or_else(|_| AppSettings::default());
+            // Load the local speech model now, so the first phrase does not wait for it
+            // (a cold first load can take 10 s or more).
+            build_engine(&state, &settings).prewarm();
 
             // Overlay must never take focus, and must be excluded from AI screenshots.
             if let Some(overlay) = app.get_webview_window("capsule") {

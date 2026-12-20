@@ -82,3 +82,17 @@
 .osDesktop[data-welcome] aside,.osDesktop[data-welcome] .deskTools{display:none}
 .osDesktop[data-welcome]:has(.deskWindow){padding:0;background:var(--color-canvas)}
 .osDesktop[data-welcome] .deskWindow{border:0;margin:0;border-radius:0;box-shadow:none}
+
+/* One-screen setup checklist */
+.obChecklist{list-style:none;width:100%;margin:32px 0 0;padding:0;border-block:1px solid var(--color-line);text-align:left}
+.obChecklist li{display:flex;align-items:center;gap:16px;padding:18px 12px}
+.obChecklist li+li{border-top:1px solid var(--color-line)}
+.obChecklist li[data-done=true] .obStatus{background:color-mix(in srgb,var(--color-live) 18%,transparent);color:var(--color-live)}
+.obItem{flex:1;min-width:0}
+.obItem strong{display:block;font:680 16px var(--font-heading);letter-spacing:-.02em}
+.obItem small{display:block;margin-top:4px;font-size:13px;line-height:1.55;color:var(--color-muted)}
+.obBar{display:block;height:4px;margin-top:10px;border-radius:2px;background:var(--color-line);overflow:hidden}
+.obBar i{display:block;height:100%;background:var(--ob-accent);transition:width .3s var(--ease-out)}
+.obSmall{height:34px;padding:0 14px;font-size:13px;flex:none}
+.obHero .obRules{width:100%;margin-top:20px;text-align:left;padding-inline:12px}
+.obNote{margin-top:12px;font-size:12.5px;color:var(--color-muted)}

@@ -84,7 +84,7 @@ it("keeps first launch separate from task execution and remembers an explicit st
   expect(screen.queryByLabelText("Task")).toBeNull();
   expect(screen.queryByText("demo:scripted")).toBeNull();
   expect(screen.queryByText("Killswitch")).toBeNull();
-  fireEvent.click(screen.getByText("Choose your AI"));
+  fireEvent.click(screen.getByRole("button",{name:"Connect"}));
   expect(await screen.findByRole("heading",{name:"Choose your AI"})).toBeTruthy();
   fireEvent.click(screen.getByText("Back"));
   fireEvent.click(screen.getByLabelText("Show Welcome on startup"));
@@ -147,16 +147,27 @@ it("opens Welcome from the logo and the assistant from Ask",async()=>{
   expect(screen.getByRole("navigation").querySelector('[aria-current]')?.textContent).toBe("Assistant");
 });
 
-it("walks first-run setup in place and starts in the chosen mode",async()=>{
+it("finishes first-run setup on one screen",async()=>{
   render(<App/>);
-  fireEvent.click(await screen.findByText("Choose your AI"));
-  fireEvent.click(screen.getByRole("button",{name:/Continue with the demo/}));
-  expect(screen.getByRole("heading",{name:"Turn on your voice"})).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:/^Continue/}));
-  expect(screen.getByRole("heading",{name:"How should it start?"})).toBeTruthy();
-  // The offline demo cannot act on the desktop.
-  expect((screen.getByRole("radio",{name:/Do it for me/}) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button",{name:/Start using OpenSkydive/}));
+  await screen.findByText("Welcome to OpenSkydive");
+  expect(screen.getByText("Choose your AI")).toBeTruthy();
+  expect(screen.getByText("Voice is ready")).toBeTruthy();
+  // The offline demo cannot act on the desktop, so it starts in Show me first.
+  fireEvent.click(screen.getByRole("button",{name:/Start with the offline demo/}));
   expect(await screen.findByLabelText("Task")).toBeTruthy();
   expect(screen.getByLabelText("Control mode").getAttribute("data-mode")).toBe("dry_run");
+});
+
+it("downloads the speech model without leaving setup",async()=>{
+  const models=await runtime.api.listModels();
+  const list=vi.spyOn(runtime.api,"listModels").mockResolvedValueOnce(models.map(m=>({...m,installed:false})));
+  const download=vi.spyOn(runtime.api,"downloadModel").mockImplementation(async id=>({...models.find(m=>m.id===id)!,installed:true}));
+  try{
+  render(<App/>);
+  await screen.findByText("Welcome to OpenSkydive");
+  fireEvent.click(screen.getByRole("button",{name:"Download"}));
+  expect(await screen.findByText("Voice is ready")).toBeTruthy();
+  expect(download).toHaveBeenCalledWith("parakeet-tdt-v3");
+  expect(screen.getByText("Welcome to OpenSkydive")).toBeTruthy();
+  }finally{list.mockRestore();download.mockRestore()}
 });
