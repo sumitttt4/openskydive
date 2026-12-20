@@ -33,12 +33,12 @@ for(const [label,options] of Object.entries({
 }
 
 test("only the reviewed public beta appears and stable downloads remain separate",async t=>{
-  const tag="test-0.3.0-50043872903";
+  const tag="test-0.4.0-50589985867";
   const prefix="https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/";
   const assets=[
-    ["OpenSkydive_0.3.0_x64-setup.exe","0c521fb810788dd9472ed9b1b921e1ce7499a6286daba27cf196246ab74594a9"],
-    ["OpenSkydive_0.3.0_x64_en-US.msi","ed6336bd60c064051464c51f30e421d444fcf917be0179545c3c693df9745d18"],
-    ["SHA256SUMS.txt","6c0328b869309a041d58b29f113526275a6f3451b9d28305ee16509aa6b08b2e"]
+    ["OpenSkydive_0.4.0_x64-setup.exe","9905fc1960905b2bf90de86cf058a6f675400d62207048dfd6f0cce5d210ccf2"],
+    ["OpenSkydive_0.4.0_x64_en-US.msi","1c4b6c421d6c107b86f4efbccf8506f7033e6782cc79afd6b99fbfebbb1409de"],
+    ["SHA256SUMS.txt","6a8fb2be4293fc67602ca83b7a98d958481d7585b4ccc4a49088622cc10f1f66"]
   ].map(([name,digest])=>({name,digest:"sha256:"+digest,state:"uploaded",size:42,browser_download_url:prefix+name}));
   const beta={tag_name:tag,prerelease:true,draft:false,assets};
   let response=beta;
