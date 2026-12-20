@@ -236,7 +236,7 @@ function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
 
 // Only expose this reviewed prerelease. Stable routes and updater never use it.
 async function publicBeta() {
-  const tag = "test-0.3.0-50043872903";
+  const tag = "test-0.4.0-50589985867";
   try {
     const res = await fetch(API_BASE + "/releases/tags/" + tag, {
       headers: {"User-Agent": USER_AGENT}, signal: AbortSignal.timeout(4000)
@@ -250,10 +250,10 @@ async function publicBeta() {
       if (!isValidAsset(asset) || asset.browser_download_url !== url || asset.digest !== "sha256:" + hash) return null;
       return { name, size: asset.size, url };
     }
-    const exe = pinned("OpenSkydive_0.3.0_x64-setup.exe", "0c521fb810788dd9472ed9b1b921e1ce7499a6286daba27cf196246ab74594a9");
-    const msi = pinned("OpenSkydive_0.3.0_x64_en-US.msi", "ed6336bd60c064051464c51f30e421d444fcf917be0179545c3c693df9745d18");
-    const sums = pinned("SHA256SUMS.txt", "6c0328b869309a041d58b29f113526275a6f3451b9d28305ee16509aa6b08b2e");
-    return exe && msi && sums ? {version:"0.3.0 Preview", exe, msi, checksumsUrl:sums.url} : null;
+    const exe = pinned("OpenSkydive_0.4.0_x64-setup.exe", "9905fc1960905b2bf90de86cf058a6f675400d62207048dfd6f0cce5d210ccf2");
+    const msi = pinned("OpenSkydive_0.4.0_x64_en-US.msi", "1c4b6c421d6c107b86f4efbccf8506f7033e6782cc79afd6b99fbfebbb1409de");
+    const sums = pinned("SHA256SUMS.txt", "6a8fb2be4293fc67602ca83b7a98d958481d7585b4ccc4a49088622cc10f1f66");
+    return exe && msi && sums ? {version:"0.4.0 Preview", exe, msi, checksumsUrl:sums.url} : null;
   } catch {
     return null;
   }
