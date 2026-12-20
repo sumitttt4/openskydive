@@ -42,6 +42,31 @@ jobs:
       - name: Check desktop version, published routes and workflow handoffs
         run: node tools/check-launch.mjs
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Test and build the Android app
+        working-directory: apps/android
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
+
+      - name: Upload Android APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: openskydive-android-apk
+          path: |
+            apps/android/app/build/outputs/apk/release/app-release.apk
+            apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
   rust-windows:
     runs-on: windows-latest
     steps:

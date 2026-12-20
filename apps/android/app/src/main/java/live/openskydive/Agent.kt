@@ -1,0 +1,117 @@
+package live.openskydive
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Runs one spoken or typed task: look at the screen, ask the AI, act, repeat. */
+object Agent {
+    interface Listener {
+        fun status(message: String)
+        fun finished(summary: String, ok: Boolean)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var job: Job? = null
+    val running: Boolean get() = job?.isActive == true
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        ControlService.instance?.let { it.showPill("Stopped."); it.hidePillLater() }
+    }
+
+    fun start(task: String, cfg: ProviderConfig, listener: Listener, maxTurns: Int = 15) {
+        job?.cancel()
+        job = scope.launch {
+            val (summary, ok) = try { run(task.trim(), cfg, listener, maxTurns) }
+                catch (e: kotlinx.coroutines.CancellationException) { "Stopped." to false }
+                catch (e: Exception) { (e.message ?: "Something went wrong.") to false }
+            ControlService.instance?.let { it.showPill(summary); it.hidePillLater() }
+            listener.finished(summary, ok)
+        }
+    }
+
+    private suspend fun run(task: String, cfg: ProviderConfig, ui: Listener, maxTurns: Int): Pair<String, Boolean> {
+        val ax = ControlService.instance ?: return "Turn on OpenSkydive in Accessibility settings first." to false
+        if (!cfg.ready) return "Add your AI key in OpenSkydive first." to false
+        fun say(m: String) { ui.status(m); ax.showPill(m) }
+
+        val done = ArrayList<String>()
+        val feedback = ArrayList<String>()
+        var emptyReplies = 0
+        say("Working on: $task")
+        // Let our own window move out of the way before the first screenshot.
+        delay(450)
+
+        for (turn in 1..maxTurns) {
+            if (!currentCoroutineContext().isActive) break
+            val nodes = ax.nodes()
+            val shot = ax.screenshot()
+            val context = Prompt.turn(task, ax.foregroundApp(), nodes.map { it.first }, done, feedback, turn, maxTurns)
+            say(if (turn == 1) "Thinking…" else "Next step…")
+            val reply = withContext(Dispatchers.IO) { Providers.send(cfg, context, shot) }
+            val commands = Commands.parseAll(reply)
+            if (commands.isEmpty()) {
+                if (++emptyReplies >= 2) return "The AI didn't send any steps. Try rewording the task." to false
+                feedback += "Your last reply had no valid command lines. Reply with commands only."
+                continue
+            }
+            feedback.clear()
+            for (cmd in commands) {
+                if (!currentCoroutineContext().isActive) break
+                when (cmd) {
+                    is PhoneCommand.Done -> return cmd.summary to true
+                    is PhoneCommand.Say -> { say(cmd.text); continue }
+                    is PhoneCommand.Wait -> { delay(cmd.ms); continue }
+                    else -> {}
+                }
+                if (cmd is PhoneCommand.Tap || cmd is PhoneCommand.LongPress) {
+                    val (x, y) = if (cmd is PhoneCommand.Tap) cmd.x to cmd.y else (cmd as PhoneCommand.LongPress).x to cmd.y
+                    val label = ax.labelAt(x, y, nodes)
+                    if (Safety.isRisky(label) && !Safety.approvedByTask(task, label)) {
+                        val ok = withTimeoutOrNull(60_000) { ax.ask("Tap \"${label.take(40)}\"?") } ?: false
+                        if (!ok) {
+                            feedback += "The user declined tapping \"$label\". Do not try it again."
+                            break
+                        }
+                    }
+                }
+                say(cmd.label())
+                val error = execute(ax, cmd)
+                if (error != null) {
+                    feedback += "${cmd.label()} failed: $error"
+                    break
+                }
+                done += cmd.label()
+                // Big screen changes need a fresh look before the next step.
+                if (cmd is PhoneCommand.Open || cmd is PhoneCommand.Back || cmd is PhoneCommand.Home ||
+                    cmd is PhoneCommand.Recents || cmd is PhoneCommand.Enter) { delay(900); break }
+                delay(if (cmd is PhoneCommand.Type) 250 else 450)
+            }
+        }
+        return "Stopped after $maxTurns steps. Try a shorter task." to false
+    }
+
+    /** Returns null on success, otherwise a short reason. */
+    private suspend fun execute(ax: ControlService, cmd: PhoneCommand): String? = when (cmd) {
+        is PhoneCommand.Tap -> if (ax.tap(cmd.x, cmd.y)) null else "Android rejected the tap."
+        is PhoneCommand.LongPress -> if (ax.tap(cmd.x, cmd.y, 650)) null else "Android rejected the long press."
+        is PhoneCommand.Swipe -> if (ax.swipe(cmd.x1, cmd.y1, cmd.x2, cmd.y2)) null else "Android rejected the swipe."
+        is PhoneCommand.Scroll -> if (ax.scroll(cmd.down)) null else "Android rejected the scroll."
+        is PhoneCommand.Type -> ax.type(cmd.text)
+        is PhoneCommand.Enter -> if (ax.enter()) null else "No field to press Enter in."
+        is PhoneCommand.Open -> if (Apps.launch(ax, cmd.app) != null) null else "No installed app called \"${cmd.app}\"."
+        PhoneCommand.Back -> if (ax.back()) null else "Back didn't work."
+        PhoneCommand.Home -> if (ax.home()) null else "Home didn't work."
+        PhoneCommand.Recents -> if (ax.recents()) null else "Recent apps didn't open."
+        else -> null
+    }
+}
