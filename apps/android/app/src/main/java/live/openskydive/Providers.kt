@@ -5,7 +5,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class Vendor(val title: String, val defaultModel: String, val needsUrl: Boolean = false) {
+enum class Vendor(val title: String, val defaultModel: String, val needsUrl: Boolean = false, val signIn: Boolean = false) {
+    CHATGPT("ChatGPT (sign in, Plus or Pro)", "gpt-5", signIn = true),
     GEMINI("Google Gemini", "gemini-2.5-flash"),
     OPENAI("OpenAI", "gpt-4.1-mini"),
     OPENROUTER("OpenRouter", "google/gemini-2.5-flash"),
@@ -14,7 +15,7 @@ enum class Vendor(val title: String, val defaultModel: String, val needsUrl: Boo
 }
 
 data class ProviderConfig(val vendor: Vendor, val model: String, val apiKey: String, val baseUrl: String = "") {
-    val ready: Boolean get() = model.isNotBlank() && (apiKey.isNotBlank() || vendor == Vendor.COMPATIBLE) &&
+    val ready: Boolean get() = model.isNotBlank() && (apiKey.isNotBlank() || vendor == Vendor.COMPATIBLE || vendor.signIn) &&
         (!vendor.needsUrl || baseUrl.startsWith("http"))
 }
 
@@ -25,6 +26,7 @@ data class PlannedRequest(val url: String, val headers: Map<String, String>, val
 
 object Providers {
     fun request(cfg: ProviderConfig, context: String, jpegBase64: String?): PlannedRequest = when (cfg.vendor) {
+        Vendor.CHATGPT -> PlannedRequest("${SignIn.API}/responses", emptyMap(), SignIn.planBody(cfg.model.trim(), context, jpegBase64))
         Vendor.GEMINI -> {
             val parts = JSONArray().put(JSONObject().put("text", context))
             if (jpegBase64 != null) parts.put(JSONObject().put("inline_data",
@@ -103,6 +105,7 @@ object Providers {
 
     /** Sends one turn and returns the reply text. Blocking: call off the main thread. */
     fun send(cfg: ProviderConfig, context: String, jpegBase64: String?, timeoutMs: Int = 60_000): String {
+        if (cfg.vendor == Vendor.CHATGPT) return Accounts.chatGptPlan(cfg.model.trim(), context, jpegBase64)
         val req = request(cfg, context, jpegBase64)
         val conn = URL(req.url).openConnection() as HttpURLConnection
         try {

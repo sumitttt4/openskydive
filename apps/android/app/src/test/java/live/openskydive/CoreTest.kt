@@ -126,3 +126,77 @@ class PromptTest {
         assertTrue(text.contains("Turn 2 of 15"))
     }
 }
+
+class SignInTest {
+    @Test fun pkceChallengeMatchesTheStandardExample() {
+        // Expected value computed separately: base64url(sha256(verifier)) without padding.
+        assertEquals("-RhBNxPf0F6hKw3T0UBrlgwaJ3mV_FfnEp93nA2XIIo", SignIn.challenge("dBjftJeZ4CVP-mJ92K9qnyFzBz8YsDF6a6Z3aU4GvrM"))
+        assertFalse(SignIn.random().contains("="))
+    }
+
+    @Test fun buildsTheChatGptSignInPage() {
+        val url = SignIn.chatGptUrl("http://127.0.0.1:4567/auth/callback", "st", "ver", "no", "urn:uuid:1", null)
+        assertTrue(url.startsWith("https://auth.openai.com/api/accounts/authorize?"))
+        assertTrue(url.contains("client_id=dynamic_agent_client"))
+        assertTrue(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A4567%2Fauth%2Fcallback"))
+        assertTrue(url.contains("chatgpt.tokens.use.direct"))
+        assertTrue(url.contains("code_challenge_method=S256"))
+        val again = SignIn.chatGptUrl("cb", "st", "ver", "no", "h", "client-123")
+        assertTrue(again.contains("client_id=client-123"))
+        assertFalse(again.contains("dynamic_agent_client"))
+    }
+
+    @Test fun acceptsOnlyTheMatchingCallback() {
+        val good = "GET /auth/callback?state=xyz&code=abc&client_id=app%201 HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n"
+        assertEquals(SignIn.Callback("abc", "app 1"), SignIn.callback(good, 4567, "xyz"))
+        assertNull(SignIn.callback(good, 4567, "other"))
+        assertNull(SignIn.callback(good, 9999, "xyz"))
+        assertNull(SignIn.callback(good.replace("/auth/callback", "/evil"), 4567, "xyz"))
+        assertNull(SignIn.callback("POST /auth/callback?state=xyz HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n", 4567, "xyz"))
+    }
+
+    @Test fun checksTokenClaims() {
+        val c = org.json.JSONObject("""{"iss":"https://auth.openai.com","aud":["app"],"exp":2000,"nonce":"n","sub":"user-1"}""")
+        assertEquals("user-1", SignIn.checkClaims(c, "app", "n", 1000))
+        for ((claims, client, nonce, now) in listOf(
+            listOf(c, "other", "n", 1000L), listOf(c, "app", "wrong", 1000L), listOf(c, "app", "n", 5000L))) {
+            try { SignIn.checkClaims(claims as org.json.JSONObject, client as String, nonce as String, now as Long); org.junit.Assert.fail() }
+            catch (_: IllegalArgumentException) {}
+        }
+    }
+
+    @Test fun verifiesRs256Signatures() {
+        val kp = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val pub = kp.public as java.security.interfaces.RSAPublicKey
+        val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+        fun unsigned(n: java.math.BigInteger) = n.toByteArray().let { if (it[0] == 0.toByte()) it.copyOfRange(1, it.size) else it }
+        val head = b64.encodeToString("""{"alg":"RS256","kid":"k1"}""".toByteArray())
+        val body = b64.encodeToString("""{"sub":"u"}""".toByteArray())
+        val sig = java.security.Signature.getInstance("SHA256withRSA").run { initSign(kp.private); update("$head.$body".toByteArray()); sign() }
+        val token = "$head.$body.${b64.encodeToString(sig)}"
+        val jwks = org.json.JSONObject().put("keys", org.json.JSONArray().put(org.json.JSONObject()
+            .put("kid", "k1").put("n", b64.encodeToString(unsigned(pub.modulus))).put("e", b64.encodeToString(unsigned(pub.publicExponent)))))
+        assertTrue(SignIn.verifySignature(token, jwks))
+        assertFalse(SignIn.verifySignature("$head.${b64.encodeToString("""{"sub":"admin"}""".toByteArray())}.${b64.encodeToString(sig)}", jwks))
+        assertFalse(SignIn.verifySignature(token, org.json.JSONObject().put("keys", org.json.JSONArray())))
+    }
+
+    @Test fun readsStreamedPlanReplies() {
+        val ok = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"tap 1 2\\n\"}\n" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done \\\"ok\\\"\"}\n" +
+            "data: {\"type\":\"response.completed\"}\n"
+        assertEquals("tap 1 2\ndone \"ok\"", SignIn.parseStream(ok))
+        try { SignIn.parseStream("data: {\"type\":\"response.output_text.delta\",\"delta\":\"tap\"}\n"); org.junit.Assert.fail() }
+        catch (_: ProviderException) {}
+        try { SignIn.parseStream("data: {\"type\":\"error\",\"code\":\"subscription_sharing_usage_exceeded\"}\n"); org.junit.Assert.fail() }
+        catch (e: ProviderException) { assertTrue(e.message!!.contains("usage")) }
+    }
+
+    @Test fun listsOnlyVisibleImageModels() {
+        val json = org.json.JSONObject("""{"models":[
+            {"slug":"gpt-5","display_name":"GPT-5","visibility":"list","input_modalities":["text","image"]},
+            {"slug":"hidden","visibility":"hide"},
+            {"slug":"text-only","visibility":"list","input_modalities":["text"]}]}""")
+        assertEquals(listOf("gpt-5" to "GPT-5"), SignIn.planModels(json))
+    }
+}

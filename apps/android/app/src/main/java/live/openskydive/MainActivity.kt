@@ -28,6 +28,10 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One screen: connect an AI, turn on phone control, then speak or type a task. */
 class MainActivity : Activity(), Agent.Listener {
@@ -54,6 +58,11 @@ class MainActivity : Activity(), Agent.Listener {
     private lateinit var talk: Button
     private lateinit var run: Button
     private lateinit var status: TextView
+    private lateinit var signInButton: Button
+    private lateinit var freeKey: TextView
+    private lateinit var account: TextView
+    private val ui = kotlinx.coroutines.MainScope()
+    private var signingIn = false
     private var recognizer: SpeechRecognizer? = null
     private var listenWhenReady = false
 
@@ -61,6 +70,7 @@ class MainActivity : Activity(), Agent.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Accounts.init(this)
         window.statusBarColor = Color.BLACK
         setContentView(build())
         listenWhenReady = intent?.getBooleanExtra(EXTRA_LISTEN, false) == true
@@ -83,6 +93,8 @@ class MainActivity : Activity(), Agent.Listener {
     }
 
     override fun onDestroy() {
+        ui.cancel()
+        Accounts.cancel()
         recognizer?.destroy()
         super.onDestroy()
     }
@@ -126,7 +138,7 @@ class MainActivity : Activity(), Agent.Listener {
     private fun build(): View {
         vendor = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Vendor.values().map { it.title })
-            setSelection(Vendor.values().indexOfFirst { it.name == prefs.getString("vendor", Vendor.GEMINI.name) }.coerceAtLeast(0))
+            setSelection(Vendor.values().indexOfFirst { it.name == prefs.getString("vendor", Vendor.CHATGPT.name) }.coerceAtLeast(0))
             background = GradientDrawable().apply { setColor(0xff0f0f11.toInt()); cornerRadius = dp(12).toFloat(); setStroke(dp(1), LINE) }
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -134,17 +146,20 @@ class MainActivity : Activity(), Agent.Listener {
                     (v as? TextView)?.setTextColor(INK)
                     if (prefs.getString("vendor", null) != chosen.name) model.setText(chosen.defaultModel)
                     baseUrl.visibility = if (chosen.needsUrl) View.VISIBLE else View.GONE
+                    key.visibility = if (chosen.signIn) View.GONE else View.VISIBLE
                     save(); refresh()
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         }
         key = field("API key", password = true).apply { setText(prefs.getString("key", "")) }
-        model = field("Model").apply { setText(prefs.getString("model", Vendor.GEMINI.defaultModel)) }
+        model = field("Model").apply { setText(prefs.getString("model", Vendor.CHATGPT.defaultModel)) }
+        account = text("", 13f, MUTED)
+        signInButton = button("Sign in with ChatGPT", true) { signInOrOut() }
         baseUrl = field("Server URL, e.g. http://192.168.1.5:11434/v1").apply {
             setText(prefs.getString("url", "")); visibility = View.GONE
         }
-        val freeKey = text("Get a free Gemini key ›", 13f, ACCENT).apply {
+        freeKey = text("Get a free Gemini key ›", 13f, ACCENT).apply {
             setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
         }
 
@@ -178,7 +193,7 @@ class MainActivity : Activity(), Agent.Listener {
             setPadding(dp(20), dp(28), dp(20), dp(40))
             addView(text("OpenSkydive", 30f, INK, bold = true))
             addView(spaced(text("Tell your phone what to do. It looks at the screen and taps for you.", 15f, MUTED), 6))
-            addView(spaced(card(text("1  Choose your AI", 17f, INK, true), vendor, key, model, baseUrl, freeKey)))
+            addView(spaced(card(text("1  Choose your AI", 17f, INK, true), vendor, signInButton, account, key, model, baseUrl, freeKey)))
             addView(spaced(card(text("2  Turn on phone control", 17f, INK, true), controlStatus, controlButton)))
             addView(spaced(card(text("3  Microphone", 17f, INK, true), micStatus, micButton)))
             addView(spaced(card(text("What should it do?", 17f, INK, true), task, actions, status), 20))
@@ -208,6 +223,25 @@ class MainActivity : Activity(), Agent.Listener {
     private fun micOn() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun refresh() {
+        val v = Vendor.values()[vendor.selectedItemPosition]
+        val signedIn = v == Vendor.CHATGPT && Accounts.chatGptSignedIn
+        signInButton.visibility = if (v == Vendor.CHATGPT || v == Vendor.OPENROUTER) View.VISIBLE else View.GONE
+        signInButton.isEnabled = !signingIn
+        signInButton.text = when {
+            signingIn -> "Finish signing in in your browser…"
+            signedIn -> "Sign out of ChatGPT"
+            v == Vendor.OPENROUTER -> "Sign in with OpenRouter"
+            else -> "Sign in with ChatGPT"
+        }
+        account.visibility = if (v == Vendor.CHATGPT || v == Vendor.OPENROUTER) View.VISIBLE else View.GONE
+        account.text = when {
+            signedIn -> "✓ Signed in. Uses your ChatGPT Plus or Pro plan."
+            v == Vendor.CHATGPT -> "Uses your ChatGPT Plus or Pro plan. No API key needed."
+            key.text.isNotBlank() -> "✓ Key saved. Or sign in to create a new one."
+            else -> "Sign in to create a key, or paste one below."
+        }
+        account.setTextColor(if (signedIn) 0xff4ade80.toInt() else MUTED)
+        freeKey.visibility = if (v == Vendor.GEMINI) View.VISIBLE else View.GONE
         val on = controlOn()
         controlStatus.text = if (on) "✓ On. OpenSkydive can tap and type for you."
             else "In Accessibility, open Installed apps → OpenSkydive and turn it on."
@@ -225,6 +259,38 @@ class MainActivity : Activity(), Agent.Listener {
         refresh()
     }
 
+    // ---- Sign-in --------------------------------------------------------------
+
+    private fun signInOrOut() {
+        val v = Vendor.values()[vendor.selectedItemPosition]
+        if (v == Vendor.CHATGPT && Accounts.chatGptSignedIn) { Accounts.signOut(); refresh(); return }
+        signingIn = true; refresh()
+        status.text = "Opening the sign-in page…"
+        ui.launch {
+            try {
+                val newKey = Accounts.signIn(this@MainActivity, v)
+                if (v == Vendor.OPENROUTER) key.setText(newKey)
+                else {
+                    val models = withContext(Dispatchers.IO) { runCatching { Accounts.chatGptModels() }.getOrDefault(emptyList()) }
+                    val ids = models.map { it.first }
+                    if (ids.isNotEmpty() && model.text.toString().trim() !in ids)
+                        model.setText(ids.firstOrNull { it.startsWith("gpt-5") } ?: ids.first())
+                    if (ids.isNotEmpty()) status.text = "Models on your plan: " + models.take(6).joinToString(", ") { it.second }
+                }
+                save()
+                if (v == Vendor.OPENROUTER) status.text = "Signed in to OpenRouter. Key saved."
+                else if (status.text.startsWith("Opening")) status.text = "Signed in to ChatGPT."
+            } catch (e: Exception) {
+                status.text = e.message ?: "Sign-in didn't finish. Try again."
+            } finally {
+                signingIn = false
+                refresh()
+                // Come back to the app if the browser is still in front.
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }
+        }
+    }
+
     // ---- Run ----------------------------------------------------------------
 
     private fun start() {
@@ -232,6 +298,7 @@ class MainActivity : Activity(), Agent.Listener {
         val words = task.text.toString().trim()
         if (words.isEmpty()) { status.text = "Say or type a task first."; return }
         val cfg = config()
+        if (cfg.vendor == Vendor.CHATGPT && !Accounts.chatGptSignedIn) { status.text = "Sign in with ChatGPT in step 1."; return }
         if (!cfg.ready) { status.text = "Add your AI key in step 1."; return }
         if (!controlOn() || ControlService.instance == null) { status.text = "Turn on phone control in step 2."; return }
         status.text = "Starting…"
