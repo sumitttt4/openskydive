@@ -1,0 +1,46 @@
+name: Prepare Android release draft
+# Builds the signed APK and leaves it as a draft. Publishing the draft puts it on openskydive.live.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Public fingerprint of the OpenSkydive signing certificate. Phones only accept updates signed with it.
+      CERTIFICATE: fb90326e2338fd64bc5a24d78d657fd880d44409e4c996b5dd7b2c5c1245da17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Build, check and draft
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
+        run: |
+          set -euo pipefail
+          [ -n "$KEYSTORE" ] || { echo "Add the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets first."; exit 1; }
+          printf %s "$KEYSTORE" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          (cd apps/android && ./gradlew --no-daemon testDebugUnitTest assembleRelease)
+          rm "$ANDROID_KEYSTORE_FILE"
+          built=apps/android/app/build/outputs/apk/release/app-release.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$built" | grep -q "SHA-256 digest: $CERTIFICATE" || { echo "The APK is not signed with the OpenSkydive key."; exit 1; }
+          version=$("$tools/aapt2" dump badging "$built" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          apk="OpenSkydive-$version.apk"
+          cp "$built" "$apk"
+          sha256sum "$apk" > SHA256SUMS.txt
+          gh release create "android-v$version" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "OpenSkydive for Android $version" \
+            --notes "Install on Android 11 or later. Open the APK and allow installs from your browser when Android asks. If an older test copy is installed, remove it first." \
+            "$apk" SHA256SUMS.txt

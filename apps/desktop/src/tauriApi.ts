@@ -97,6 +97,8 @@ let previewSettings: AppSettings = {
   overlayOpacity: 100,
   overlayHoldMs: 900,
   checkForUpdates: true,
+  routines: [],
+  wakeWord: false,
   ollamaUrl: "http://localhost:11434",
   ollamaModel: "qwen2.5vl:7b",
   byok: {

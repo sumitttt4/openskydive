@@ -245,7 +245,7 @@ pub fn build_turn_context(
         "Screenshot: {}x{} px (captured in {}ms, change={:.2}); write every X Y on the 0-1000 grid.",
         frame.width, frame.height, frame.capture_ms, frame.change_score
     ));
-    lines.push(format_uia_hints(inspection, 45));
+    lines.push(format_uia_hints(inspection, if inspection.page_text.is_empty() { 45 } else { 80 }));
     lines.push(format!(
         "Confirmed commands: {}",
         if confirmed.is_empty() {

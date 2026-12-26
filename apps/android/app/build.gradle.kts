@@ -1,9 +1,28 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// The release key lives outside the repository: in CI secrets, or in signing.properties here.
+// Without it the build uses the debug key, which can't update an app signed with the real one.
+val signing = Properties().apply {
+    rootProject.file("signing.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
+}
+fun signingValue(name: String): String? = System.getenv("ANDROID_$name")?.takeIf { it.isNotBlank() } ?: signing.getProperty(name)
+
 android {
+    signingConfigs {
+        create("release") {
+            signingValue("KEYSTORE_FILE")?.let {
+                storeFile = file(it)
+                storePassword = signingValue("KEYSTORE_PASSWORD")
+                keyAlias = "openskydive"
+                keyPassword = signingValue("KEYSTORE_PASSWORD")
+            }
+        }
+    }
     namespace = "live.openskydive"
     compileSdk = 36
     defaultConfig {
@@ -11,15 +30,14 @@ android {
         // AccessibilityService.takeScreenshot needs Android 11.
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key until a release key is set up.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (signingValue("KEYSTORE_FILE") != null) "release" else "debug")
         }
         debug { applicationIdSuffix = ".debug" }
     }

@@ -9,20 +9,29 @@ export function wakeDraft(text:string){
   return match?match[1].trim():null
 }
 
-// Only local transcription and draft creation are permitted in standby.
-export function Standby({available,draft,device="default",onActive}:{available:boolean,draft:(s:string)=>void,device?:string,onActive?:(value:boolean)=>void}){
+// Speech is only transcribed on this PC here. keepOn stays on and starts again after each task.
+export function Standby({available,draft,device="default",onActive,keepOn=false}:{available:boolean,keepOn?:boolean,draft:(s:string)=>void,device?:string,onActive?:(value:boolean)=>void}){
   const [on,setOn]=useState(false)
   const [hint,setHint]=useState("")
   const session=useRef<(()=>void)|null>(null)
+  // Set when the user or an error stopped it, so keepOn does not switch the mic back on.
+  const halted=useRef(false)
   const latest=useRef(draft)
   latest.current=draft
   useEffect(()=>{
-    const end=()=>session.current?.()
+    const end=()=>{halted.current=true;session.current?.()}
     const off=listenEvent<null>("standby://stop",end)
     window.addEventListener("pagehide",end)
     return ()=>{window.removeEventListener("pagehide",end);end();void off.then(fn=>fn()).catch(()=>{})}
   },[device])
   useEffect(()=>{if(!available)session.current?.()},[available])
+  useEffect(()=>{halted.current=false;if(!keepOn)session.current?.()},[keepOn])
+  useEffect(()=>{
+    if(!keepOn||!available||on||halted.current)return
+    const wait=setTimeout(()=>void start(),800)
+    return ()=>clearTimeout(wait)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[keepOn,available,on])
   async function start(){
     if(!available||session.current||!isTauriRuntime())return
     let mic:MediaStream|undefined,node:AudioWorkletNode|undefined,ctx:AudioContext|undefined
@@ -32,10 +41,11 @@ export function Standby({available,draft,device="default",onActive}:{available:b
     let transcriptionTimer:ReturnType<typeof setTimeout>|undefined
     let pending:Float32Array|undefined
     const gate=new SpeechGate(25)
-    const until=Date.now()+15*60000
-    const end=(message="")=>{
+    const until=keepOn?Infinity:Date.now()+15*60000
+    const end=(message="",halt=!!message)=>{
       if(closed)return
       closed=true
+      if(halt)halted.current=true
       clearTimeout(transcriptionTimer);clearTimeout(timer);clearTimeout(followup);clearTimeout(watchdog)
       pending=undefined
       mic?.getTracks().forEach(track=>track.stop())
@@ -44,7 +54,7 @@ export function Standby({available,draft,device="default",onActive}:{available:b
       session.current=null
       setOn(false);onActive?.(false);setHint(message)
     }
-    const timer=setTimeout(()=>end("Standby ended after 15 minutes."),15*60000)
+    const timer=keepOn?undefined:setTimeout(()=>end("Standby ended after 15 minutes."),15*60000)
     session.current=end
     setOn(true);onActive?.(true);setHint("Starting local mic…")
     async function recognize(samples:Float32Array){
@@ -54,10 +64,10 @@ export function Standby({available,draft,device="default",onActive}:{available:b
       try{
         const text=(await invoke<string>("standby_transcribe",{pcm:pcm64(samples)})).trim()
         if(closed||Date.now()>=until){end();return}
-        if(/^stop listening[.!?]*$/i.test(text)){end();return}
+        if(/^stop listening[.!?]*$/i.test(text)){end("",true);return}
         const request=wakeDraft(text)
         const task=request??(awake?text:"")
-        if(/^(stop|cancel|stop listening)[.!?]*$/i.test(task)){end();return}
+        if(/^(stop|cancel|stop listening)[.!?]*$/i.test(task)){end("",true);return}
         if(task){end();latest.current(task);return}
         if(request===""){
           awake=true
@@ -98,7 +108,7 @@ export function Standby({available,draft,device="default",onActive}:{available:b
         if(Date.now()>=until){end();return}
         const wasHearing=gate.voiced>=4
         const samples=gate.push(data.frame)
-        if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.");return}
+        if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.",!keepOn);return}
         if(gate.voiced===4&&gate.detected&&!working){received=true;setHint("Hearing speech…")}
         if(!samples){
           if(wasHearing&&!gate.voiced&&!working){
@@ -110,7 +120,7 @@ export function Standby({available,draft,device="default",onActive}:{available:b
         }
         if(working){
           // Keep the next phrase while the local recognizer processes the wake word.
-          if(pending)end("Too many phrases. Restart standby and try again.")
+          if(pending)end("Too many phrases. Restart standby and try again.",!keepOn)
           else pending=samples
         }else void recognize(samples)
       }
@@ -123,8 +133,9 @@ export function Standby({available,draft,device="default",onActive}:{available:b
   }
   if(!on&&!available&&!hint)return null
   return <div className="standbyPanel">
-    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title="Say Hey Skydive, then your task. Opens a draft only." onClick={()=>on?session.current?.():void start()}>{on?"Stop standby mic":"Hey Skydive · standby"}</button>
+    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title={keepOn?"Say Hey Skydive, then your task.":"Say Hey Skydive, then your task. Opens a draft only."} onClick={()=>{
+      if(on){halted.current=true;session.current?.()}else{halted.current=false;void start()}}}>{on?"Stop standby mic":"Hey Skydive · standby"}</button>
     {hint&&<p role="status">{hint}</p>}
-    {on&&<small>Local mic · 15 min max<br/>Say your task after the wake phrase. Review before running.</small>}
+    {on&&(keepOn?<small>The mic stays on. Speech is recognized on this PC.</small>:<small>Local mic · 15 min max<br/>Say your task after the wake phrase. Review before running.</small>)}
   </div>
 }

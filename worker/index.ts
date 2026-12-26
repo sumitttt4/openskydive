@@ -63,6 +63,7 @@ function sanitizeSegment(value: string): string {
 function contentTypeFor(filename: string): string {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".exe")) return "application/vnd.microsoft.portable-executable";
+  if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
   if (lower.endsWith(".msi")) return "application/x-msi";
   if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
   return "application/octet-stream";
@@ -259,6 +260,33 @@ async function publicBeta() {
   }
 }
 
+// The newest published android-vX.Y.Z release. CI only drafts one when the APK carries our signing
+// certificate, and a person publishes it. Phones refuse updates signed with any other key.
+async function androidRelease(): Promise<{version: string; sha256: string; asset: ReleaseAssetInfo} | null> {
+  try {
+    const list = await fetchJson<GitHubRelease[]>(`${API_BASE}/releases?per_page=30`);
+    const newest = (Array.isArray(list) ? list : [])
+      .map(release => ({release, parts: /^android-v([0-9]+)[.]([0-9]+)[.]([0-9]+)$/.exec(release.tag_name ?? "")?.slice(1).map(Number)}))
+      .filter(item => item.parts && item.release.draft === false)
+      .sort((a, b) => b.parts![0] - a.parts![0] || b.parts![1] - a.parts![1] || b.parts![2] - a.parts![2])[0];
+    if (!newest) return null;
+    const tag = newest.release.tag_name!;
+    const version = newest.parts!.join(".");
+    const file = (name: string) => {
+      const asset = newest.release.assets?.find(a => a.name === name);
+      return isValidAsset(asset) && asset.browser_download_url === ALLOWED_PREFIX + tag + "/" + name ? asset : null;
+    };
+    const apk = file(`OpenSkydive-${version}.apk`);
+    const sums = file("SHA256SUMS.txt");
+    if (!apk || !sums || !/^sha256:[a-f0-9]{64}$/.test(apk.digest ?? "")) return null;
+    const sha256 = apk.digest!.slice(7);
+    if ((await metadata(sums.browser_download_url)) !== `${sha256}  ${apk.name}`) return null;
+    return {version, sha256, asset: buildAssetInfo(tag, apk)};
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -266,8 +294,9 @@ export default {
 
     if (request.method === "GET" || request.method === "HEAD") {
       if (path === "/api/release") {
-        const release = await resolveLatestRelease();
+        const [release, android] = await Promise.all([resolveLatestRelease(), androidRelease()]);
         const payload = {
+          android: android && {version: android.version, name: android.asset.name, size: android.asset.size, sha256: android.sha256, url: "/download/android"},
           beta: release.available ? null : await publicBeta(),
           available: release.available,
           version: release.version,
@@ -306,6 +335,14 @@ export default {
           status: 404,
           headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
         });
+      }
+
+      if (path === "/download/android") {
+        const android = await androidRelease();
+        const response = await streamAsset(request, android?.asset ?? null);
+        // This address always means the newest version, so it must not be kept for a day.
+        if (android) response.headers.set("Cache-Control", "public, max-age=300");
+        return response;
       }
 
       if (path === "/download/windows" || path === "/download/windows/exe") {

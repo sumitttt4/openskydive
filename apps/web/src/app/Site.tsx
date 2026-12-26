@@ -54,6 +54,7 @@ export interface ReleaseState {
   checksumsUrl: string;
   installer: string;
   releaseName: string;
+  android: (ReleaseAsset & { version: string; sha256: string }) | null;
 }
 
 function formatSize(bytes: number) {
@@ -71,6 +72,7 @@ export function useRelease(): ReleaseState {
     checksumsUrl: "",
     installer: "/download/windows",
     releaseName: "",
+    android: null,
   });
 
   useEffect(() => {
@@ -81,11 +83,13 @@ export function useRelease(): ReleaseState {
         const beta = response?.available === false && !!response.beta;
         const data = beta ? response.beta : response;
         if (controller.signal.aborted) return;
+        const android = response?.android?.url === "/download/android" ? response.android : null;
         if ((beta || data?.available) && data.exe && data.msi && data.checksumsUrl) {
           const primary: ReleaseAsset = data.exe ?? data.msi;
           const ext = primary.name.split(".").pop()?.toUpperCase() || "EXE";
           const label = [data.version, ext, formatSize(primary.size)].filter(Boolean).join(" · ");
           setState({
+            android,
             loaded: true,
             available: true,
             beta,
@@ -97,7 +101,7 @@ export function useRelease(): ReleaseState {
             releaseName: label,
           });
         } else {
-          setState((prev) => ({ ...prev, loaded: true, available: false }));
+          setState((prev) => ({ ...prev, android, loaded: true, available: false }));
         }
       })
       .catch(() => {
@@ -123,7 +127,7 @@ export function Header(){
   </header>
 }
 const groups=[
-  ["Product",["Windows download","/download"],["Interactive demo","/#demo"],["Providers","/providers"],["Workflows","/workflows"]],
+  ["Product",["Windows download","/download"],["Android download","/download#android"],["Interactive demo","/#demo"],["Providers","/providers"],["Workflows","/workflows"]],
   ["Learn",["Documentation","/docs"],["Getting started","/docs/getting-started"],["Blog","/blog"],["FAQ","/#faq"]],
   ["Project",["GitHub ↗",repo],["Release notes ↗",repo+"/releases"],["Report an issue ↗",repo+"/issues/new"],["RSS feed","/feed.xml"]],
   ["Trust",["Privacy","/privacy"],["Terms","/terms"],["Security","/security"],["Apache 2.0 ↗",repo+"/blob/main/LICENSE"]]
@@ -285,10 +289,26 @@ export function CommandInstall({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function AndroidPanel({loaded,android}:Pick<ReleaseState,"loaded"|"android">){
+  return <div className="releaseBox" id="android"><h2>Android</h2>
+    <p>Tell your phone what to do. It looks at the screen, then taps and types for you, using the AI you choose.</p>
+    <div className="links">
+      {android
+        ? <a className="primary" href={android.url} download={android.name}><Download size={17}/>Download for Android</a>
+        : <span className="primary disabledBtn"><Download size={17}/>{loaded?"Not published yet":"Checking release…"}</span>}
+    </div>
+    {android&&<>
+      <p>Version {android.version}, {formatSize(android.size)}. Needs Android 11 or later.</p>
+      <p>Open the file and allow installs from your browser when Android asks. If an older test copy is installed, remove it first.</p>
+      <p className="hashLine">SHA-256: {android.sha256}</p>
+    </>}
+  </div>
+}
+
 export function DownloadPanel(){
-  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName}=useRelease();
+  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName,android}=useRelease();
   const showDirect = loaded && available && !!exe;
-  return <div className="releaseBox"><small><i/>Windows · x64</small>
+  return <><div className="releaseBox"><small><i/>Windows · x64</small>
     {beta && <p><strong>Unsigned beta.</strong> For isolated testing only. Windows cannot verify the publisher. Respect any browser or Windows block.</p>}
     <div className="links">
       {showDirect ? (
@@ -309,4 +329,5 @@ export function DownloadPanel(){
           : "No public build could be confirmed. Try the interactive demo on the homepage or check back for the Windows beta."}
     </p>
   </div>
+  <AndroidPanel loaded={loaded} android={android}/></>
 }

@@ -45,6 +45,8 @@ export interface AgentSettings {
   sensitiveApps: string[];
 }
 
+export interface Routine { phrase: string; steps: string[] }
+
 export interface AppSettings {
   shortcut: string;
   triggerMode: ShortcutTriggerMode;
@@ -82,6 +84,8 @@ export interface AppSettings {
   overlayOpacity: number;
   overlayHoldMs: number;
   checkForUpdates: boolean;
+  routines: Routine[];
+  wakeWord: boolean;
   ollamaUrl: string;
   ollamaModel: string;
   byok: ByokConfig;
