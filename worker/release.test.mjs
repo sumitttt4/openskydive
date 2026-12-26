@@ -57,3 +57,34 @@ test("only the reviewed public beta appears and stable downloads remain separate
     assert.equal((await read()).beta,null);
   }
 });
+
+test("Android download needs a published release whose checksum matches",async t=>{
+  const make=(version,change={})=>{
+    const name="OpenSkydive-"+version+".apk",tag="android-v"+version;
+    const url=n=>"https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/"+n;
+    return {tag_name:tag,prerelease:true,draft:false,assets:[name,"SHA256SUMS.txt"].map(n=>(
+      {name:n,state:"uploaded",size:42,digest:"sha256:"+hash,browser_download_url:url(n)})),...change};
+  };
+  let list,sum=hash+"  OpenSkydive-0.10.0.apk\n";
+  t.mock.method(globalThis,"fetch",async url=>{
+    if(url.includes("/releases?"))return Response.json(list);
+    if(url.endsWith("SHA256SUMS.txt"))return new Response(sum);
+    if(url.endsWith("OpenSkydive-0.10.0.apk"))return new Response("apk");
+    return new Response("",{status:404});
+  });
+  const request=path=>worker.fetch(new Request("https://openskydive.live"+path),{});
+  const read=async()=>(await (await request("/api/release")).json()).android;
+  list=[make("0.9.0"),make("0.10.0"),{tag_name:"v9.0.0",draft:false}];
+  assert.deepEqual(await read(),{version:"0.10.0",name:"OpenSkydive-0.10.0.apk",size:42,sha256:hash,url:"/download/android"});
+  const file=await request("/download/android");
+  assert.equal(file.headers.get("content-type"),"application/vnd.android.package-archive");
+  assert.match(file.headers.get("content-disposition"),/OpenSkydive-0\.10\.0\.apk/);
+  assert.equal(await file.text(),"apk");
+  for(const bad of [[],[make("0.10.0",{draft:true})],[make("0.10.0",{assets:[]})]]){
+    list=bad;
+    assert.equal(await read(),null);
+    assert.equal((await request("/download/android")).headers.get("location"),"/download");
+  }
+  list=[make("0.10.0")];sum="b".repeat(64)+"  OpenSkydive-0.10.0.apk";
+  assert.equal(await read(),null);
+});

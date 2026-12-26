@@ -8,7 +8,7 @@ import {DemoPlayer} from "../components/DemoPlayer";
 const repo="https://github.com/sumitttt4/openskydive";
 
 export default function Home() {
-  const {beta,installer,exe,releaseName,loaded,available}=useRelease();
+  const {beta,installer,exe,releaseName,loaded,available,android}=useRelease();
   const directReady = loaded && available && !!exe;
   return (
     <>
@@ -19,6 +19,7 @@ export default function Home() {
           <p>Speak or type a Windows task. Run simple commands locally, preview every click, or let your AI work in a window you choose.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
+            {android && <a className="secondaryBtn" href={android.url} download={android.name}><Download size={17}/>Download for Android</a>}
             <a href="/workflows">Explore tasks →</a>
           </div>
           <CommandInstall compact />
