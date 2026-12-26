@@ -27,13 +27,13 @@ export async function generateMetadata({params}:Props){
       url:"/"+route,
       title:fullTitle,
       description:intro,
-      images:[{url:"/og.png",width:1200,height:630,alt:"OpenSkydive for Windows - Your desktop. Your model."}],
+      images:[{url:"/og.png?v=2",width:1200,height:630,alt:"Let go of the mouse. A mouse cursor coming down on an orange parachute."}],
     },
     twitter:{
       card:"summary_large_image",
       title:fullTitle,
       description:intro,
-      images:["/og.png"],
+      images:["/og.png?v=2"],
     },
   };
 }

@@ -409,13 +409,14 @@ export function SkydiveDashboard({
   };
 
   // "Hey Skydive" kept on runs what you said; approvals still apply.
-  const spoken=useRef("");
+  // State, not a ref, so it always changes together with the task text it is compared to.
+  const [spoken,setSpoken]=useState("");
   useEffect(()=>{
-    if(!spoken.current)return;
+    if(!spoken)return;
     // Edited since: leave it for the user to run.
-    if(currentTask!==spoken.current){spoken.current="";return}
+    if(currentTask!==spoken){setSpoken("");return}
     if(isRunning||starting||standby||listening||transcribing)return;
-    spoken.current="";
+    setSpoken("");
     void handleRunTask();
   });
 
@@ -567,7 +568,7 @@ export function SkydiveDashboard({
           draft={text=>{
             setRevisit(false);setTab("console");
             receiveVoice(text);
-            if(settings.wakeWord)spoken.current=text.trim();
+            if(settings.wakeWord)setSpoken(text.trim());
             setErrorBanner(null);
           }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/>
@@ -1039,7 +1040,7 @@ export function SkydiveDashboard({
             </details>
             <Routines routines={settings.routines??[]}
               save={async routines=>onSettingsChanged(await api.updateSettings({...settings,routines}))}
-              run={phrase=>{setFollowUp("");setTaskInput(phrase);spoken.current=phrase}}/>
+              run={phrase=>{setFollowUp("");setTaskInput(phrase);setSpoken(phrase)}}/>
             <details className="rounded-2xl border border-line p-4 text-sm">
               <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
               <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
