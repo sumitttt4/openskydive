@@ -69,12 +69,10 @@ send() {
   adb shell input tap $box; sleep 2
   for word in $1; do adb shell input text "$word%s"; sleep 1; done
   sleep 2
-  # A keyboard that is still showing moves Run, so close it first.
-  if adb shell dumpsys input_method | grep -q "mInputShown=true"; then
+  # A keyboard that is still showing moves Run, so close it first. The Android 16 image reports one
+  # that isn't on screen, and Back would then close the app.
+  if [ "$api" -lt 36 ] && adb shell dumpsys input_method | grep -q "mInputShown=true"; then
     adb shell input keyevent BACK; sleep 2
-    # Android 16 can report a keyboard that isn't there, and Back then leaves the app. The text is kept.
-    adb shell dumpsys activity activities | grep -m1 -E "ResumedActivity" | grep -q "$pkg" ||
-      { adb shell am start -W -n "$pkg/live.openskydive.MainActivity" >/dev/null; sleep 2; }
   fi
   adb exec-out screencap -p >"$out/$2-typing.png"
   adb shell input tap $go
