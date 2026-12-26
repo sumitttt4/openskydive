@@ -4,6 +4,7 @@ pub mod commands;
 pub mod executor;
 pub mod hooks;
 pub mod loop_runner;
+pub mod privacy;
 pub mod providers;
 pub mod router;
 pub mod safety;

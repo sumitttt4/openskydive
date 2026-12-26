@@ -44,6 +44,25 @@ pub struct ExecutionOutcome {
     pub detail: String,
 }
 
+/// Apps where Enter sends the message, so typed line breaks must be Shift+Enter.
+/// Mail, documents and editors keep a plain Enter. Adapted from Benson (MIT).
+pub fn sends_on_enter(app_exe: &str, title: &str) -> bool {
+    let exe = app_exe.to_ascii_lowercase();
+    let exe = exe.trim_end_matches(".exe");
+    if matches!(exe, "slack" | "discord" | "whatsapp" | "whatsapp.root" | "telegram" | "ms-teams" | "teams"
+        | "msteams" | "chatgpt" | "claude" | "signal" | "messenger" | "wechat" | "weixin" | "line" | "beeper"
+        | "element" | "zoom" | "skype" | "viber") {
+        return true;
+    }
+    let browser = matches!(exe, "chrome" | "msedge" | "firefox" | "brave" | "opera" | "vivaldi" | "arc" | "comet");
+    let title = title.to_ascii_lowercase();
+    browser && [
+        "chatgpt", "claude", "gemini", "perplexity", "copilot", "deepseek", "grok",
+        "whatsapp", "slack", "discord", "messenger", "telegram", "microsoft teams", "google chat",
+        "instagram", "linkedin messag", "| messages", "messages for web",
+    ].iter().any(|cue| title.contains(cue))
+}
+
 /// Executes one validated `AgentCommand` on Windows (or simulates it in Dry-Run).
 pub fn execute_command(
     cmd: &AgentCommand,
@@ -125,7 +144,7 @@ pub fn execute_command(
             win_input::mouse_scroll(*dx, *dy)?;
         }
         AgentCommand::TypeText { text } => {
-            win_input::type_unicode(text, allowed)?;
+            win_input::type_unicode(text, sends_on_enter(&frame.app_exe, &frame.window_title), allowed)?;
         }
         AgentCommand::Press { keys } => {
             win_input::press_combo(keys)?;
@@ -387,7 +406,7 @@ mod win_input {
         }
     }
 
-    pub fn type_unicode(text: &str, allowed: &dyn Fn() -> bool) -> Result<()> {
+    pub fn type_unicode(text: &str, shift_enter: bool, allowed: &dyn Fn() -> bool) -> Result<()> {
         use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
         let focus = || {
             let mut info = GUITHREADINFO::default();
@@ -424,6 +443,15 @@ mod win_input {
                 return Err(anyhow!("Typing interrupted after {sent} characters sent. Review before continuing."));
             }
             let ch = chars[sent];
+            if ch == '\n' && shift_enter && sent + 1 < chars.len() {
+                // Chat apps send on Enter: a line break inside a message is Shift+Enter,
+                // so a message is never sent half-written. A final newline still sends.
+                send_inputs(&[key_input(VK_SHIFT, false), key_input(VK_RETURN, false),
+                    key_input(VK_RETURN, true), key_input(VK_SHIFT, true)])?;
+                sent += 1;
+                std::thread::sleep(Duration::from_millis(TYPE_BATCH_PAUSE_MS));
+                continue;
+            }
             if ch == '\n' || ch == '\t' {
                 press_vk(if ch == '\n' { VK_RETURN } else { VK_TAB })?;
                 sent += 1;
@@ -572,13 +600,26 @@ mod win_input {
     pub fn mouse_up(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_click(_btn: MouseBtn) -> Result<()> { Ok(()) }
     pub fn mouse_scroll(_dx: i32, _dy: i32) -> Result<()> { Ok(()) }
-    pub fn type_unicode(_text: &str, _allowed: &dyn Fn() -> bool) -> Result<()> { Ok(()) }
+    pub fn type_unicode(_text: &str, _shift_enter: bool, _allowed: &dyn Fn() -> bool) -> Result<()> { Ok(()) }
     pub fn press_combo(_keys: &[String]) -> Result<()> { Ok(()) }
     pub fn release_all_modifiers_and_buttons() {}
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_apps_get_shift_enter_newlines() {
+        use super::sends_on_enter;
+        assert!(sends_on_enter("slack.exe", "general - Slack"));
+        assert!(sends_on_enter("Discord.exe", "Discord"));
+        assert!(sends_on_enter("chrome.exe", "ChatGPT - Google Chrome"));
+        assert!(sends_on_enter("msedge.exe", "(3) WhatsApp - Microsoft Edge"));
+        assert!(!sends_on_enter("notepad.exe", "notes.txt - Notepad"));
+        assert!(!sends_on_enter("outlook.exe", "Inbox - Outlook"));
+        assert!(!sends_on_enter("chrome.exe", "Inbox (3) - Gmail - Google Chrome"));
+        assert!(!sends_on_enter("winword.exe", "Document1 - Word"));
+    }
+
     use super::*;
 
     #[test]

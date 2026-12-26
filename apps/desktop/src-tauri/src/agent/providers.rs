@@ -282,6 +282,25 @@ fn inference_client() -> Result<reqwest::Client> {
     Ok(client.clone())
 }
 
+/// Opens the connection to the model's host while the first screenshot is taken, so the
+/// TLS handshake is not on the first turn's critical path. Errors are ignored.
+pub async fn warm_up(config: &ProviderConfig) {
+    let Ok((vendor, _)) = parse_model_spec(&config.model_spec) else { return };
+    let url = match vendor {
+        ProviderVendor::ChatGpt => return crate::connections::warm().await,
+        ProviderVendor::Anthropic => "https://api.anthropic.com/".to_string(),
+        ProviderVendor::Gemini => "https://generativelanguage.googleapis.com/".to_string(),
+        ProviderVendor::OpenRouter => "https://openrouter.ai/api/v1/".to_string(),
+        ProviderVendor::OpenAi | ProviderVendor::Ollama | ProviderVendor::Local => {
+            match compatible_base(config, &vendor) { Ok(base) => format!("{base}/"), Err(_) => return }
+        }
+        _ => return,
+    };
+    if let Ok(client) = inference_client() {
+        let _ = client.head(url).timeout(std::time::Duration::from_secs(5)).send().await;
+    }
+}
+
 /// Streams raw text chunks from the configured model provider into `tx`.
 pub async fn stream_plan_turn(
     config: &ProviderConfig,
@@ -316,8 +335,11 @@ pub async fn stream_plan_turn(
         return Ok(());
     }
     if vendor == ProviderVendor::ChatGpt {
-        let answer = crate::connections::plan(&config.api_key, &model, WINDOWS_SYSTEM_PROMPT, context_text, &frame.jpeg_base64, extra_crop_b64).await?;
-        tx.send(answer).map_err(|_| anyhow!("Run stopped"))?;
+        let mut open = true;
+        let stream_tx = tx.clone();
+        crate::connections::plan(&config.api_key, &model, WINDOWS_SYSTEM_PROMPT, context_text, &frame.jpeg_base64, extra_crop_b64,
+            &mut |delta| { if open && stream_tx.send(delta.to_string()).is_err() { open = false; } }).await?;
+        if !open { return Err(anyhow!("Run stopped")); }
         return Ok(());
     }
     let resolved = resolve_router(config, &vendor).await?;

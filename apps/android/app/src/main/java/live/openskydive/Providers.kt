@@ -128,9 +128,27 @@ object Providers {
                 }
                 throw ProviderException("${cfg.vendor.title} error $code. $hint ${cleanError(text, cfg.apiKey).take(160)}".trim())
             }
+            // The body was read to the end, so the connection stays open for the next step.
             return replyText(cfg.vendor, JSONObject(text))
-        } finally {
+        } catch (e: java.io.IOException) {
             conn.disconnect()
+            throw e
         }
+    }
+
+    /** Opens the connection while the first screenshot is taken. Sends no key or data; errors are ignored. */
+    fun warmUp(cfg: ProviderConfig) {
+        try {
+            val url = when (cfg.vendor) {
+                Vendor.CHATGPT -> SignIn.API + "/models"
+                else -> request(cfg, "", null).url
+            }
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "HEAD"
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.responseCode
+            (conn.errorStream ?: conn.inputStream)?.close()
+        } catch (_: Exception) {}
     }
 }

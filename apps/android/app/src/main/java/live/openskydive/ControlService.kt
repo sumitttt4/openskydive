@@ -129,6 +129,24 @@ class ControlService : AccessibilityService() {
 
     fun foregroundApp(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
 
+    /** Text of the browser's address bar, or "" outside a browser. */
+    fun pageAddress(): String {
+        val root = rootInActiveWindow ?: return ""
+        if (!Privacy.isBrowser(root.packageName?.toString().orEmpty())) return ""
+        val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (stack.isNotEmpty() && seen++ < 400) {
+            val n = stack.removeLast()
+            val id = n.viewIdResourceName.orEmpty()
+            if (id.endsWith("url_bar") || id.endsWith("url_field") || id.endsWith("location_bar_edit_text")
+                || id.endsWith("mozac_browser_toolbar_url_view") || id.endsWith("search_box_text")) {
+                return n.text?.toString().orEmpty()
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let(stack::add)
+        }
+        return ""
+    }
+
     /** Visible controls with text, centre on the 0-1000 grid. Password text is never read. */
     fun nodes(limit: Int = 80): List<Pair<UiNode, Rect>> {
         val root = rootInActiveWindow ?: return emptyList()
@@ -149,7 +167,7 @@ class ControlService : AccessibilityService() {
             if (r.isEmpty || !Rect.intersects(r, s)) continue
             val role = n.className?.toString()?.substringAfterLast('.')?.removeSuffix("View")?.ifBlank { "Item" } ?: "Item"
             out += UiNode(
-                label = label.replace('\n', ' '),
+                label = Privacy.redact(label.replace('\n', ' ')),
                 role = if (n.isEditable) "Field" else role,
                 x = ((r.exactCenterX() - s.left) * 1000 / s.width()).roundToInt().coerceIn(0, 1000),
                 y = ((r.exactCenterY() - s.top) * 1000 / s.height()).roundToInt().coerceIn(0, 1000),
@@ -168,15 +186,21 @@ class ControlService : AccessibilityService() {
             .minByOrNull { it.second.width() * it.second.height() }?.first?.label.orEmpty()
     }
 
-    /** Screenshot as base64 JPEG, about 720 px wide, or null when Android refuses. */
-    suspend fun screenshot(): String? = suspendCancellableCoroutine { cont ->
+    /** Screenshot as base64 JPEG, about 720 px wide, or null when Android refuses.
+     *  [masks] (screen pixels) are blacked out first: password boxes and visible secrets. */
+    suspend fun screenshot(masks: List<Rect> = emptyList()): String? = suspendCancellableCoroutine { cont ->
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
                     val jpeg = try {
                         val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                        val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                        val soft = hw?.copy(Bitmap.Config.ARGB_8888, masks.isNotEmpty())
                         result.hardwareBuffer.close()
+                        if (soft != null && masks.isNotEmpty()) {
+                            val canvas = android.graphics.Canvas(soft)
+                            val black = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
+                            for (m in masks) canvas.drawRect(Rect(m).apply { inset(-dp(4), -dp(4)) }, black)
+                        }
                         soft?.let {
                             val w = 720; val h = (it.height * w / it.width.toFloat()).roundToInt()
                             val scaled = Bitmap.createScaledBitmap(it, w, h, true)

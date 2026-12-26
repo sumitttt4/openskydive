@@ -18,6 +18,9 @@ object Agent {
         fun finished(summary: String, ok: Boolean)
     }
 
+    private const val PRIVATE =
+        "Stopped: this screen is private (a password manager, bank or payment page). It was not shared."
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
     val running: Boolean get() = job?.isActive == true
@@ -48,14 +51,23 @@ object Agent {
         val feedback = ArrayList<String>()
         var emptyReplies = 0
         say("Working on: $task")
+        scope.launch(Dispatchers.IO) { Providers.warmUp(cfg) }
         // Let our own window move out of the way before the first screenshot.
         delay(450)
 
         for (turn in 1..maxTurns) {
             if (!currentCoroutineContext().isActive) break
+            val app = ax.foregroundApp()
+            if (Privacy.isPrivate(app, ax.pageAddress())) {
+                return PRIVATE to false
+            }
             val nodes = ax.nodes()
-            val shot = ax.screenshot()
-            val context = Prompt.turn(task, ax.foregroundApp(), nodes.map { it.first }, done, feedback, turn, maxTurns)
+            // Black out password boxes and anything that shows a secret before the screenshot leaves the phone.
+            val masks = nodes.filter { (n, _) -> n.label == "password field" || n.label.contains("[hidden ") }.map { it.second }
+            val shot = ax.screenshot(masks)
+            // The screen may have changed while it was being read.
+            if (Privacy.isPrivate(ax.foregroundApp(), ax.pageAddress())) return PRIVATE to false
+            val context = Prompt.turn(task, app, nodes.map { it.first }, done, feedback, turn, maxTurns)
             say(if (turn == 1) "Thinking…" else "Next step…")
             val reply = withContext(Dispatchers.IO) { Providers.send(cfg, context, shot) }
             val commands = Commands.parseAll(reply)

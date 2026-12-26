@@ -81,8 +81,9 @@ object Accounts {
             if (body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", type); c.outputStream.use { it.write(body.toByteArray()) } }
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            // Read to the end, so the connection can be reused for the next step.
             return code to text
-        } finally { c.disconnect() }
+        } catch (e: java.io.IOException) { c.disconnect(); throw e }
     }
 
     /** Waits on 127.0.0.1 for the browser to come back with the code. */

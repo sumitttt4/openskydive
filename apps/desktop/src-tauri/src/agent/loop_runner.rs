@@ -286,6 +286,10 @@ pub fn spawn_with_review(
     Ok(run_id)
 }
 
+/// Long edge of routine screenshots. Smaller images upload and read faster; the `inspect`
+/// command zooms in at full resolution when a target is small.
+const ROUTINE_EDGE: u32 = 1024;
+
 fn can_share_screen(captured: &str, inspected: &str, sensitive: &[String]) -> bool {
     !captured.trim().is_empty() && !captured.eq_ignore_ascii_case("unknown")
         && captured.eq_ignore_ascii_case(inspected)
@@ -339,6 +343,10 @@ async fn run_loop(
     };
 
     exclude_own_overlays(&app);
+    {
+        let provider = req.provider.clone();
+        tokio::spawn(async move { crate::agent::providers::warm_up(&provider).await });
+    }
 
     let mut gate = FrameGate::new();
     let mut confirmed: Vec<String> = Vec::new();
@@ -807,7 +815,7 @@ async fn run_loop(
                 }
             }
         }
-        let mut captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
+        let mut captured = capture_frame(&mut gate, target_hwnd, ROUTINE_EDGE, 78);
         if captured.is_err() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             if runtime.cancelled() {
@@ -820,9 +828,9 @@ async fn run_loop(
                 final_summary="Target lost focus during capture recovery.".into();
                 break;
             }
-            captured = capture_frame(&mut gate, target_hwnd, 1280, 78);
+            captured = capture_frame(&mut gate, target_hwnd, ROUTINE_EDGE, 78);
         }
-        let frame = match captured {
+        let mut frame = match captured {
             Ok(f) => f,
             Err(e) => {
                 final_status = "error".into();
@@ -841,6 +849,16 @@ async fn run_loop(
         sync_stage_window(&app, frame.capture_rect, !background);
         metrics.screen_capture_ms += frame.capture_ms;
         let inspection = inspect_window(target_hwnd, &frame);
+        // Black out password boxes and controls that show a secret before anything is uploaded.
+        let masks: Vec<_> = inspection.elements.iter()
+            .filter(|e| e.is_password || crate::agent::privacy::holds_secret(&e.name))
+            .map(|e| e.rect)
+            .collect();
+        if let Err(e) = crate::agent::capture::mask_frame(&mut frame, masks) {
+            final_status = "error".into();
+            final_summary = format!("Could not hide private fields: {e}");
+            break;
+        }
         if !background && inspection.hwnd != 0 {
             runtime.resume_target.store(inspection.hwnd, Ordering::SeqCst);
         }
@@ -861,6 +879,11 @@ async fn run_loop(
         }
         // An action approval comes too late to protect an outbound screenshot.
         if !req.provider.model_spec.starts_with("demo:") {
+            if crate::agent::privacy::is_private_window(&frame.app_exe, &frame.window_title)
+                || crate::agent::privacy::is_private_window(&inspection.app_exe, &inspection.title) {
+                final_summary = "Sharing stopped: this window is private (a password manager, bank or payment page). Switch to another window and try again.".into();
+                break;
+            }
             if !can_share_screen(&frame.app_exe, &inspection.app_exe, &safety_cfg.sensitive_apps)
                 || inspection.hwnd == 0
                 || (!background && foreground_hwnd() != inspection.hwnd)
@@ -1204,7 +1227,12 @@ async fn run_loop(
                                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                                     if runtime.cancelled() || runtime.killswitch.is_user_interrupted()
                                         || foreground_hwnd() != inspection.hwnd { break; }
-                                    unchanged = capture_frame(&mut FrameGate::new(), target_hwnd, 1280, 78)
+                                    unchanged = capture_frame(&mut FrameGate::new(), target_hwnd, ROUTINE_EDGE, 78)
+                                        // Hide the same areas first, or a masked frame never matches.
+                                        .and_then(|mut fresh| {
+                                            crate::agent::capture::mask_frame(&mut fresh, frame.masked.clone())?;
+                                            Ok(fresh)
+                                        })
                                         .is_ok_and(|fresh| fresh.jpeg_base64 == frame.jpeg_base64
                                             && fresh.capture_rect.x == frame.capture_rect.x
                                             && fresh.capture_rect.y == frame.capture_rect.y

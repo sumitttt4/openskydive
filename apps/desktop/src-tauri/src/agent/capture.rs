@@ -76,6 +76,12 @@ pub struct CapturedFrame {
     pub app_exe: String,
     /// Target HWND if scoped to a single window.
     pub target_hwnd: Option<isize>,
+    /// Screen areas blacked out before upload (password boxes, visible secrets).
+    #[serde(default)]
+    pub masked: Vec<ScreenRect>,
+    /// Full-resolution capture of a chosen window, kept in memory for zoom-ins only.
+    #[serde(skip)]
+    pub full: Option<std::sync::Arc<RgbImage>>,
 }
 
 impl CapturedFrame {
@@ -638,7 +644,7 @@ fn capture_inner(gate:&mut FrameGate,target_hwnd:Option<isize>,max_edge:u32,jpeg
         let nh = ((raw.height() as f64 * ratio).round() as u32).max(1);
         image::imageops::resize(&raw, nw, nh, FilterType::Triangle)
     } else {
-        raw
+        raw.clone()
     };
 
     let change_score = gate.evaluate_and_update(&scaled);
@@ -664,7 +670,44 @@ fn capture_inner(gate:&mut FrameGate,target_hwnd:Option<isize>,max_edge:u32,jpeg
         window_title,
         app_exe,
         target_hwnd,
+        masked: Vec::new(),
+        full: target_hwnd.map(|_| std::sync::Arc::new(raw)),
     }))
+}
+
+/// Blacks out `masks` (physical screen rects) in an image that shows `area` of the screen.
+fn paint_masks(image: &mut RgbImage, area: ScreenRect, masks: &[ScreenRect]) -> bool {
+    let sx = image.width() as f64 / area.width.max(1) as f64;
+    let sy = image.height() as f64 / area.height.max(1) as f64;
+    let mut painted = false;
+    for m in masks {
+        let left = (((m.x - area.x) as f64 - 4.0) * sx).floor().max(0.0) as u32;
+        let top = (((m.y - area.y) as f64 - 4.0) * sy).floor().max(0.0) as u32;
+        let right = ((((m.x + m.width - area.x) as f64) + 4.0) * sx).ceil().min(image.width() as f64);
+        let bottom = ((((m.y + m.height - area.y) as f64) + 4.0) * sy).ceil().min(image.height() as f64);
+        if right <= left as f64 || bottom <= top as f64 { continue; }
+        for y in top..bottom as u32 {
+            for x in left..right as u32 {
+                image.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        painted = true;
+    }
+    painted
+}
+
+/// Blacks out password boxes and visible secrets in the screenshot before it is uploaded.
+pub fn mask_frame(frame: &mut CapturedFrame, masks: Vec<ScreenRect>) -> Result<()> {
+    if masks.is_empty() { return Ok(()); }
+    let bytes = BASE64.decode(&frame.jpeg_base64)?;
+    let mut image = image::load_from_memory(&bytes)?.to_rgb8();
+    if paint_masks(&mut image, frame.capture_rect, &masks) {
+        let mut jpeg_buf = Cursor::new(Vec::new());
+        JpegEncoder::new_with_quality(&mut jpeg_buf, 78).encode_image(&image)?;
+        frame.jpeg_base64 = BASE64.encode(jpeg_buf.into_inner());
+    }
+    frame.masked = masks;
+    Ok(())
 }
 
 /// Captures a zoomed-in crop around `(x, y, w, h)` in model coordinates (for `inspect X Y W H`).
@@ -678,7 +721,7 @@ pub fn capture_zoom_crop(
 ) -> Result<String> {
     let (px1, py1) = base_frame.model_to_physical(x, y, norm1000);
     let (px2, py2) = base_frame.model_to_physical(x + w, y + h, norm1000);
-    let rect = ScreenRect {
+    let mut rect = ScreenRect {
         x: px1.min(px2),
         y: py1.min(py2),
         width: (px2 - px1).abs().max(64),
@@ -686,8 +729,10 @@ pub fn capture_zoom_crop(
     };
     let raw = if base_frame.target_hwnd.is_some() {
         // Zoom only into the already approved window image.
-        let bytes = BASE64.decode(&base_frame.jpeg_base64)?;
-        let image = image::load_from_memory(&bytes)?.to_rgb8();
+        let image = match &base_frame.full {
+            Some(full) => full.clone(),
+            None => std::sync::Arc::new(image::load_from_memory(&BASE64.decode(&base_frame.jpeg_base64)?)?.to_rgb8()),
+        };
         let bounds = base_frame.capture_rect;
         let sx = image.width() as f64 / bounds.width.max(1) as f64;
         let sy = image.height() as f64 / bounds.height.max(1) as f64;
@@ -698,10 +743,25 @@ pub fn capture_zoom_crop(
         }
         let width = ((rect.width as f64 * sx).ceil() as u32).clamp(1, image.width() - left);
         let height = ((rect.height as f64 * sy).ceil() as u32).clamp(1, image.height() - top);
-        image::imageops::crop_imm(&image, left, top, width, height).to_image()
+        // The part of the screen the crop really shows, so masks land in the right place.
+        rect = ScreenRect {
+            x: bounds.x + (left as f64 / sx) as i32,
+            y: bounds.y + (top as f64 / sy) as i32,
+            width: (width as f64 / sx).round() as i32,
+            height: (height as f64 / sy).round() as i32,
+        };
+        image::imageops::crop_imm(&*image, left, top, width, height).to_image()
     } else {
         win_impl::capture_rect_rgb(rect, None)?
     };
+    let mut raw = raw;
+    paint_masks(&mut raw, rect, &base_frame.masked);
+    let longest = raw.width().max(raw.height());
+    if longest > 1280 {
+        let ratio = 1280.0 / longest as f64;
+        let (w, h) = ((raw.width() as f64 * ratio) as u32, (raw.height() as f64 * ratio) as u32);
+        raw = image::imageops::resize(&raw, w.max(1), h.max(1), FilterType::Triangle);
+    }
     let mut jpeg_buf = Cursor::new(Vec::new());
     let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, 85);
     enc.encode_image(&raw)?;
@@ -735,9 +795,40 @@ mod tests {
             window_title: "Browser".into(),
             app_exe: "msedge.exe".into(),
             target_hwnd: None,
+            masked: Vec::new(),
+            full: None,
         };
 
         frame
+    }
+
+    #[test]
+    fn masks_password_areas_before_upload() {
+        let mut frame = fixture();
+        let image = RgbImage::from_pixel(192, 108, image::Rgb([255, 255, 255]));
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes).encode_image(&image).unwrap();
+        frame.jpeg_base64 = BASE64.encode(bytes);
+        // A box in the middle of the captured monitor (which starts at x = -1920).
+        mask_frame(&mut frame, vec![ScreenRect { x: -1920 + 900, y: 500, width: 200, height: 60 }]).unwrap();
+        let out = image::load_from_memory(&BASE64.decode(&frame.jpeg_base64).unwrap()).unwrap().to_rgb8();
+        assert!(out.get_pixel(100, 53)[0] < 40, "inside the box is black");
+        assert!(out.get_pixel(10, 10)[0] > 200, "the rest is untouched");
+        assert_eq!(frame.masked.len(), 1);
+    }
+
+    #[test]
+    fn window_zoom_is_sharp_and_still_masked() {
+        let mut frame = fixture();
+        frame.target_hwnd = Some(42);
+        frame.full = Some(std::sync::Arc::new(RgbImage::from_pixel(1920, 1080, image::Rgb([255, 255, 255]))));
+        frame.masked = vec![ScreenRect { x: -1920 + 900, y: 500, width: 100, height: 40 }];
+        let crop = capture_zoom_crop(&frame, 400., 400., 200., 200., true).unwrap();
+        let out = image::load_from_memory(&BASE64.decode(crop).unwrap()).unwrap().to_rgb8();
+        assert!(out.width() >= 380, "full resolution, not the small upload");
+        // Crop starts near (768, 432) on the monitor, so the box is about (132, 68) inside it.
+        assert!(out.get_pixel(180, 88)[0] < 40);
+        assert!(out.get_pixel(20, 20)[0] > 200);
     }
 
     #[test]
