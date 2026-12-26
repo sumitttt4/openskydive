@@ -630,6 +630,20 @@ pub async fn open_url_in_browser(
         None => None,
     };
 
+    // A site that is already open is faster to switch to, and keeps its drafts and place.
+    if let Some(host) = site_root(&valid_url) {
+        let exe = browser_app.as_ref().and_then(|a| a.executable_name.clone()).unwrap_or_default();
+        let words = verify_keywords.to_vec();
+        let found = tokio::task::spawn_blocking(move || crate::agent::uia::switch_to_tab(&exe, &words, &host)).await.ok().flatten();
+        if let Some((hwnd, app_exe, window_title)) = found {
+            return Ok(LaunchOutcome {
+                app_exe, display_name: "Browser".into(), hwnd, window_title, already_running: true, verified: true,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            });
+        }
+        if cancelled() { return Err(anyhow!("Stopped before the site opened.")); }
+    }
+
     #[cfg(target_os = "windows")]
     {
         if let Some(app) = &browser_app {
@@ -660,6 +674,32 @@ pub async fn open_url_in_browser(
         started,
     )
     .await
+}
+
+/// The host of a site's front page. A longer address must open as asked, so it gives None.
+pub fn site_root(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    (path.is_empty() && !host.is_empty() && !host.contains(['?', '#', '@']))
+        .then(|| host.trim_start_matches("www.").to_lowercase())
+}
+
+/// Whether an address bar shows a page on this host. Browsers may hide "https://" and "www.".
+pub fn address_on_host(address: &str, host: &str) -> bool {
+    let a = address.trim().to_lowercase();
+    let a = a.split_once("://").map_or(a.as_str(), |(_, rest)| rest);
+    let shown = a.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && shown.trim_start_matches("www.") == host
+}
+
+/// Whether a tab title names the site: "Inbox (3) - Gmail" does, "gmail tips - Google Search" doesn't.
+pub fn tab_names_site(title: &str, words: &[String]) -> bool {
+    let t = title.to_lowercase();
+    if t.contains("google search") || t.contains(" - bing") { return false; }
+    t.split([ '|', '·', '-', '–', '—' ]).map(str::trim).any(|part| words.iter().any(|w| {
+        let w = w.trim().to_lowercase();
+        !w.is_empty() && (part == w || part.ends_with(&format!(" {w}")))
+    }))
 }
 
 async fn wait_for_app_window(
@@ -1020,6 +1060,21 @@ mod tests {
             other => panic!("expected zoom, got {other:?}"),
         }
         assert_eq!(resolve_in_list("Photoshop", &apps), AppLookup::NotFound);
+    }
+
+    #[test]
+    fn reuses_a_tab_only_for_the_same_site() {
+        assert_eq!(site_root("https://www.youtube.com").as_deref(), Some("youtube.com"));
+        assert_eq!(site_root("https://github.com/").as_deref(), Some("github.com"));
+        assert_eq!(site_root("https://www.google.com/search?q=x"), None);
+        assert!(address_on_host("mail.google.com/mail/u/0/#inbox", "mail.google.com"));
+        assert!(address_on_host("https://www.youtube.com/watch?v=1", "youtube.com"));
+        assert!(!address_on_host("google.com/search?q=youtube.com", "youtube.com"));
+        assert!(!address_on_host("notgithub.com", "github.com"));
+        let gmail = ["gmail".to_string()];
+        assert!(tab_names_site("Inbox (3) - me@example.com - Gmail", &gmail));
+        assert!(!tab_names_site("gmail tips - Google Search", &gmail));
+        assert!(tab_names_site("Google Calendar - Week of May 4", &["calendar".to_string()]));
     }
 
     #[test]

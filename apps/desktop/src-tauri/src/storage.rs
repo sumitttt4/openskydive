@@ -211,6 +211,10 @@ pub struct AppSettings {
     pub overlay_hold_ms: u32,
     /// Ask GitHub once per launch whether a newer release exists. Nothing else is sent.
     pub check_for_updates: bool,
+    /// Phrases that run several steps.
+    pub routines: Vec<crate::agent::routines::Routine>,
+    /// Keep listening for "Hey Skydive" on this PC and run what follows.
+    pub wake_word: bool,
 
     pub ollama_url: String,
     pub ollama_model: String,
@@ -238,6 +242,7 @@ impl AppSettings {
             String::new()
         };
         self.paste_last_shortcut = self.paste_last_shortcut.trim().to_string();
+        self.routines = crate::agent::routines::sanitized(std::mem::take(&mut self.routines));
         self.silence_auto_stop_ms = match self.silence_auto_stop_ms {
             0 => 0,
             ms => ms.clamp(500, 10_000),
@@ -337,6 +342,8 @@ impl Default for AppSettings {
             overlay_opacity: 100,
             overlay_hold_ms: 900,
             check_for_updates: true,
+            routines: Vec::new(),
+            wake_word: false,
             ollama_url: "http://localhost:11434".into(),
             ollama_model: "llama3.2:3b".into(),
             byok: ByokConfig::default(),

@@ -11,7 +11,7 @@ it("allows split wake words without accepting unrelated phrases",()=>{
   expect(wakeDraft("Hey Skydiver")).toBeNull()
   expect(wakeDraft("She said hey skydive")).toBeNull()
 })
-async function setup(){
+async function setup(keepOn=false){
   const stop=vi.fn(),draft=vi.fn()
   const track={stop,onended:null}
   const port={onmessage:null as null|((e:{data:{frame:Float32Array}})=>void)}
@@ -23,9 +23,9 @@ async function setup(){
   })
   vi.stubGlobal("AudioWorkletNode",class{port=port;connect(){}disconnect(){}})
   vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})}})
-  render(<Standby available draft={draft}/>)
-  fireEvent.click(screen.getByText("Hey Skydive · standby"))
-  await screen.findByText(/Listening for/)
+  render(<Standby available keepOn={keepOn} draft={draft}/>)
+  if(!keepOn)fireEvent.click(screen.getByText("Hey Skydive · standby"))
+  await screen.findByText(/Listening for/,{},{timeout:2500})
   function phrase(){
     act(()=>{for(let i=0;i<35;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<10?.08:0)}})})
   }
@@ -73,4 +73,16 @@ it("does not treat later background speech as a task after an empty follow-up",a
   for(let i=0;i<3;i++){phrase();await act(async()=>{})}
   expect(draft).not.toHaveBeenCalled()
   expect(screen.getByText(/Speech heard/)).toBeTruthy()
+})
+
+it("kept on, starts by itself, listens again after a task and stays off once stopped",async()=>{
+  const {phrase,draft,stop}=await setup(true)
+  vi.mocked(invoke).mockResolvedValue("Hey Skydive open Chrome")
+  phrase()
+  await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
+  expect(stop).toHaveBeenCalledOnce()
+  await screen.findByText(/Listening for/,{},{timeout:2500})
+  fireEvent.click(screen.getByText("Stop standby mic"))
+  await new Promise(r=>setTimeout(r,1200))
+  expect(screen.queryByText("Stop standby mic")).toBeNull()
 })

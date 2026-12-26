@@ -7,6 +7,7 @@ pub mod loop_runner;
 pub mod privacy;
 pub mod providers;
 pub mod router;
+pub mod routines;
 pub mod safety;
 pub mod uia;
 mod swooplet;

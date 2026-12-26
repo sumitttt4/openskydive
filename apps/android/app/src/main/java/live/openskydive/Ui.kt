@@ -43,7 +43,9 @@ class Ui(private val context: Context) {
     fun dp(v: Int) = (v * context.resources.displayMetrics.density).roundToInt()
 
     fun <T : TextView> style(view: T, size: Float, color: Int, weight: Int): T = view.apply {
-        textSize = size; setTextColor(color); typeface = manrope; fontVariationSettings = "'wght' $weight"
+        textSize = size; setTextColor(color); typeface = manrope
+        // Changing the input type resets the weight without clearing this, so set it afresh.
+        fontVariationSettings = null; fontVariationSettings = "'wght' $weight"
     }
 
     fun text(value: String, size: Float, color: Int = INK, weight: Int = 500) =

@@ -508,6 +508,7 @@ mod tests {
             app_exe: "outlook.exe".into(),
             title: "Compose".into(),
             is_elevated: false,
+            page_text: String::new(),
             inspect_ms: 5,
             elements: vec![UiElementSummary {
                 name: "Send Email".into(),
@@ -539,6 +540,7 @@ mod tests {
             app_exe: "msedge.exe".into(),
             title: "Compose".into(),
             is_elevated: false,
+            page_text: String::new(),
             inspect_ms: 5,
             elements: vec![UiElementSummary {
                 name: label.into(),

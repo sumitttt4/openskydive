@@ -1,4 +1,5 @@
 import {Standby} from "./Standby"
+import {Routines} from "./Routines"
 import {useBook,parseReminder} from "../assistant"
 import {AssistantPanel,ReminderBar} from "./Assistant"
 import {useReplies} from "../replies"
@@ -407,6 +408,17 @@ export function SkydiveDashboard({
     } finally { setStarting(false); }
   };
 
+  // "Hey Skydive" kept on runs what you said; approvals still apply.
+  const spoken=useRef("");
+  useEffect(()=>{
+    if(!spoken.current)return;
+    // Edited since: leave it for the user to run.
+    if(currentTask!==spoken.current){spoken.current="";return}
+    if(isRunning||starting||standby||listening||transcribing)return;
+    spoken.current="";
+    void handleRunTask();
+  });
+
   const handleCapturePreview = async () => {
     if (scoped && !targetHwnd) {
       setErrorBanner("Choose a target window first.");
@@ -551,10 +563,11 @@ export function SkydiveDashboard({
         </div>
 
         <div className="mt-auto space-y-3">
-                <Standby device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
+                <Standby keepOn={settings.wakeWord} device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
           draft={text=>{
             setRevisit(false);setTab("console");
             receiveVoice(text);
+            if(settings.wakeWord)spoken.current=text.trim();
             setErrorBanner(null);
           }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/>
@@ -1024,6 +1037,9 @@ export function SkydiveDashboard({
                 )}
               </div>
             </details>
+            <Routines routines={settings.routines??[]}
+              save={async routines=>onSettingsChanged(await api.updateSettings({...settings,routines}))}
+              run={phrase=>{setFollowUp("");setTaskInput(phrase);spoken.current=phrase}}/>
             <details className="rounded-2xl border border-line p-4 text-sm">
               <summary className="cursor-pointer font-medium">Workflows · {workspace.saved.length} saved</summary>
               <p className="my-3 text-muted">Load a task to review and edit it before running. Imported text can contain unsafe instructions.</p>
@@ -1105,6 +1121,15 @@ export function SkydiveDashboard({
                   <p>{settings.agent.voiceToAgent ? scoped?"You review the draft and pick a window before it runs.":"What you say starts a task in the selected mode. Use Speak in Mission Control to review first.":"Off: what you say is typed into the app you are using."}</p></div>
                 <input type="checkbox" className="setSwitch" checked={settings.agent.voiceToAgent}
                   onChange={(e) => saveAgentSettings({ voiceToAgent: e.target.checked })}/>
+              </label>
+              <label className="setRow">
+                <div><strong>Keep listening for “Hey Skydive”</strong>
+                  <p>{settings.byok.enabled?"Needs a speech model on this PC. Turn off your speech provider to use it.":"Say it, then your task. The mic stays on while OpenSkydive is open, speech is recognized on this PC, and anyone nearby can say it. Risky steps still ask you."}</p></div>
+                <input type="checkbox" className="setSwitch" checked={settings.wakeWord} disabled={settings.byok.enabled}
+                  onChange={async e=>{
+                    try{onSettingsChanged(await api.updateSettings({...settings,wakeWord:e.target.checked}))}
+                    catch(err){setErrorBanner(String(err))}
+                  }}/>
               </label>
             </section>
 

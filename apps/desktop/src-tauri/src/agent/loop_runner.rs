@@ -229,6 +229,33 @@ pub fn exclude_own_overlays(app: &AppHandle) {
     }
 }
 
+/// A short label and command text for a step that only opens an app or site.
+fn opening_label(plan: &RoutedPlan) -> Option<(String, String)> {
+    match plan {
+        RoutedPlan::ApplicationLaunch { app_name, .. } => Some((format!("Open {app_name}"), format!("open \"{app_name}\""))),
+        RoutedPlan::BrowserNavigation { label, url, .. } => Some((format!("Open {label}"), format!("navigate \"{url}\""))),
+        _ => None,
+    }
+}
+
+async fn open_plan(plan: &RoutedPlan, sensitive: &[String], cancelled: &(dyn Fn() -> bool + Send + Sync)) -> Result<apps::LaunchOutcome> {
+    match plan {
+        RoutedPlan::ApplicationLaunch { app_name, focus_only } => match apps::resolve_app(app_name) {
+            AppLookup::Found(found) => {
+                if found.executable_name.as_deref().is_some_and(|exe| apps::is_sensitive_app(exe, sensitive)) {
+                    anyhow::bail!("{} is protected in Safety & Privacy.", found.display_name);
+                }
+                apps::launch_or_focus_app(&found, *focus_only, cancelled).await
+            }
+            AppLookup::Ambiguous(_) => anyhow::bail!("More than one app is called {app_name}."),
+            AppLookup::NotFound => anyhow::bail!("{app_name} wasn't found on this PC."),
+        },
+        RoutedPlan::BrowserNavigation { browser, url, verify_keywords, .. } =>
+            apps::open_url_in_browser(browser.as_deref(), url, verify_keywords, cancelled).await,
+        _ => anyhow::bail!("Not an opening step."),
+    }
+}
+
 pub fn spawn_agent_run(
     app: AppHandle,
     runtime: Arc<AgentRuntime>,
@@ -400,9 +427,74 @@ async fn run_loop(
     // --- Phase 0: Deterministic Intent Routing (avoids unnecessary VLM calls) ---
     let mut handled_locally = false;
     let mut follow_up_window = None;
-    if !team && !guide && !req.provider.model_spec.starts_with("demo:") {
+    // What the user asked for in their own words. A routine stands for the steps they saved.
+    let mut asked = req.task.clone();
+    if let Some(routine) = crate::agent::routines::teach(&req.task).filter(|_| !team && !guide) {
+        // "When I say good morning, open Mail then Calendar": remember it, run nothing.
+        handled_locally = true;
+        let (phrase, steps) = (routine.phrase.clone(), routine.steps.join(", then "));
+        match storage.get_settings().and_then(|mut settings| {
+            crate::agent::routines::put(&mut settings.routines, routine);
+            storage.save_settings(&settings)?;
+            Ok(settings)
+        }) {
+            Ok(settings) => {
+                let _ = app.emit("settings://updated", &settings);
+                final_status = "completed".into();
+                final_summary = format!("Saved. Say \u{201C}{phrase}\u{201D} to {steps}.");
+            }
+            Err(e) => final_summary = format!("Could not save the routine. {e}"),
+        }
+    }
+    if !handled_locally && !team && !guide && !req.provider.model_spec.starts_with("demo:") {
         let t_route = std::time::Instant::now();
-        let decision = route_request(&req.task, req.mode, &safety_cfg.sensitive_apps);
+        let saved = storage.get_settings().map(|s| s.routines).unwrap_or_default();
+        if let Some(routine) = crate::agent::routines::find(&req.task, &saved).filter(|_| req.mode != AgentMode::TargetApp) {
+            let mut left = std::collections::VecDeque::from(routine.steps.clone());
+            // Steps that only open an app or site run here, without the AI.
+            while let Some(step) = left.front().cloned() {
+                if runtime.cancelled() || left.len() == 1 && completed_steps.is_empty() { break; }
+                let plan = route_request(&step, req.mode, &safety_cfg.sensitive_apps).plan;
+                let Some((label, raw)) = opening_label(&plan) else { break };
+                let _ = app.emit("agent://status", AgentStatusEvent {
+                    run_id: run_id.clone(), phase: "acting".into(), task: req.task.clone(),
+                    mode: req.mode, model_spec: req.provider.model_spec.clone(),
+                    turn: 0, max_turns, message: format!("{label}..."), app_exe: last_app_exe.clone(),
+                    is_elevated: false, elapsed_ms: started.elapsed().as_millis() as u64, confirm: None,
+                });
+                step_index += 1;
+                if dry_run {
+                    emit_local_step(step_index, raw, label.clone(), "previewed", format!("Preview only: {label}"), 0);
+                } else {
+                    let t_exec = std::time::Instant::now();
+                    let rt_ref = Arc::clone(&runtime);
+                    let opened = open_plan(&plan, &safety_cfg.sensitive_apps, &move || rt_ref.cancelled()).await;
+                    let ms = t_exec.elapsed().as_millis() as u64;
+                    metrics.execution_ms += ms;
+                    match opened {
+                        Ok(w) if w.hwnd != 0 => {
+                            last_app_exe = w.app_exe;
+                            emit_local_step(step_index, raw.clone(), label.clone(), "executed", format!("{label}: done."), ms);
+                            confirmed.push(raw);
+                        }
+                        // Leave it, and everything after it, to the AI, which can look for it.
+                        Ok(_) => { emit_local_step(step_index, raw, label, "error", "Its window didn't appear.".into(), ms); break; }
+                        Err(e) => { emit_local_step(step_index, raw, label.clone(), "error", e.to_string(), ms); feedback.push(format!("{label} failed: {e}")); break; }
+                    }
+                }
+                completed_steps.push(label);
+                left.pop_front();
+            }
+            asked = left.into_iter().collect::<Vec<_>>().join(", then ");
+            active_task = asked.clone();
+            if asked.is_empty() {
+                final_status = "completed".into();
+                final_summary = format!("{}{}.", if dry_run { "Preview only: " } else { "Done: " }, completed_steps.join(", "));
+                handled_locally = true;
+            }
+        }
+        if !handled_locally {
+        let decision = route_request(&asked, req.mode, &safety_cfg.sensitive_apps);
         metrics.intent_routing_ms = t_route.elapsed().as_millis() as u64;
         metrics.strategy = format!("{:?}", decision.strategy).to_lowercase();
 
@@ -603,7 +695,9 @@ async fn run_loop(
                             metrics.execution_ms += elapsed;
                             metrics.verification_ms += outcome.elapsed_ms.min(elapsed);
                             last_app_exe = outcome.app_exe.clone();
-                            let msg = if outcome.verified {
+                            let msg = if outcome.already_running {
+                                format!("Switched to your open {label} tab.")
+                            } else if outcome.verified {
                                 format!("Opened {label} in {}.", outcome.display_name)
                             } else if outcome.hwnd != 0 {
                                 format!("{} opened. I couldn't confirm that {label} finished loading.", outcome.display_name)
@@ -680,6 +774,7 @@ async fn run_loop(
                 }
             }
             RoutedPlan::LocalReminder { .. } | RoutedPlan::AiPlanning { .. } => {}
+        }
         }
     }
 
@@ -1115,7 +1210,7 @@ async fn run_loop(
                         if verdict.action == SafetyAction::Confirm
                             && !said_approval_used
                             && matches!(verdict.rule.as_str(), "risky_ui_target" | "windows_confirm_combo")
-                            && crate::agent::safety::request_approves(&req.task, &cmd, Some(&inspection))
+                            && crate::agent::safety::request_approves(&asked, &cmd, Some(&inspection))
                         {
                             said_approval_used = true;
                             verdict.action = SafetyAction::Allow;

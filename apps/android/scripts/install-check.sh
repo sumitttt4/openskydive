@@ -26,6 +26,8 @@ for _ in $(seq 1 100); do
 done
 [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { echo "Emulator did not start"; exit 1; }
 adb shell wm dismiss-keyguard || true
+# Google's assistant and keyboard pop up on slow emulators and take the typing.
+sleep 10
 
 echo "Installing on Android API $api"
 adb install -r "$apk"
@@ -36,7 +38,10 @@ adb exec-out screencap -p >"$out/app.png"
 adb shell pidof "$pkg" >/dev/null || { adb logcat -d -b crash; echo "App closed after opening"; exit 1; }
 
 # Where the task box and Run button are. Read before the service starts: the dump turns services off.
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+for _ in 1 2 3 4 5; do
+  adb shell uiautomator dump /sdcard/ui.xml 2>&1 | grep -q "dumped to" && break
+  sleep 4
+done
 adb exec-out cat /sdcard/ui.xml >"$out/ui.xml"
 centre() { grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" "$out/ui.xml" | head -1 | sed -E 's/.*\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 box=$(centre "Or type a task"); go=$(centre "Run")
@@ -54,18 +59,21 @@ adb shell dumpsys accessibility >"$out/accessibility.txt"
 grep -i "Bound services" -A3 "$out/accessibility.txt" | grep -q "OpenSkydive" || { cat "$out/accessibility.txt" | head -40; echo "Accessibility service did not start"; exit 1; }
 
 # Teach a routine by typing it, then run it. It only opens apps, so it needs no AI.
-adb shell settings put secure show_ime_with_hard_keyboard 0
+for noisy in com.google.android.googlequicksearchbox com.google.android.inputmethod.latin; do
+  adb shell pm disable-user --user 0 $noisy >/dev/null 2>&1 || true
+done
+sleep 3
 send() {
   adb shell am start -W -n "$pkg/live.openskydive.MainActivity" >/dev/null; sleep 2
   adb shell input tap $box; sleep 2
-  adb shell input text "$1"; sleep 1
+  for word in $1; do adb shell input text "$word%s"; sleep 1; done
+  sleep 2
   adb exec-out screencap -p >"$out/$2-typing.png"
-  if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent BACK; sleep 1; fi
   adb shell input tap $go
 }
-send "when%sI%ssay%sgood%smorning,%sopen%sContacts%sthen%sSettings" routine
+send "when I say good morning, open Contacts then Settings" routine
 sleep 2; adb exec-out screencap -p >"$out/routine-saved.png"
-send "good%smorning" run
+send "good morning" run
 sleep 3; adb exec-out screencap -p >"$out/routine-running.png"
 sleep 3
 front=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity|ResumedActivity")

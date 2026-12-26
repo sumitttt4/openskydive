@@ -278,7 +278,10 @@ class MainActivity : Activity(), Agent.Listener {
         vendor = Spinner(this).apply {
             contentDescription = "AI"
             adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Vendor.values().map { it.title }) {
-                override fun getView(p: Int, v: View?, g: android.view.ViewGroup) = super.getView(p, v, g).also { ui.style(it as TextView, 16f, Ui.INK, 600) }
+                override fun getView(p: Int, v: View?, g: android.view.ViewGroup) = super.getView(p, v, g).also {
+                    ui.style(it as TextView, 16f, Ui.INK, 600)
+                    it.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0); it.setPaddingRelative(dp(16), 0, dp(16), 0)
+                }
                 override fun getDropDownView(p: Int, v: View?, g: android.view.ViewGroup) = super.getDropDownView(p, v, g).also { ui.style(it as TextView, 16f, Ui.INK, 500) }
             }
             setSelection(Prefs.vendor(this@MainActivity).ordinal)
@@ -347,6 +350,8 @@ class MainActivity : Activity(), Agent.Listener {
         refresh()
     }
 
+    // Android 13 and later use the callback registered in showSettings.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Used below Android 13 only")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
@@ -522,8 +527,8 @@ class MainActivity : Activity(), Agent.Listener {
         }
         val steps = Routines.match(words, Routines.load(this))?.steps ?: listOf(words)
         // Steps that only open apps don't need the AI.
-        if (steps.any { Routines.appToOpen(it) == null } && !Prefs.aiReady(this)) { show(Phase.FAILED, "Connect an AI first", "It works out where to tap. Choose one in Settings."); return }
-        if (!controlOn() || ControlService.instance == null) { show(Phase.FAILED, "Turn on phone control first", "Without it OpenSkydive can't tap or type."); return }
+        if (steps.any { Routines.appToOpen(it) == null } && !Prefs.aiReady(this)) { show(Phase.ASKING, "Connect an AI first", "It works out where to tap. Choose one in Settings."); return }
+        if (!controlOn() || ControlService.instance == null) { show(Phase.ASKING, "Turn on phone control first", "Without it OpenSkydive can't tap or type."); return }
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
         Agent.start(words, Prefs.config(this), this)
         show(Phase.ACTING, words, "Starting…")
