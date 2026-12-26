@@ -879,13 +879,16 @@ async fn run_loop(
         }
         // An action approval comes too late to protect an outbound screenshot.
         if !req.provider.model_spec.starts_with("demo:") {
+            if crate::agent::privacy::is_private_window(&frame.app_exe, &frame.window_title)
+                || crate::agent::privacy::is_private_window(&inspection.app_exe, &inspection.title) {
+                final_summary = "Sharing stopped: this window is private (a password manager, bank or payment page). Switch to another window and try again.".into();
+                break;
+            }
             if !can_share_screen(&frame.app_exe, &inspection.app_exe, &safety_cfg.sensitive_apps)
-                || crate::agent::privacy::is_private_window(&frame.app_exe, &frame.window_title)
-                || crate::agent::privacy::is_private_window(&inspection.app_exe, &inspection.title)
                 || inspection.hwnd == 0
                 || (!background && foreground_hwnd() != inspection.hwnd)
                 || target_hwnd.is_some_and(|h| h != inspection.hwnd) {
-                final_summary = "Sharing stopped: this window is private (a password manager, bank or payment page). Switch to another window and try again.".into();
+                final_summary = "Sharing stopped. Focus a non-sensitive window and try again.".into();
                 break;
             }
         }
@@ -1225,6 +1228,11 @@ async fn run_loop(
                                     if runtime.cancelled() || runtime.killswitch.is_user_interrupted()
                                         || foreground_hwnd() != inspection.hwnd { break; }
                                     unchanged = capture_frame(&mut FrameGate::new(), target_hwnd, ROUTINE_EDGE, 78)
+                                        // Hide the same areas first, or a masked frame never matches.
+                                        .and_then(|mut fresh| {
+                                            crate::agent::capture::mask_frame(&mut fresh, frame.masked.clone())?;
+                                            Ok(fresh)
+                                        })
                                         .is_ok_and(|fresh| fresh.jpeg_base64 == frame.jpeg_base64
                                             && fresh.capture_rect.x == frame.capture_rect.x
                                             && fresh.capture_rect.y == frame.capture_rect.y
