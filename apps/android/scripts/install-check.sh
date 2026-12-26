@@ -69,6 +69,8 @@ send() {
   adb shell input tap $box; sleep 2
   for word in $1; do adb shell input text "$word%s"; sleep 1; done
   sleep 2
+  # A keyboard that is still showing moves Run, so close it first.
+  if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent BACK; sleep 2; fi
   adb exec-out screencap -p >"$out/$2-typing.png"
   adb shell input tap $go
 }
