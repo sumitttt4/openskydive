@@ -255,22 +255,47 @@ function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
 }
 
 // Only expose this reviewed prerelease. Stable routes and updater never use it.
+// Reviewed preview builds, newest first. The first one that is published with exactly these files is offered,
+// so a new build can be listed here before a person publishes it.
+const PREVIEWS = [
+  {
+    version: "0.5.0", tag: "test-0.5.0-51955005105",
+    exe: "b4d8aaa4e60d85474a04461a8cfc8a495e81fae1f63cab2a17c87995178cb9ee",
+    msi: "0f2ebcfd8452306acc0f6ddd864b97ed86d1cabb2b5bb40c5cd407f2e90e097e",
+    sums: "067ab869c72f221206aa4cd7bf379197ae18dd0973c5d77700066b4b2244cb69",
+  },
+  {
+    version: "0.4.0", tag: "test-0.4.0-50593159353",
+    exe: "22a018e27acd29569c0daf22742d2bf688730cdb1fe08ecb6ddb4518e8218c9b",
+    msi: "23c2f83fb435172afc0e38f2b07c745dee5e5da9cf1483ff5f7fd334fa9ef749",
+    sums: "d9f6dae1e234e4fb0f95f00377f893f4081e92a806c553597ea5d6d8d8684a88",
+  },
+];
+
 async function publicBeta() {
-  const tag = "test-0.4.0-50593159353";
+  for (const preview of PREVIEWS) {
+    const found = await publishedPreview(preview);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function publishedPreview({version, tag, exe, msi, sums}: (typeof PREVIEWS)[number]) {
   try {
     const release = await fetchJson<GitHubRelease>(API_BASE + "/releases/tags/" + tag);
     if (!release) return null;
     if (release.tag_name !== tag || release.draft !== false || release.prerelease !== true) return null;
-    function pinned(name: string, hash: string) {
+    const pinned = (name: string, hash: string) => {
       const asset = release.assets?.find(a => a.name === name);
       const url = ALLOWED_PREFIX + tag + "/" + name;
       if (!isValidAsset(asset) || asset.browser_download_url !== url || asset.digest !== "sha256:" + hash) return null;
       return { name, size: asset.size, url };
-    }
-    const exe = pinned("OpenSkydive_0.4.0_x64-setup.exe", "22a018e27acd29569c0daf22742d2bf688730cdb1fe08ecb6ddb4518e8218c9b");
-    const msi = pinned("OpenSkydive_0.4.0_x64_en-US.msi", "23c2f83fb435172afc0e38f2b07c745dee5e5da9cf1483ff5f7fd334fa9ef749");
-    const sums = pinned("SHA256SUMS.txt", "d9f6dae1e234e4fb0f95f00377f893f4081e92a806c553597ea5d6d8d8684a88");
-    return exe && msi && sums ? {version:"0.4.0 Preview", exe, msi, checksumsUrl:sums.url} : null;
+    };
+    const setup = pinned(`OpenSkydive_${version}_x64-setup.exe`, exe);
+    const installer = pinned(`OpenSkydive_${version}_x64_en-US.msi`, msi);
+    const checksums = pinned("SHA256SUMS.txt", sums);
+    return setup && installer && checksums
+      ? {version: version + " Preview", exe: setup, msi: installer, checksumsUrl: checksums.url} : null;
   } catch {
     return null;
   }
