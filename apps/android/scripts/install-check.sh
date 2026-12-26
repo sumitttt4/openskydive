@@ -35,10 +35,42 @@ sleep 6
 adb exec-out screencap -p >"$out/app.png"
 adb shell pidof "$pkg" >/dev/null || { adb logcat -d -b crash; echo "App closed after opening"; exit 1; }
 
+# Where the task box and Run button are. Read before the service starts: the dump turns services off.
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+adb exec-out cat /sdcard/ui.xml >"$out/ui.xml"
+centre() { grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" "$out/ui.xml" | head -1 | sed -E 's/.*\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
+box=$(centre "Or type a task"); go=$(centre "Run")
+[ -n "$box" ] && [ -n "$go" ] || { echo "Home screen is missing the task box or Run"; exit 1; }
+adb shell am start -W -n "$pkg/live.openskydive.MainActivity" --ez settings true >/dev/null
+sleep 2
+adb exec-out screencap -p >"$out/settings.png"
+adb shell input keyevent BACK
+sleep 1
+
 adb shell settings put secure enabled_accessibility_services "$pkg/live.openskydive.ControlService"
 adb shell settings put secure accessibility_enabled 1
 sleep 5
 adb shell dumpsys accessibility >"$out/accessibility.txt"
 grep -i "Bound services" -A3 "$out/accessibility.txt" | grep -q "OpenSkydive" || { cat "$out/accessibility.txt" | head -40; echo "Accessibility service did not start"; exit 1; }
+
+# Teach a routine by typing it, then run it. It only opens apps, so it needs no AI.
+adb shell settings put secure show_ime_with_hard_keyboard 0
+send() {
+  adb shell am start -W -n "$pkg/live.openskydive.MainActivity" >/dev/null; sleep 2
+  adb shell input tap $box; sleep 2
+  adb shell input text "$1"; sleep 1
+  adb exec-out screencap -p >"$out/$2-typing.png"
+  if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent BACK; sleep 1; fi
+  adb shell input tap $go
+}
+send "when%sI%ssay%sgood%smorning,%sopen%sContacts%sthen%sSettings" routine
+sleep 2; adb exec-out screencap -p >"$out/routine-saved.png"
+send "good%smorning" run
+sleep 3; adb exec-out screencap -p >"$out/routine-running.png"
+sleep 3
+front=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity|ResumedActivity")
+echo "In front after the routine: $front"
+echo "$front" | grep -q "com.android.settings" || { echo "The routine did not open Settings"; exit 1; }
+
 if adb logcat -d -b crash | grep -q "$pkg"; then adb logcat -d -b crash; echo "App crashed"; exit 1; fi
 echo "Installed, opened and connected on API $api"

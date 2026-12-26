@@ -28,7 +28,7 @@ object Agent {
     fun stop() {
         job?.cancel()
         job = null
-        ControlService.instance?.let { it.showPill("Stopped."); it.hidePillLater() }
+        ControlService.instance?.let { it.showPill("Stopped.", Phase.STOPPED); it.hidePillLater() }
     }
 
     fun start(task: String, cfg: ProviderConfig, listener: Listener, maxTurns: Int = 15) {
@@ -37,17 +37,31 @@ object Agent {
             val (summary, ok) = try { run(task.trim(), cfg, listener, maxTurns) }
                 catch (e: kotlinx.coroutines.CancellationException) { "Stopped." to false }
                 catch (e: Exception) { (e.message ?: "Something went wrong.") to false }
-            ControlService.instance?.let { it.showPill(summary); it.hidePillLater() }
+            ControlService.instance?.let { it.showPill(summary, if (ok) Phase.DONE else Phase.FAILED); it.hidePillLater() }
             listener.finished(summary, ok)
         }
     }
 
-    private suspend fun run(task: String, cfg: ProviderConfig, ui: Listener, maxTurns: Int): Pair<String, Boolean> {
+    private suspend fun run(said: String, cfg: ProviderConfig, ui: Listener, maxTurns: Int): Pair<String, Boolean> {
         val ax = ControlService.instance ?: return "Turn on OpenSkydive in Accessibility settings first." to false
-        if (!cfg.ready) return "Add your AI key in OpenSkydive first." to false
         fun say(m: String) { ui.status(m); ax.showPill(m) }
 
-        val done = ArrayList<String>()
+        // A saved routine becomes its steps; anything else is one step.
+        val steps = ArrayDeque(Routines.match(said, Routines.load(ax))?.steps ?: listOf(said))
+        val opened = ArrayList<String>()
+        // Opening an app needs no AI, so those steps run at once.
+        while (steps.isNotEmpty()) {
+            val name = Routines.appToOpen(steps.first()) ?: break
+            say("Opening $name")
+            opened += Apps.launch(ax, name) ?: break
+            steps.removeFirst()
+            if (steps.isNotEmpty()) delay(1200)
+        }
+        if (steps.isEmpty()) return "Opened ${opened.joinToString(", ")}." to true
+        if (!cfg.ready) return "Add your AI key in OpenSkydive first." to false
+        val task = steps.joinToString(", then ")
+
+        val done = ArrayList(opened.map { "Open $it" })
         val feedback = ArrayList<String>()
         var emptyReplies = 0
         say("Working on: $task")
@@ -68,7 +82,8 @@ object Agent {
             // The screen may have changed while it was being read.
             if (Privacy.isPrivate(ax.foregroundApp(), ax.pageAddress())) return PRIVATE to false
             val context = Prompt.turn(task, app, nodes.map { it.first }, done, feedback, turn, maxTurns)
-            say(if (turn == 1) "Thinking…" else "Next step…")
+            ui.status(if (turn == 1) "Thinking…" else "Next step…")
+            ax.showPill(if (turn == 1) "Thinking…" else "Next step…", Phase.THINKING)
             val reply = withContext(Dispatchers.IO) { Providers.send(cfg, context, shot) }
             val commands = Commands.parseAll(reply)
             if (commands.isEmpty()) {

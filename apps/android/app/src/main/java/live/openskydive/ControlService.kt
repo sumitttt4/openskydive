@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,7 +18,6 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -43,6 +41,8 @@ class ControlService : AccessibilityService() {
     private var pill: View? = null
     private var pillText: TextView? = null
     private var allowRow: LinearLayout? = null
+    private var orb: OrbView? = null
+    private var stopButton: View? = null
     private var onAllow: ((Boolean) -> Unit)? = null
 
     override fun onServiceConnected() {
@@ -220,50 +220,49 @@ class ControlService : AccessibilityService() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
-    fun showPill(message: String) = main.post {
+    fun showPill(message: String, phase: Phase = Phase.ACTING) = main.post {
         main.removeCallbacksAndMessages(HIDE)
-        if (pill == null) {
-            val msg = TextView(this).apply {
-                setTextColor(Color.WHITE); textSize = 14f; maxLines = 3
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            }
-            fun button(label: String, color: Int, click: () -> Unit) = Button(this).apply {
-                text = label; isAllCaps = false; setTextColor(Color.WHITE); textSize = 13f
-                background = GradientDrawable().apply { setColor(color); cornerRadius = dp(18).toFloat() }
-                minHeight = dp(36); minimumHeight = dp(36); setPadding(dp(14), 0, dp(14), 0)
-                setOnClickListener { click() }
-            }
-            val allow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
-                addView(button("Allow", 0xffff6a2b.toInt()) { answer(true) })
-                addView(View(context), LinearLayout.LayoutParams(dp(8), 1))
-                addView(button("Skip", 0xff3a3a40.toInt()) { answer(false) })
-            }
-            val stop = button("Stop", 0xff3a3a40.toInt()) { Agent.stop() }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(12), dp(12), dp(12))
-                background = GradientDrawable().apply {
-                    setColor(0xf0141418.toInt()); cornerRadius = dp(24).toFloat(); setStroke(dp(1), 0x33ffffff)
-                }
-                val top = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    addView(msg, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(stop)
-                }
-                addView(top)
-                addView(allow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            }
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            ).apply { gravity = Gravity.TOP; y = dp(36); horizontalMargin = 0.04f }
-            try { getSystemService(WindowManager::class.java).addView(row, lp) } catch (e: RuntimeException) { return@post }
-            pill = row; pillText = msg; allowRow = allow
-        }
+        if (pill == null && !buildPill()) return@post
         pillText?.text = message
+        orb?.phase = phase
+        stopButton?.visibility = if (phase.finished) View.GONE else View.VISIBLE
+    }
+
+    private fun buildPill(): Boolean {
+        val ui = Ui(this)
+        val ball = OrbView(this)
+        val msg = ui.text("", 14f, Ui.INK, 600).apply {
+            maxLines = 3; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val stop = ui.pillButton("Stop", Ui.RAISED, Ui.INK) { Agent.stop() }
+        val allow = LinearLayout(this).apply {
+            visibility = View.GONE
+            addView(ui.pillButton("Skip", Ui.RAISED, Ui.INK) { answer(false) }, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
+            addView(ui.pillButton("Allow", Ui.INK, Color.BLACK) { answer(true) }, LinearLayout.LayoutParams(0, ui.dp(44), 1f).apply { marginStart = ui.dp(8) })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(10), ui.dp(8), ui.dp(8), ui.dp(8))
+            background = ui.shape(Color.BLACK, 30, Ui.LINE)
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ball, LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)))
+                addView(msg, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12); marginEnd = ui.dp(10) })
+                addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ui.dp(44)))
+            })
+            addView(allow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        }
+        val wm = getSystemService(WindowManager::class.java)
+        val top = wm.currentWindowMetrics.windowInsets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).top
+        val lp = WindowManager.LayoutParams(
+            minOf(screen.width() - ui.dp(24), ui.dp(420)), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = top + ui.dp(6); fitInsetsTypes = 0 }
+        try { wm.addView(box, lp) } catch (e: RuntimeException) { return false }
+        pill = box; pillText = msg; allowRow = allow; orb = ball; stopButton = stop
+        return true
     }
 
     fun hidePillLater(ms: Long = 2500) {
@@ -274,13 +273,13 @@ class ControlService : AccessibilityService() {
     fun hidePill() = main.post {
         answer(false)
         pill?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: RuntimeException) {} }
-        pill = null; pillText = null; allowRow = null
+        pill = null; pillText = null; allowRow = null; orb = null; stopButton = null
     }
 
     /** Shows Allow / Skip on the pill and waits for the answer. */
     suspend fun ask(question: String): Boolean = suspendCancellableCoroutine { cont ->
         main.post {
-            showPill(question)
+            showPill(question, Phase.ASKING)
             main.post {
                 allowRow?.visibility = View.VISIBLE
                 onAllow = { ok -> if (cont.isActive) cont.resume(ok) }
