@@ -76,8 +76,11 @@ send "when I say good morning, open Contacts then Settings" routine
 sleep 2; adb exec-out screencap -p >"$out/routine-saved.png"
 send "good morning" run
 sleep 1; adb exec-out screencap -p >"$out/routine-running.png"
-sleep 5
-front=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity|ResumedActivity")
+for _ in $(seq 1 12); do
+  sleep 2
+  front=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity|ResumedActivity" || true)
+  echo "$front" | grep -q "com.android.settings" && break
+done
 echo "In front after the routine: $front"
 echo "$front" | grep -q "com.android.settings" || { echo "The routine did not open Settings"; exit 1; }
 

@@ -20,6 +20,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Build, check and draft
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

@@ -53,9 +53,12 @@ object Agent {
         while (steps.isNotEmpty()) {
             val name = Routines.appToOpen(steps.first()) ?: break
             say("Opening $name")
-            opened += Apps.launch(ax, name) ?: break
+            val app = Apps.launch(ax, name) ?: break
+            opened += app.label
             steps.removeFirst()
-            if (steps.isNotEmpty()) delay(1200)
+            // Wait for it to show. Opening the next one too early leaves this one on top.
+            withTimeoutOrNull(8000) { while (ax.foregroundApp() != app.packageName) delay(100) }
+            if (steps.isNotEmpty()) delay(500)
         }
         if (steps.isEmpty()) return "Opened ${opened.joinToString(", ")}." to true
         if (!cfg.ready) return "Add your AI key in OpenSkydive first." to false

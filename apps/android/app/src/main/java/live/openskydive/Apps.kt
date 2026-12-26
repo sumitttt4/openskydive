@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 
 object Apps {
+    data class Launched(val label: String, val packageName: String)
+
     private val aliases = mapOf(
         "x" to listOf("x", "twitter"), "twitter" to listOf("x", "twitter"),
         "chrome" to listOf("chrome", "google chrome"), "maps" to listOf("maps", "google maps"),
@@ -26,8 +28,8 @@ object Apps {
         return null
     }
 
-    /** Launches an installed app by name. Returns its label, or null when none matches. */
-    fun launch(context: Context, name: String): String? {
+    /** Launches an installed app by name. Returns what opened, or null when none matches. */
+    fun launch(context: Context, name: String): Launched? {
         val pm = context.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val acts = pm.queryIntentActivities(main, 0)
@@ -38,6 +40,6 @@ object Apps {
             .setClassName(info.packageName, info.name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         context.startActivity(intent)
-        return label
+        return Launched(label, info.packageName)
     }
 }
