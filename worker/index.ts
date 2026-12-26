@@ -127,16 +127,35 @@ async function pickReleaseAssets(release: GitHubRelease | null): Promise<Resolve
   };
 }
 
+// GitHub limits anonymous lookups per address, and Cloudflare's addresses are shared, so some are
+// refused. Keep the last good answer for a day and use it then. A 404 is a real answer: the release is gone.
 async function fetchJson<T>(url: string): Promise<T | null> {
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": USER_AGENT,
-    },
-    cf: { cacheTtl: 180, cacheEverything: true },
-  } as RequestInit);
-  if (!response.ok) return null;
-  return (await response.json()) as T;
+  const store = typeof caches === "undefined" ? null : (caches as unknown as { default: Cache }).default;
+  const key = "https://openskydive.live/_github/" + encodeURIComponent(url);
+  let response: Response | null = null;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(4000),
+      // Never cache a refusal: only good answers and missing releases.
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 300, "404": 60, "400-403": 0, "405-599": 0 } },
+    } as RequestInit);
+    if (response.ok) {
+      const text = await response.text();
+      const data = JSON.parse(text) as T;
+      await store?.put(key, new Response(text, { headers: { "Cache-Control": "public, max-age=86400" } })).catch(() => {});
+      return data;
+    }
+  } catch {
+    response = null;
+  }
+  if (response?.status === 404) {
+    await store?.delete(key).catch(() => {});
+    return null;
+  }
+  console.error(JSON.stringify({ event: "github_lookup_failed", status: response?.status ?? 0 }));
+  const saved = await store?.match(key).catch(() => undefined);
+  return saved ? ((await saved.json()) as T) : null;
 }
 
 async function resolveLatestRelease(): Promise<ResolvedRelease> {
@@ -239,11 +258,8 @@ function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
 async function publicBeta() {
   const tag = "test-0.4.0-50593159353";
   try {
-    const res = await fetch(API_BASE + "/releases/tags/" + tag, {
-      headers: {"User-Agent": USER_AGENT}, signal: AbortSignal.timeout(4000)
-    });
-    if (!res.ok) return null;
-    const release: GitHubRelease = await res.json();
+    const release = await fetchJson<GitHubRelease>(API_BASE + "/releases/tags/" + tag);
+    if (!release) return null;
     if (release.tag_name !== tag || release.draft !== false || release.prerelease !== true) return null;
     function pinned(name: string, hash: string) {
       const asset = release.assets?.find(a => a.name === name);
