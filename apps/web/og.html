@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Source for public/og.png. Render at 1200x630 from this folder. After a change, raise ?v= where og.png is used. -->
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Geist;src:url(node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2);font-weight:100 900}
+*{margin:0;box-sizing:border-box}
+body{width:1200px;height:630px;overflow:hidden;position:relative;color:#fff;font-family:Geist;
+  background:linear-gradient(178deg,#173f99 0%,#1b4fb0 40%,#1c69b0 74%,#3f95c4 90%,#a9d2e0 102%)}
+.brand{position:absolute;left:68px;top:54px;display:flex;align-items:center;gap:13px;font-size:30px;font-weight:600;letter-spacing:-.035em}
+.brand img{width:42px}
+h1{position:absolute;left:62px;top:172px;font-size:136px;line-height:.96;font-weight:520;letter-spacing:-.062em}
+p{position:absolute;left:68px;top:468px;width:560px;font-size:30px;line-height:1.32;font-weight:450;letter-spacing:-.018em}
+svg{position:absolute;inset:0}
+</style>
+<svg width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="24"/></filter>
+    <filter id="drop" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0b2a55" flood-opacity=".32"/></filter>
+    <filter id="small" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.8" flood-color="#0b2a55" flood-opacity=".35"/></filter>
+  </defs>
+  <g fill="#fff" filter="url(#soft)">
+    <ellipse cx="1010" cy="612" rx="300" ry="34" opacity=".75"/><ellipse cx="760" cy="640" rx="260" ry="30" opacity=".7"/>
+    <ellipse cx="1150" cy="330" rx="130" ry="15" opacity=".28"/><ellipse cx="700" cy="120" rx="130" ry="11" opacity=".16"/>
+  </g>
+  <g id="chute" transform="rotate(7 930 300)"></g>
+</svg>
+<div class="brand"><img src="public/mark.svg" alt="">OpenSkydive</div>
+<h1>Let go of<br>the mouse.</h1>
+<p>Say what you need. Your AI does the clicking and typing.</p>
+<script>
+// A seven-cell canopy: each cell sits between two rays of the same arc.
+const g=document.getElementById("chute"),cx=930,cy=392,R=292,r=214,n=7,a0=-151,a1=-29,rad=d=>d*Math.PI/180
+const at=(q,d)=>[cx+q*Math.cos(rad(d))*.86,cy+q*Math.sin(rad(d))]
+const cells=["#f2622c","#ff8a4d","#f2622c","#fff4ea","#f2622c","#ff8a4d","#f2622c"]
+let out="",lines="",hook=[930,418]
+for(let i=0;i<=n;i++){const [x,y]=at(r,a0+(a1-a0)*i/n);lines+=`<path d="M${x} ${y}L${hook}" stroke="#fff" stroke-width="2" opacity=".8"/>`}
+for(let i=0;i<n;i++){
+  const s=a0+(a1-a0)*i/n,e=a0+(a1-a0)*(i+1)/n,m=(s+e)/2
+  const A=at(R,s),B=at(R+15,m),C=at(R,e),D=at(r,e),E=at(r+17,m),F=at(r,s)
+  out+=`<path d="M${A}Q${B} ${C}L${D}Q${E} ${F}Z" fill="${cells[i]}" stroke="${cells[i]}" stroke-width="1"/>`
+}
+g.innerHTML=lines+`<g filter="url(#drop)">${out}</g>`+
+  `<g transform="translate(906 408) scale(5.4)" filter="url(#small)"><path d="M3 2 L3 22 L8.2 17.2 L11.6 24.8 L15.2 23.2 L11.9 15.8 L19 15.6 Z" fill="#11161b" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></g>`
+</script>

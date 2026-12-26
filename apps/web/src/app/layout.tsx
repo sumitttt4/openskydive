@@ -20,10 +20,10 @@ export const metadata: Metadata = {
       "Speak or type a Windows task. Run predictable commands locally, preview clicks and keystrokes, and connect ChatGPT, Gemini, or local vision models.",
     images: [
       {
-        url: "/og.png",
+        url: "/og.png?v=2",
         width: 1200,
         height: 630,
-        alt: "OpenSkydive for Windows - Your Windows PC. Your AI. Your voice.",
+        alt: "Let go of the mouse. A mouse cursor coming down on an orange parachute.",
       },
     ],
   },
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     title: "OpenSkydive for Windows - Open-source voice and AI desktop assistant",
     description:
       "Speak or type a Windows task. Run predictable commands locally, preview clicks and keystrokes, and connect ChatGPT, Gemini, or local vision models.",
-    images: ["/og.png"],
+    images: ["/og.png?v=2"],
   },
 };
 

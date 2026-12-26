@@ -15,8 +15,8 @@ export default function Home() {
       <section className="hero">
         <div className="intro">
           <small><i/>Open source for Windows</small>
-          <h1>Your desktop.<br/><em>Your model.</em></h1>
-          <p>Speak or type a Windows task. Run simple commands locally, preview every click, or let your AI work in a window you choose.</p>
+          <h1>Let go of<br/>the mouse.</h1>
+          <p>Say what you need done. OpenSkydive clicks and types for you in your Windows apps, using the AI you choose.</p>
           <div className="links">
             <a className="primary" href={directReady ? installer : "/download"} download={directReady ? (exe?.name || true) : undefined}><Download size={18}/>{directReady ? (beta ? "Download unsigned beta" : "Download for Windows") : "Check Windows availability"}</a>
             {android && <a className="secondaryBtn" href={android.url} download={android.name}><Download size={17}/>Download for Android</a>}
