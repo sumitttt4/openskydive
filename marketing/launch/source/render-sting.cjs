@@ -10,13 +10,13 @@ const [audio,out,flag,times,folder]=process.argv.slice(2),FPS=60
     const page=await browser.newPage();page.on("pageerror",e=>{console.error(e);process.exitCode=1})
     await page.goto(url);await page.evaluate(()=>ready)
     for(let i=j;i<total;i+=jobs){
-      const data=await page.evaluate(t=>{draw(t);return document.getElementById("c").toDataURL("image/jpeg",.96)},list?list[i]:i/FPS)
-      fs.writeFileSync(path.join(dir,String(i).padStart(4,"0")+".jpg"),Buffer.from(data.split(",")[1],"base64"))
+      const data=await page.evaluate(t=>{draw(t);return document.getElementById("c").toDataURL("image/png")},list?list[i]:i/FPS)
+      fs.writeFileSync(path.join(dir,String(i).padStart(4,"0")+".png"),Buffer.from(data.split(",")[1],"base64"))
     }
   }))
   await browser.close()
   if(list)return
-  execFileSync("ffmpeg",["-v","error","-y","-framerate",FPS,"-i",path.join(dir,"%04d.jpg"),"-i",audio,"-map","0:v","-map","1:a","-c:v","libx264","-preset","medium","-crf","17",
-    "-vf","scale=in_color_matrix=bt601:in_range=pc:out_color_matrix=bt709:out_range=tv,format=yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-c:a","copy","-movflags","+faststart",out])
+  execFileSync("ffmpeg",["-v","error","-y","-framerate",FPS,"-i",path.join(dir,"%04d.png"),"-i",audio,"-map","0:v","-map","1:a","-c:v","libx264","-preset","medium","-crf","17",
+    "-vf","scale=out_color_matrix=bt709:out_range=tv:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp,format=yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-c:a","copy","-movflags","+faststart",out])
   fs.rmSync(dir,{recursive:true})
 })()
