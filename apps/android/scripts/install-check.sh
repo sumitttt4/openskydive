@@ -62,6 +62,7 @@ grep -i "Bound services" -A3 "$out/accessibility.txt" | grep -q "OpenSkydive" ||
 for noisy in com.google.android.googlequicksearchbox com.google.android.inputmethod.latin; do
   adb shell pm disable-user --user 0 $noisy >/dev/null 2>&1 || true
 done
+for keyboard in $(adb shell ime list -s | tr -d '\r'); do adb shell ime disable "$keyboard" >/dev/null 2>&1 || true; done
 sleep 3
 send() {
   adb shell am start -W -n "$pkg/live.openskydive.MainActivity" >/dev/null; sleep 2
@@ -74,8 +75,8 @@ send() {
 send "when I say good morning, open Contacts then Settings" routine
 sleep 2; adb exec-out screencap -p >"$out/routine-saved.png"
 send "good morning" run
-sleep 3; adb exec-out screencap -p >"$out/routine-running.png"
-sleep 3
+sleep 1; adb exec-out screencap -p >"$out/routine-running.png"
+sleep 5
 front=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity|ResumedActivity")
 echo "In front after the routine: $front"
 echo "$front" | grep -q "com.android.settings" || { echo "The routine did not open Settings"; exit 1; }

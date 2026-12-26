@@ -281,6 +281,7 @@ class MainActivity : Activity(), Agent.Listener {
                 override fun getView(p: Int, v: View?, g: android.view.ViewGroup) = super.getView(p, v, g).also {
                     ui.style(it as TextView, 16f, Ui.INK, 600)
                     it.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0); it.setPaddingRelative(dp(16), 0, dp(16), 0)
+                    it.layoutParams = android.widget.AbsListView.LayoutParams(MATCH_PARENT, dp(50))
                 }
                 override fun getDropDownView(p: Int, v: View?, g: android.view.ViewGroup) = super.getDropDownView(p, v, g).also { ui.style(it as TextView, 16f, Ui.INK, 500) }
             }
