@@ -1,4 +1,4 @@
-name: Prepare private Windows test draft
+name: Prepare Windows preview draft
 on:
   workflow_dispatch:
     inputs:
@@ -35,7 +35,16 @@ jobs:
           msi="OpenSkydive_${version}_x64_en-US.msi"
           cp "nsis/$exe" "msi/$msi" .
           sha256sum "$exe" "$msi" > SHA256SUMS.txt
+          # These notes are public once a person publishes the draft.
+          {
+            echo "Unsigned preview for Windows 10 and 11 (x64). Windows can't verify the publisher yet, so it may show a warning."
+            echo
+            echo "Choose \`$exe\` for a standard install, or the MSI for managed devices."
+            echo
+            gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$sha" --jq .content | base64 -d |
+              awk -v heading="## $version " 'index($0, "## ") == 1 { on = index($0, heading) == 1; next } on'
+            echo "Built from $sha by https://github.com/$GH_REPO/actions/runs/$RUN_ID"
+          } > notes.md
           gh release create "test-$version-$RUN_ID" --target "$sha" --draft --prerelease --latest=false \
-            --title "OpenSkydive $version · Unsigned Windows test only" \
-            --notes "Private testing only. Choose $exe for standard installation. Use an isolated Windows environment and respect security warnings. Do not publish this draft. Source $sha, CI https://github.com/$GH_REPO/actions/runs/$RUN_ID" \
+            --title "OpenSkydive $version for Windows, unsigned preview" --notes-file notes.md \
             "$exe" "$msi" SHA256SUMS.txt

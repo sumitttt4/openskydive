@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (Windows)
+
+- **Routines.** Say "When I say good morning, open Outlook then Google Calendar". After that, "good morning" runs both. Steps that only open an app or site don't use your AI. Edit routines in Mission Control.
+- **Hey Skydive can stay on.** Turn on "Keep listening" in Voice & hotkey to run what you say without a draft. It is off by default, and speech is recognized on your PC.
+- **Better in browsers.** Switches to a site's tab when it is already open, and reads the visible page text as well as the screenshot.
+- **Private things stay private.** API keys, tokens and card numbers are masked in screen text. Password boxes and visible secrets are blacked out in screenshots. OpenSkydive stops on password managers, banks and payment pages.
+- **Faster turns.** ChatGPT commands run as they arrive, and connections are opened early and reused.
+- **Chat line breaks.** A new line inside a chat message no longer sends it early.
+
 ## 0.4.0 (Windows)
 
 ### Faster and calmer runs
