@@ -21,7 +21,8 @@ To start from anywhere, add the **Speak to OpenSkydive** tile to Quick Settings.
 ## Privacy
 
 During a task, a screenshot and the list of on-screen controls go to the AI you chose.
-Password fields are never read or typed into. Your key stays on the phone.
+Password fields are never read or typed into. API keys, tokens and card numbers
+in readable screen text are masked before anything is sent. A run stops on password managers, banks and payment pages. Your key stays on the phone.
 
 ## Build
 

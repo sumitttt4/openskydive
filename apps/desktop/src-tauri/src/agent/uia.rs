@@ -704,7 +704,7 @@ pub fn format_uia_hints(inspection: &WindowInspection, max_items: usize) -> Stri
     let mut lines = Vec::new();
     lines.push(format!(
         "Active window: \"{}\" ({}){}",
-        inspection.title,
+        crate::agent::privacy::redact(&inspection.title),
         inspection.app_exe,
         if inspection.is_elevated {
             " [ELEVATED / ADMIN - SendInput may be blocked by Windows UIPI]"
@@ -726,7 +726,7 @@ pub fn format_uia_hints(inspection: &WindowInspection, max_items: usize) -> Stri
                 };
                 format!(
                     "[{} \"{}\" @({}, {})]",
-                    e.control_type, label, e.center_norm1000.0, e.center_norm1000.1
+                    e.control_type, crate::agent::privacy::redact(label), e.center_norm1000.0, e.center_norm1000.1
                 )
             })
             .collect();

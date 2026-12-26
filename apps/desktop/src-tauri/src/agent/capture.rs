@@ -76,6 +76,9 @@ pub struct CapturedFrame {
     pub app_exe: String,
     /// Target HWND if scoped to a single window.
     pub target_hwnd: Option<isize>,
+    /// Screen areas blacked out before upload (password boxes, visible secrets).
+    #[serde(default)]
+    pub masked: Vec<ScreenRect>,
 }
 
 impl CapturedFrame {
@@ -664,7 +667,43 @@ fn capture_inner(gate:&mut FrameGate,target_hwnd:Option<isize>,max_edge:u32,jpeg
         window_title,
         app_exe,
         target_hwnd,
+        masked: Vec::new(),
     }))
+}
+
+/// Blacks out `masks` (physical screen rects) in an image that shows `area` of the screen.
+fn paint_masks(image: &mut RgbImage, area: ScreenRect, masks: &[ScreenRect]) -> bool {
+    let sx = image.width() as f64 / area.width.max(1) as f64;
+    let sy = image.height() as f64 / area.height.max(1) as f64;
+    let mut painted = false;
+    for m in masks {
+        let left = (((m.x - area.x) as f64 - 4.0) * sx).floor().max(0.0) as u32;
+        let top = (((m.y - area.y) as f64 - 4.0) * sy).floor().max(0.0) as u32;
+        let right = ((((m.x + m.width - area.x) as f64) + 4.0) * sx).ceil().min(image.width() as f64);
+        let bottom = ((((m.y + m.height - area.y) as f64) + 4.0) * sy).ceil().min(image.height() as f64);
+        if right <= left as f64 || bottom <= top as f64 { continue; }
+        for y in top..bottom as u32 {
+            for x in left..right as u32 {
+                image.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        painted = true;
+    }
+    painted
+}
+
+/// Blacks out password boxes and visible secrets in the screenshot before it is uploaded.
+pub fn mask_frame(frame: &mut CapturedFrame, masks: Vec<ScreenRect>) -> Result<()> {
+    if masks.is_empty() { return Ok(()); }
+    let bytes = BASE64.decode(&frame.jpeg_base64)?;
+    let mut image = image::load_from_memory(&bytes)?.to_rgb8();
+    if paint_masks(&mut image, frame.capture_rect, &masks) {
+        let mut jpeg_buf = Cursor::new(Vec::new());
+        JpegEncoder::new_with_quality(&mut jpeg_buf, 78).encode_image(&image)?;
+        frame.jpeg_base64 = BASE64.encode(jpeg_buf.into_inner());
+    }
+    frame.masked = masks;
+    Ok(())
 }
 
 /// Captures a zoomed-in crop around `(x, y, w, h)` in model coordinates (for `inspect X Y W H`).
@@ -702,6 +741,8 @@ pub fn capture_zoom_crop(
     } else {
         win_impl::capture_rect_rgb(rect, None)?
     };
+    let mut raw = raw;
+    paint_masks(&mut raw, rect, &base_frame.masked);
     let mut jpeg_buf = Cursor::new(Vec::new());
     let mut enc = JpegEncoder::new_with_quality(&mut jpeg_buf, 85);
     enc.encode_image(&raw)?;
@@ -735,9 +776,25 @@ mod tests {
             window_title: "Browser".into(),
             app_exe: "msedge.exe".into(),
             target_hwnd: None,
+            masked: Vec::new(),
         };
 
         frame
+    }
+
+    #[test]
+    fn masks_password_areas_before_upload() {
+        let mut frame = fixture();
+        let image = RgbImage::from_pixel(192, 108, image::Rgb([255, 255, 255]));
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes).encode_image(&image).unwrap();
+        frame.jpeg_base64 = BASE64.encode(bytes);
+        // A box in the middle of the captured monitor (which starts at x = -1920).
+        mask_frame(&mut frame, vec![ScreenRect { x: -1920 + 900, y: 500, width: 200, height: 60 }]).unwrap();
+        let out = image::load_from_memory(&BASE64.decode(&frame.jpeg_base64).unwrap()).unwrap().to_rgb8();
+        assert!(out.get_pixel(100, 53)[0] < 40, "inside the box is black");
+        assert!(out.get_pixel(10, 10)[0] > 200, "the rest is untouched");
+        assert_eq!(frame.masked.len(), 1);
     }
 
     #[test]

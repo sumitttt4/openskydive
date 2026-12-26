@@ -634,31 +634,49 @@ pub async fn catalog(provider: &str, id: &str) -> Result<Vec<Model>> {
     Ok(models(&data, plan))
 }
 
+/// One server-sent event line. `Some(true)` when the response is complete.
+fn parse_event(line: &str, text: &mut String, on_text: &mut (dyn FnMut(&str) + Send)) -> Result<bool> {
+    let Some(raw) = line.strip_prefix("data:") else { return Ok(false) };
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "[DONE]" { return Ok(false); }
+    let event: Value = serde_json::from_str(raw)?;
+    match event["type"].as_str() {
+        Some("response.output_text.delta") => {
+            let delta = event["delta"].as_str().unwrap_or_default();
+            text.push_str(delta);
+            on_text(delta);
+            Ok(false)
+        }
+        Some("response.completed") => {
+            ensure!(!text.trim().is_empty(), "ChatGPT returned no commands.");
+            Ok(true)
+        }
+        Some("response.failed" | "response.incomplete" | "error") => {
+            if raw.contains("subscription_sharing_usage_") {
+                bail!("ChatGPT plan usage unavailable. Open Manage usage in Providers.")
+            }
+            bail!("ChatGPT did not complete this request. Check model and image support.")
+        }
+        _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
 fn parse_response(data: &[u8]) -> Result<String> {
     let mut text = String::new();
     for line in std::str::from_utf8(data)?.lines() {
-        let Some(raw) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let event: Value = serde_json::from_str(raw.trim())?;
-        match event["type"].as_str() {
-            Some("response.output_text.delta") => {
-                text.push_str(event["delta"].as_str().unwrap_or_default())
-            }
-            Some("response.completed") => {
-                ensure!(!text.trim().is_empty(), "ChatGPT returned no commands.");
-                return Ok(text);
-            }
-            Some("response.failed" | "response.incomplete" | "error") => {
-                if raw.contains("subscription_sharing_usage_") {
-                    bail!("ChatGPT plan usage unavailable. Open Manage usage in Providers.")
-                }
-                bail!("ChatGPT did not complete this request. Check model and image support.")
-            }
-            _ => {}
-        }
+        if parse_event(line, &mut text, &mut |_| {})? { return Ok(text); }
     }
-    bail!("ChatGPT response interrupted. No actions dispatched.")
+    bail!("ChatGPT response interrupted.")
+}
+
+static PLAN_HTTP: once_cell::sync::OnceCell<Client> = once_cell::sync::OnceCell::new();
+
+/// Opens the connection to ChatGPT ahead of the first plan, so the TLS handshake is not on the critical path.
+pub async fn warm() {
+    if let Ok(http) = PLAN_HTTP.get_or_try_init(|| client(90)) {
+        let _ = http.head(API).timeout(Duration::from_secs(5)).send().await;
+    }
 }
 
 pub async fn plan(
@@ -668,6 +686,7 @@ pub async fn plan(
     context: &str,
     jpeg: &str,
     crop: Option<&str>,
+    on_text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<String> {
     let access = credential(id, "chatgpt").await?;
     let mut content = vec![json!({"type":"input_text","text":context})];
@@ -676,8 +695,7 @@ pub async fn plan(
             json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{src}")}),
         );
     }
-    static HTTP: once_cell::sync::OnceCell<Client> = once_cell::sync::OnceCell::new();
-    let res = HTTP.get_or_try_init(||client(90))?
+    let res = PLAN_HTTP.get_or_try_init(||client(90))?
         .post(format!("{API}/responses"))
         .bearer_auth(access)
         .json(
@@ -695,19 +713,39 @@ pub async fn plan(
             res.status()
         ),
     }
+    // Text is passed on as it streams, so each command line can run as soon as it is complete.
     let mut buf = Vec::new();
+    let mut text = String::new();
+    let mut total = 0usize;
     let mut stream = res.bytes_stream();
     while let Some(result) = stream.next().await {
         let bytes = result?;
-        ensure!(buf.len() + bytes.len() < 4_194_304, "Response too large");
+        total += bytes.len();
+        ensure!(total < 4_194_304, "Response too large");
         buf.extend_from_slice(&bytes);
+        while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=pos).collect();
+            if parse_event(std::str::from_utf8(&line)?.trim_end(), &mut text, on_text)? { return Ok(text); }
+        }
     }
-    parse_response(&buf)
+    bail!("ChatGPT response interrupted.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chatgpt_text_streams_before_completion() {
+        let mut text = String::new();
+        let mut seen = Vec::new();
+        let mut push = |d: &str| seen.push(d.to_string());
+        assert!(!parse_event(r#"data: {"type":"response.output_text.delta","delta":"click 1 2\n"}"#, &mut text, &mut push).unwrap());
+        assert!(!parse_event(r#"data: {"type":"response.output_text.delta","delta":"done \"ok\""}"#, &mut text, &mut push).unwrap());
+        assert!(parse_event(r#"data: {"type":"response.completed"}"#, &mut text, &mut push).unwrap());
+        assert_eq!(seen, vec!["click 1 2\n", "done \"ok\""]);
+        assert!(parse_event(r#"data: {"type":"error","code":"x"}"#, &mut text, &mut |_| {}).is_err());
+    }
     #[test]
     fn browser_preserves_authorization_query() {
         let url = "https://auth.openai.com/api/accounts/authorize?state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A4567&scope=openid+email";

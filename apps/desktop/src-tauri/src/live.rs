@@ -178,7 +178,7 @@ pub async fn live_frame(app:AppHandle,id:String) -> Result<Option<String>,String
         s.gate=Some(gate);
         if !s.share || s.check(&id,&state).is_err() {return Ok(None);}
         let Some(f)=result.map_err(|e|e.to_string())? else {return Ok(None)};
-        if f.app_exe != s.exe {return Ok(None);}
+        if f.app_exe != s.exe || agent::privacy::is_private_window(&f.app_exe,&f.window_title) {return Ok(None);}
         Ok((f.change_score > 0.0001).then_some(f.jpeg_base64))
     }).await.map_err(|e|e.to_string())?
 }

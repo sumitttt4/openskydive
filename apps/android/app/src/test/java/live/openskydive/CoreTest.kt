@@ -200,3 +200,29 @@ class SignInTest {
         assertEquals(listOf("gpt-5" to "GPT-5"), SignIn.planModels(json))
     }
 }
+
+class PrivacyTest {
+    @Test fun masksKeysTokensAndCards() {
+        assertEquals("key: [hidden secret]", Privacy.redact("key: sk-proj-" + "a".repeat(24)))
+        assertEquals("token [hidden secret]", Privacy.redact("token ghp_abcdefghijklmnopqrstuvwxyz12"))
+        assertEquals("card [hidden card] exp", Privacy.redact("card 4111 1111 1111 1111 exp"))
+        assertEquals("SSN [hidden secret]", Privacy.redact("SSN 123-45-6789"))
+        assertTrue(Privacy.holdsSecret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"))
+    }
+
+    @Test fun leavesOrdinaryTextAlone() {
+        for (t in listOf("task-management-overview", "Order 1234567890123 shipped", "Call +1 415 555 0100",
+            "Inbox (12) - Gmail", "Total 4,250.00 INR")) assertEquals(t, Privacy.redact(t))
+    }
+
+    @Test fun spotsPrivateScreens() {
+        assertTrue(Privacy.isPrivate("com.x8bit.bitwarden"))
+        assertTrue(Privacy.isPrivate("com.phonepe.app"))
+        assertTrue(Privacy.isPrivate("com.someone.mybank"))
+        assertTrue(Privacy.isPrivate("com.android.chrome", "www.paypal.com/signin"))
+        assertTrue(Privacy.isPrivate("com.android.chrome", "netbanking.hdfcbank.com"))
+        assertFalse(Privacy.isPrivate("com.android.chrome", "youtube.com"))
+        assertFalse(Privacy.isPrivate("com.android.chrome"))
+        assertFalse(Privacy.isPrivate("com.whatsapp"))
+    }
+}
