@@ -88,3 +88,32 @@ test("Android download needs a published release whose checksum matches",async t
   list=[make("0.10.0")];sum="b".repeat(64)+"  OpenSkydive-0.10.0.apk";
   assert.equal(await read(),null);
 });
+
+test("a refused GitHub lookup keeps the last good answer, a removed release does not",async t=>{
+  const tag="test-0.4.0-50593159353",saved=new Map();
+  globalThis.caches={default:{
+    put:async(k,r)=>void saved.set(k,await r.text()),
+    match:async k=>saved.has(k)?new Response(saved.get(k)):undefined,
+    delete:async k=>saved.delete(k)
+  }};
+  t.after(()=>{delete globalThis.caches});
+  const prefix="https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/";
+  const assets=[
+    ["OpenSkydive_0.4.0_x64-setup.exe","22a018e27acd29569c0daf22742d2bf688730cdb1fe08ecb6ddb4518e8218c9b"],
+    ["OpenSkydive_0.4.0_x64_en-US.msi","23c2f83fb435172afc0e38f2b07c745dee5e5da9cf1483ff5f7fd334fa9ef749"],
+    ["SHA256SUMS.txt","d9f6dae1e234e4fb0f95f00377f893f4081e92a806c553597ea5d6d8d8684a88"]
+  ].map(([name,digest])=>({name,digest:"sha256:"+digest,state:"uploaded",size:42,browser_download_url:prefix+name}));
+  let status=200;
+  t.mock.method(console,"error",()=>{});
+  t.mock.method(globalThis,"fetch",async url=>{
+    if(!url.endsWith("/tags/"+tag))return new Response("",{status:404});
+    if(status===0)throw Error("offline");
+    return status===200?Response.json({tag_name:tag,prerelease:true,draft:false,assets}):new Response("{}",{status});
+  });
+  const beta=async()=>(await (await worker.fetch(new Request("https://openskydive.live/api/release"),{})).json()).beta;
+  status=403;assert.equal(await beta(),null);
+  status=200;assert.equal((await beta()).exe.name,assets[0].name);
+  for(status of [403,429,500,0])assert.equal((await beta())?.exe.name,assets[0].name);
+  status=404;assert.equal(await beta(),null);
+  status=403;assert.equal(await beta(),null);
+});
