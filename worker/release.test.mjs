@@ -141,6 +141,19 @@ test("only the newest published and verified Windows preview is offered",async t
   const live=await beta();
   assert.equal(live.version,"0.6.0 Preview");
   assert.deepEqual([live.exe.url,live.msi.url,live.checksumsUrl],current.assets.map(a=>a.browser_download_url));
+  const latest=make("0.6.2","52122164073",
+    "11056e66618e8c76a2ec242a99851a62ed3700047885a593f4868b72ad50279a",
+    "ef537327fc13916f66ac386cf9c24f0d8e80ab7ebabc5567a255ec45807ec1f6",
+    "2b8c24725fe851f9b43ac5e223cf02ff1f35e69b49cedc64a2c5874237a76b27");
+  releases=[old,current,next({draft:true}),latest];
+  const preview=await beta();
+  assert.equal(preview.version,"0.6.2 Preview");
+  assert.deepEqual([preview.exe.url,preview.msi.url,preview.checksumsUrl],latest.assets.map(a=>a.browser_download_url));
+  for(const change of [{draft:true},{prerelease:false},{assets:latest.assets.slice(0,2)},
+    ...latest.assets.map(file=>({assets:latest.assets.map(a=>a===file?{...a,digest:"sha256:"+hash}:a)}))]){
+    releases=[old,current,next({draft:true}),{...latest,...change}];
+    assert.equal((await beta()).version,"0.6.0 Preview");
+  }
   releases=[old,current,next()];
   const shown=await beta();
   assert.equal(shown.version,"0.6.1 Preview");
