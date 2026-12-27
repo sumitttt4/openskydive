@@ -372,18 +372,56 @@ pub async fn live_offer(key:String,model:String,style:String,sdp:String) -> Resu
 }
 
 #[tauri::command]
-pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:String)->Result<String,String>{
+pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:String,preview:Option<bool>)->Result<String,String>{
     if window.label()!="main" {return Err("Dashboard only".into());}
     let state=app.state::<AppState>();
     let settings=state.storage.get_settings().map_err(|e|e.to_string())?;
     // The user's own phrase comes first: never compete with it for the processor.
     if settings.byok.enabled || state.is_listening.load(SeqCst) || state.finishing_voice.load(SeqCst) ||
-        state.agent_runtime.running.load(SeqCst) || app.state::<Live>().0.lock().unwrap().is_some(){
-        return Err("Standby requires idle local speech".into());
+        (state.agent_runtime.running.load(SeqCst) && !settings.wake_word) || app.state::<Live>().0.lock().unwrap().is_some(){
+        return Err("Standby needs local speech and an available microphone".into());
     }
     let samples=decode_audio(&pcm)?;
     let lang = if settings.language.trim().is_empty() { "en" } else { settings.language.as_str() };
     let (engine,backup)=crate::voice_engines(&state,&settings,lang);
+    if preview.unwrap_or(false) {
+        // Best effort only. Never load a second model or run a fallback for a partial.
+        if !settings.wake_word || !engine.is_loaded() || is_slow(engine.id()) {
+            return Ok(String::new());
+        }
+        return engine.transcribe(&samples,lang).await.map(|out| out.text).map_err(|e| e.to_string());
+    }
     let out=crate::hear(engine.as_ref(),backup.as_deref(),None,&samples,lang).await.map_err(|e|e.to_string())?;
     Ok(out.text)
+}
+
+// A partial phrase may only open a known, unprotected app in Drive.
+// Use the same parser and launch checks as the shortcut, never the planner.
+#[tauri::command]
+pub async fn standby_open(window: tauri::WebviewWindow, app: AppHandle, text: String) -> Result<bool, String> {
+    if window.label() != "main" { return Err("Dashboard only".into()); }
+    let state = app.state::<AppState>();
+    let settings = state.storage.get_settings().map_err(|e| e.to_string())?;
+    let busy = || state.agent_runtime.running.load(SeqCst) || state.is_listening.load(SeqCst)
+        || state.finishing_voice.load(SeqCst) || app.state::<Live>().0.lock().unwrap().is_some();
+    if !settings.wake_word || settings.byok.enabled || settings.agent.mode != AgentMode::Drive || busy() {
+        return Ok(false);
+    }
+    let sensitive = &settings.agent.sensitive_apps;
+    let agent::router::EarlyOpen::Open(plan @ agent::router::RoutedPlan::ApplicationLaunch { .. }) =
+        agent::router::early_open(&text, sensitive) else { return Ok(false) };
+    Ok(matches!(tokio::time::timeout(std::time::Duration::from_secs(3),
+        agent::loop_runner::open_plan(&plan, sensitive, &busy)).await, Ok(Ok(_))))
+}
+
+#[tauri::command]
+pub fn standby_change(window: tauri::WebviewWindow, app: AppHandle, run_id: String, text: String) -> Result<bool, String> {
+    if window.label() != "main" { return Err("Dashboard only".into()); }
+    let state = app.state::<AppState>();
+    let settings = state.storage.get_settings().map_err(|e| e.to_string())?;
+    if !settings.wake_word || settings.byok.enabled || state.is_listening.load(SeqCst)
+        || state.finishing_voice.load(SeqCst) || app.state::<Live>().0.lock().unwrap().is_some() {
+        return Ok(false);
+    }
+    Ok(state.agent_runtime.standby_change(&run_id, &text))
 }

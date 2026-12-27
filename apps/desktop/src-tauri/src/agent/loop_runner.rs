@@ -218,6 +218,23 @@ impl AgentRuntime {
         }
     }
 
+    // Bind the recognition to the task that owned the mic when the phrase began.
+    // A voice correction cannot approve a prompt or resume a paused task.
+    pub fn standby_change(&self, run: &str, text: &str) -> bool {
+        let Ok(active) = self.active_run_id.lock() else { return false };
+        if active.as_deref() != Some(run) || !self.running.load(Ordering::SeqCst) || self.cancelled() {
+            return false;
+        }
+        if crate::is_stop_command(text) {
+            self.stop_active();
+            return true;
+        }
+        let words = text.trim().to_lowercase();
+        let change = ["instead", "actually", "change", "make it", "also"].iter().any(|prefix|
+            words.strip_prefix(*prefix).is_some_and(|rest| rest.starts_with([' ', ',']) && !rest.trim_matches([' ', ',']).is_empty()));
+        change && !self.killswitch.is_user_interrupted() && self.takes_changes() && self.change_task(text)
+    }
+
     /// A change is waiting, or the user is saying one right now.
     fn has_change(&self) -> bool {
         self.changes.lock().is_ok_and(|c| c.as_ref().is_some_and(|l| !l.is_empty() || self.killswitch.is_held_for_voice()))
@@ -283,7 +300,7 @@ async fn settle(runtime: &AgentRuntime, target: Option<isize>, limit_ms: u64) {
     let started = std::time::Instant::now();
     let mut gate = FrameGate::new();
     tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-    while (started.elapsed().as_millis() as u64) < limit_ms && !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() {
+    while (started.elapsed().as_millis() as u64) < limit_ms && !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() && !runtime.has_change() {
         match capture_frame(&mut gate, target, 320, 40) {
             Ok(f) if f.change_score < 0.003 => return,
             Ok(_) => {}
@@ -297,7 +314,7 @@ async fn settle(runtime: &AgentRuntime, target: Option<isize>, limit_ms: u64) {
 async fn wait_for_text(runtime: &AgentRuntime, target: Option<isize>, frame: &crate::agent::capture::CapturedFrame, text: &str, gone: bool, ms: u64) -> String {
     let started = std::time::Instant::now();
     loop {
-        if runtime.cancelled() || runtime.killswitch.is_user_interrupted() {
+        if runtime.cancelled() || runtime.killswitch.is_user_interrupted() || runtime.has_change() {
             return format!("Waiting for \"{text}\" was interrupted.");
         }
         if crate::agent::uia::shows_text(&inspect_window(target, frame), text) != gone {
@@ -952,7 +969,7 @@ async fn run_loop(
         if !changes.is_empty() {
             let change = changes.join(" ");
             goal = changed_goal(&goal, &change);
-            asked = change.clone();
+            asked.clear(); // A changed goal needs fresh approval for risky actions.
             said_approval_used = false;
             last_dispatch = None;
             follow_up_window = None;
@@ -1219,7 +1236,7 @@ async fn run_loop(
         let mut last_chunk = std::time::Instant::now();
 
         loop {
-            if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
+            if !dry_run && (runtime.killswitch.is_user_interrupted() || runtime.has_change()) && !runtime.cancelled() {
                 // A partial plan may contain notes or speech without any desktop input.
                 // Keep the turn budget only if there is no input to verify.
                 if !verify_next { turn -= 1; }
@@ -1232,6 +1249,11 @@ async fn run_loop(
                     let budget = if first_response.is_some() { 20 } else { 45 };
                     if last_chunk.elapsed().as_secs() < budget { continue; }
                     stream_handle.abort();
+                    if can_retry(true, commands_this_turn, retries, turn, max_turns) && retries == 0 {
+                        retries += 1;
+                        feedback.push("Timed out before any action. Continue from this fresh screen.".into());
+                        continue 'turns;
+                    }
                     final_status = "error".into();
                     final_summary = if verify_next {
                         "The model stopped responding after input. Check the window before retrying."
@@ -1272,6 +1294,10 @@ async fn run_loop(
                     break;
                 }
 
+                if runtime.has_change() {
+                    stream_handle.abort();
+                    continue 'turns;
+                }
                 match item {
                     ParsedLine::Prose(_) => continue,
                     ParsedLine::Rejected { raw, reason } => {
@@ -1565,7 +1591,7 @@ async fn run_loop(
                             }
                         }
                         // The user spoke or took over just now: look again instead of ending the run.
-                        if !dry_run && !runtime.cancelled() && runtime.killswitch.is_user_interrupted() {
+                        if !dry_run && !runtime.cancelled() && (runtime.killswitch.is_user_interrupted() || runtime.has_change()) {
                             stream_handle.abort();
                             if !verify_next { turn -= 1; }
                             continue 'turns;
@@ -1649,7 +1675,12 @@ async fn run_loop(
                             }
                             Err(e) => {
                                 final_status = "error".into();
-                                final_summary = format!("Step {step_index} failed. Check the app before retrying. {}", sanitize_provider_error(&e.to_string()));
+                                let reason = sanitize_provider_error(&e.to_string());
+                                final_summary = if matches!(&cmd, AgentCommand::TypeText { .. }) {
+                                    format!("Step {step_index} · Typing stopped. {reason}")
+                                } else {
+                                    format!("Step {step_index} failed. Check the app before retrying. {reason}")
+                                };
                                 feedback.push(format!("Execution error on '{raw}': {e}"));
                                 let _ = app.emit(
                                     "agent://step",
@@ -1690,7 +1721,7 @@ async fn run_loop(
                             if is_screen_changing_boundary(&cmd) || commands_this_turn >= 3 {
                                 // The plan may name what to wait for next. Nothing else from it runs.
                                 if items.is_empty() {
-                                    if let Ok(Some(more)) = tokio::time::timeout(std::time::Duration::from_millis(250), rx.recv()).await {
+                                    if let Ok(Some(more)) = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
                                         items.extend(parser.push_chunk(&more));
                                     }
                                 }
@@ -1766,8 +1797,9 @@ async fn run_loop(
             }
         }
 
-        // Small settle time for Windows UI animations before next screenshot.
-        tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+        if verify_next {
+            settle(&runtime, target_hwnd, 320).await;
+        }
     }
 
     runtime.accept_changes(false);
@@ -2002,6 +2034,24 @@ mod change_tests {
         assert!(rt.take_changes().is_empty());
         rt.accept_changes(false);
         assert!(!rt.change_task("too late"));
+    }
+
+    #[test]
+    fn standby_only_changes_the_same_active_unpaused_task() {
+        let rt = AgentRuntime::new();
+        rt.running.store(true, Ordering::SeqCst);
+        *rt.active_run_id.lock().unwrap() = Some("new".into());
+        rt.accept_changes(true);
+        assert!(!rt.standby_change("old", "stop"));
+        assert!(!rt.standby_change("new", "approve"));
+        assert!(!rt.standby_change("new", "instead"));
+        assert!(rt.standby_change("new", "Instead, use blue"));
+        assert_eq!(rt.take_changes(), vec!["Instead, use blue"]);
+        let (tx, _rx) = oneshot::channel();
+        rt.open_confirm("new", 1, tx);
+        assert!(!rt.standby_change("new", "actually click confirm"));
+        assert!(rt.standby_change("new", "stop task"));
+        assert!(rt.cancelled());
     }
 
     #[test]

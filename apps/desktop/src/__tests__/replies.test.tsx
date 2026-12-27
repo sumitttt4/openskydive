@@ -43,3 +43,13 @@ it("reads with the natural voice chosen on the Voice page, even when WebView has
   expect(invoke.mock.calls[0]?.slice(0,2)).toEqual(["speak_local_reply",{text:"Posted",voice:"voice-en-us-amy"}])
   unmount()
 })
+
+it("unblocks listening when speech synthesis fails",()=>{
+  const speak=vi.fn()
+  vi.stubGlobal("speechSynthesis",{speak,cancel:vi.fn(),getVoices:()=>[{localService:true,lang:"en-US"}],addEventListener:vi.fn(),removeEventListener:vi.fn()})
+  vi.stubGlobal("SpeechSynthesisUtterance",class {})
+  const {result}=renderHook(()=>useReplies({runId:"error",phase:"completed",message:"Hello"} as AgentStatusEvent,false,true))
+  expect(result.current.talking).toBe(true)
+  act(()=>speak.mock.calls[0][0].onerror({error:"audio-busy"}))
+  expect(result.current.talking).toBe(false)
+})

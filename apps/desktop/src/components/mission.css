@@ -1,0 +1,63 @@
+/* Mission Control uses the desktop theme in both color schemes. */
+.osDesktop .deskWindow main .mission {gap:14px;max-width:920px}
+.mission kbd {padding:2px 6px;margin-inline:2px;background:var(--color-surface);border:1px solid var(--color-line-strong);border-radius:5px;color:var(--color-ink-soft);font-size:12px}
+.osDesktop .mission .scopeNote,.osDesktop .mission .taskHelp {font-size:12px}
+.scopeNote svg {flex:none}
+.osDesktop .mission .taskHelp {margin-top:-5px}
+.osDesktop .deskWindow main .mission .taskComposer {border-radius:16px;padding:16px 18px 12px;box-shadow:0 3px 12px #00000008}
+.osDesktop .deskWindow main .mission .taskComposer:has(.taskLine input:focus-visible),
+.osDesktop .deskWindow main .mission .taskComposer[data-recording=true] {
+  border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 10%,transparent)
+}
+.osDesktop .deskWindow main .mission .taskLine input[type=text] {outline:none;font:500 17px/1.5 var(--font-sans);padding-inline:0;letter-spacing:-.015em}
+.voiceStrip,.voiceStrip span,.voiceStrip button,.standbyState,.timelineTitle,.stepState,.speechWait {display:flex;align-items:center;gap:7px}
+.voiceStrip {justify-content:space-between;flex-wrap:wrap;color:var(--color-muted);font-size:12px}
+.voiceStrip span {font-weight:560;color:var(--color-ink-soft)}
+.voiceStrip span svg,.timelineTitle svg,.osDesktop .micMeter span {color:var(--brand)}
+.voiceStrip button:hover:enabled {color:var(--color-ink)}
+.taskLine button {white-space:nowrap}
+.osDesktop .taskLine .cancelClip {color:var(--color-muted);padding-inline:6px}
+.osDesktop .taskLine .cancelClip:hover {color:var(--color-ink)}
+.osDesktop .mission .micMeter {gap:14px;font-size:14px}
+.micMeter time {color:var(--color-muted);font-size:12px}
+.micMeter span i {transition:height .06s linear}
+.speechWait {flex:1;min-height:44px;color:var(--color-muted)}
+.speechWait i,.standbyState i {width:7px;height:7px;border-radius:50%;background:var(--color-faint)}
+.speechWait i,.standbyPanel[data-active=true] .standbyState i {background:var(--brand);box-shadow:0 0 0 4px var(--brand-soft)}
+.draftPreview {max-height:6em;overflow:auto;user-select:text;white-space:pre-wrap;font-size:15px}
+.osDesktop .standbyPanel {padding:12px;border:1px solid var(--color-line);background:var(--color-canvas);border-radius:12px}
+.standbyState {color:var(--color-muted);font-size:12px;font-weight:500}
+.osDesktop .standbyPanel .osLink {font-size:12px;white-space:normal;line-height:1.4;padding:6px;overflow-wrap:anywhere}
+.osDesktop .standbyPanel .osLink[aria-pressed=true] {background:var(--brand-soft);border-color:transparent;color:var(--color-ink)}
+.osDesktop .mission .taskExtras summary {color:var(--color-muted);font-weight:500;font-size:12px}
+.osDesktop .mission .runPanels .timelineCard {padding:16px 18px 4px;min-height:0}
+.emptyTimeline {padding:0 0 14px;color:var(--color-muted)}
+.timelineCard .replyBody {user-select:text}
+.timelineCard[data-phase=error] .replyBody {background:var(--color-danger-bg);color:var(--color-danger);font-size:13px}
+.actionSteps {max-height:330px;overflow:auto;scrollbar-width:thin;overflow-anchor:none}
+.osDesktop .actionSteps details {border:0;border-top:1px solid var(--color-line);padding:0;border-radius:0;background:none}
+.osDesktop .actionSteps summary {display:grid;grid-template-columns:24px minmax(0,1fr) auto 18px;align-items:center;gap:10px;padding:11px 3px;cursor:pointer;font-size:13px;font-weight:500;list-style:none;text-wrap:wrap}
+.actionSteps summary:focus-visible {outline-offset:-2px}
+.actionSteps summary:hover {background:var(--color-subtle)}
+.actionSteps summary>svg {color:var(--color-muted)}
+.actionSteps details[open] summary>svg {transform:rotate(180deg)}
+.stepIndex,.stepState,.stepInfo {color:var(--color-muted);font-size:12px;font-variant-numeric:tabular-nums}
+.stepLabel {overflow-wrap:anywhere}
+[data-result=executed] .stepState svg {color:var(--color-success)}
+:is([data-result=error],[data-result=denied]) .stepState {color:var(--color-danger)}
+.stepInfo {display:grid;gap:5px;padding:0 8px 12px 37px;user-select:text;overflow-wrap:anywhere}
+@media(max-width:1120px){
+  .quickTasks {width:100%}
+  .mission .composerActions .modeMenu {margin-left:0}
+}
+@media(max-width:900px){
+  .mission .taskLine {flex-wrap:wrap}
+  .osDesktop .mission .taskLine :is(.micMeter,.speechWait) {flex-basis:100%}
+  .mission .taskLine button:last-child {margin-left:auto}
+  .mission .taskLine .cancelClip {margin-left:auto}
+  .mission .taskLine .cancelClip+button {margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){.micMeter span i {transition:none}}
+.wakeSwitch {display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:550;font-size:13px}
+.wakeSwitch small,.standbyPanel small,.standbyPanel p {display:block;font-size:11px;line-height:1.4;color:var(--color-muted);font-weight:400;overflow-wrap:anywhere}
+.standbyPanel p {font-size:12px;margin:5px 0;color:var(--color-ink-soft)}

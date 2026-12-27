@@ -1,5 +1,5 @@
 import {openMic} from "../microphone"
-import {useEffect,useRef,useState} from "react"
+import {useEffect,useLayoutEffect,useRef,useState} from "react"
 import {invoke} from "@tauri-apps/api/core"
 import {listenEvent,isTauriRuntime} from "../tauriApi"
 import {SpeechGate,pcm64} from "../live"
@@ -10,52 +10,102 @@ export const wakeDraft=(text:string)=>afterWake(text)
 // The name comes first, so three seconds are enough to know whether speech is for us.
 // Checking only that keeps background talk from using the processor.
 const NAME_SAMPLES=3*16000
-// After a task, the next one needs no name for this long.
-const FOLLOW_UP_MS=15000
-const FAREWELL=/^(no|nope|nothing|no thanks?|thanks?|thank you|that's all|that is all|that's it|i'm done|bye|goodbye|okay|ok)[.!,\s]*(thanks?|thank you)?[.!\s]*$/i
+interface StandbyProps {
+  available:boolean
+  keepOn?:boolean
+  name?:string
+  onHalt?:()=>void
+  activeRun?:string
+  muted?:string
+  drive?:boolean
+  device?:string
+  draft:(task:string)=>void
+  onActive?:(active:boolean)=>void
+  onPartial?:(text:string)=>void
+}
 
-// Speech is only transcribed on this PC here. keepOn stays on and starts again after each task.
-export function Standby({available,draft,device="default",onActive,keepOn=false,followUp=""}:{available:boolean,/** The voice task that just ended. */followUp?:string,keepOn?:boolean,draft:(s:string)=>void,device?:string,onActive?:(value:boolean)=>void}){
+// One local capture stream spans idle time, commands, task execution and replies.
+export function Standby({available,draft,device="default",onActive,onPartial,keepOn=false,
+  name=wakeName(),onHalt,activeRun="",muted="",drive=false}:StandbyProps){
+  const context=useRef({activeRun,muted,drive})
+  const reset=useRef<(()=>void)|null>(null)
+  useLayoutEffect(()=>{
+    context.current={activeRun,muted,drive}
+    reset.current?.()
+  },[activeRun,muted,name,drive])
   const [on,setOn]=useState(false)
   const [hint,setHint]=useState("")
   const session=useRef<(()=>void)|null>(null)
   // Set when the user or an error stopped it, so keepOn does not switch the mic back on.
   const halted=useRef(false)
-  const answered=useRef(followUp)
+  const [retry,setRetry]=useState(0)
   const failures=useRef(0)
-  const latest=useRef(draft)
-  latest.current=draft
+  const latest=useRef({draft,onPartial,onHalt,keepOn})
+  latest.current={draft,onPartial,onHalt,keepOn}
+  function halt(){
+    halted.current=true
+    clearTimeout(restart.current)
+    session.current?.()
+    setRetry(0);setHint("")
+    if(latest.current.keepOn)latest.current.onHalt?.()
+  }
+  const restart=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   useEffect(()=>{
-    const end=()=>{halted.current=true;session.current?.()}
-    const off=listenEvent<null>("standby://stop",end)
+    const end=()=>{
+      halted.current=true
+      clearTimeout(restart.current)
+      session.current?.()
+    }
+    const off=listenEvent<null>("standby://stop",halt)
+    const hidden=listenEvent<null>("standby://hidden",()=>{
+      if(!latest.current.keepOn)end()
+    })
     window.addEventListener("pagehide",end)
-    return ()=>{window.removeEventListener("pagehide",end);end();void off.then(fn=>fn()).catch(()=>{})}
+    return ()=>{
+      window.removeEventListener("pagehide",end)
+      session.current?.()
+      for(const sub of [off,hidden])void sub.then(fn=>fn()).catch(()=>{})
+    }
   },[device])
-  useEffect(()=>{if(!available)session.current?.()},[available])
-  useEffect(()=>{halted.current=false;if(!keepOn)session.current?.()},[keepOn])
+  useLayoutEffect(()=>{if(!available)session.current?.()},[available])
+  useLayoutEffect(()=>{halted.current=false;session.current?.();setRetry(0);setHint("")},[keepOn])
   useEffect(()=>{
     if(!keepOn||!available||on||halted.current)return
-    const wait=setTimeout(()=>void start(),800)
-    return ()=>clearTimeout(wait)
+    restart.current=setTimeout(()=>{
+      if(!halted.current)void start()
+    },failures.current ? Math.min(30000,1000*2**Math.min(5,failures.current-1)) : 200)
+    return ()=>clearTimeout(restart.current)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[keepOn,available,on])
+  },[keepOn,available,on,device,retry])
   async function start(){
-    if(!available||session.current||!isTauriRuntime())return
-    const next=keepOn&&!!followUp&&answered.current!==followUp
-    answered.current=followUp
+    if(!available||session.current)return
+    if(!isTauriRuntime()){setHint("Open the Windows app to use standby.");return}
+    let epoch=0
     let mic:MediaStream|undefined,node:AudioWorkletNode|undefined,ctx:AudioContext|undefined
-    let closed=false,working=false,awake=next,received=false
+    let closed=false,working=false,awake=false,lastFrame=0
     let followup:ReturnType<typeof setTimeout>|undefined
+    let unlock:(()=>void)|undefined
     let watchdog:ReturnType<typeof setTimeout>|undefined
     let transcriptionTimer:ReturnType<typeof setTimeout>|undefined
     let pending:Float32Array|undefined
-    const gate=new SpeechGate(25)
+    // Allow a short pause inside a command. At 20 ms per frame this
+    // leaves 440 ms of trailing silence for the local recognizer.
+    const gate=new SpeechGate(22)
     const until=keepOn?Infinity:Date.now()+15*60000
-    const end=(message="",halt=!!message)=>{
+    const end=(message="")=>{
       if(closed)return
       closed=true
-      // Kept on, one failure is no reason to stop listening for good. Several in a row are.
-      if(halt&&(!keepOn||!message||++failures.current>=3))halted.current=true
+      reset.current=null
+      latest.current.onPartial?.("")
+      // Recover from device changes, sleep and temporary recognizer failures.
+      // Permission denial and explicit stops always require user action.
+      if(keepOn&&message&&!halted.current){
+        ++failures.current
+        setRetry(n=>n+1)
+        message+=" Retrying…"
+      }
+      unlock?.()
+      if(ctx)ctx.onstatechange=null
       clearTimeout(transcriptionTimer);clearTimeout(timer);clearTimeout(followup);clearTimeout(watchdog)
       pending=undefined
       mic?.getTracks().forEach(track=>track.stop())
@@ -66,7 +116,8 @@ export function Standby({available,draft,device="default",onActive,keepOn=false,
     }
     const timer=keepOn?undefined:setTimeout(()=>end("Standby ended after 15 minutes."),15*60000)
     session.current=end
-    setOn(true);onActive?.(true);setHint("Starting local mic…")
+    setRetry(0);setOn(true);onActive?.(true);setHint("Starting local mic…")
+    watchdog=setTimeout(()=>end("Microphone startup timed out. Check permission in Voice & Hotkey."),12000)
     const waitForTask=(ms:number)=>{
       clearTimeout(followup)
       followup=setTimeout(()=>{
@@ -74,34 +125,91 @@ export function Standby({available,draft,device="default",onActive,keepOn=false,
         awake=false;setHint(keepOn?`Listening for “Hey ${wakeName()}”`:`Listening for “Hey ${wakeName()}” again.`)
       },ms)
     }
-    async function recognize(samples:Float32Array){
+    const idle=()=>context.current.activeRun
+      ? "Working · Say “Hey "+wakeName()+", stop task” or “Hey "+wakeName()+", instead…”"
+      : "Listening for “Hey "+wakeName()+"”"
+    let previewing=false,probed=0,matched=false
+    let opening:Promise<boolean>|undefined
+    const clearPreview=()=>{
+      probed=0;matched=false;opening=undefined;latest.current.onPartial?.("")
+    }
+    // One bounded, best-effort decode at a time. A preview can never submit a task.
+    async function preview(){
+      const frames=gate.frames
+      if(previewing||working||gate.quiet||gate.voiced<35||frames.length-probed<30||
+        frames.length>(matched||awake?350:150))return
+      previewing=true
+      probed=frames.length
+      const pcm=new Float32Array(frames.length*320)
+      frames.forEach((frame,i)=>pcm.set(frame,320*i))
+      try{
+        const said=await invoke<string>("standby_transcribe",{pcm:pcm64(pcm),preview:true})
+        if(closed||gate.frames!==frames||!said)return
+        const request=wakeDraft(said)
+        const task=request??(awake?said.trim():"")
+        if(!task)return
+        matched=true
+        latest.current.onPartial?.(task)
+        if(context.current.drive&&!context.current.activeRun&&!opening&&request&&
+            /^(?:open|launch)\s+.+\s+(and|then)\b/i.test(request)){
+          opening=invoke<boolean>("standby_open",{text:request}).catch(()=>false)
+          void opening.then(opened=>{
+            if(opened&&!closed&&gate.frames===frames)setHint("App opened · keep speaking")
+          })
+        }
+      }catch{/* Final recognition still gets the full recording. */}
+      finally{previewing=false}
+    }
+    function sync(){
+      ++epoch
+      pending=undefined;gate.reset();clearPreview()
+      clearTimeout(followup)
+      awake=false
+      const {muted}=context.current
+      setHint(muted?muted+" · listening resumes automatically":idle())
+    }
+    async function recognize(samples:Float32Array,launch?:Promise<boolean>,heardName=false){
+      const ticket=epoch
+      const stale=()=>closed||ticket!==epoch
+      const runId=context.current.activeRun
       working=true
       transcriptionTimer=setTimeout(()=>end("Local speech timed out. Test the speech model in Diagnostics."),30000)
-      if(awake)setHint("On it…")
+      setHint(awake?"Transcribing task…":"Checking wake phrase…")
       const hear=async(part:Float32Array)=>{
         const said=(await invoke<string>("standby_transcribe",{pcm:pcm64(part)})).trim()
-        failures.current=0
+        if(!stale())failures.current=0
         return said
       }
       try{
-        const long=!awake&&samples.length>NAME_SAMPLES
+        const long=!awake&&!heardName&&samples.length>NAME_SAMPLES
         let text=await hear(long?samples.subarray(0,NAME_SAMPLES):samples)
-        if(closed||Date.now()>=until){end();return}
+        if(stale())return
+        if(Date.now()>=until){end();return}
         if(long&&wakeDraft(text)!==null){
           setHint("On it…")
           text=await hear(samples)
-          if(closed||Date.now()>=until){end();return}
+          if(stale())return
+          if(Date.now()>=until){end();return}
         }
-        if(/^stop listening[.!?]*$/i.test(text)){end("",true);return}
+        if(/^stop listening[.!?]*$/i.test(text)){halt();return}
         const request=wakeDraft(text)
-        if(awake&&request===null&&(!text||FAREWELL.test(text))&&next){
-          if(text){awake=false;clearTimeout(followup);setHint(`Listening for “Hey ${wakeName()}”`)}
-          else waitForTask(6000)
+        const task=request??(awake?text:"")
+        if(/^stop listening[.!?]*$/i.test(task)){halt();return}
+        if(task&&keepOn&&runId){
+          awake=false;clearTimeout(followup)
+          const applied=await invoke<boolean>("standby_change",{runId,text:task}).catch(()=>false)
+          if(!stale())setHint(applied?"Heard you · "+idle():"No change made. Say “Hey "+wakeName()+", instead…” or “stop task”.")
           return
         }
-        const task=request??(awake?text:"")
-        if(/^(stop|cancel|stop listening)[.!?]*$/i.test(task)){end("",true);return}
-        if(task){end();latest.current(task);return}
+        if(/^(stop|cancel)[.!?]*$/i.test(task)){halt();return}
+        if(task){
+          if(launch)await launch
+          if(stale())return
+          if(keepOn)sync()
+          else end()
+          latest.current.draft(task)
+          return
+        }
         if(request===""){
           awake=true
           setHint("I’m listening. Say your task now.")
@@ -113,7 +221,7 @@ export function Standby({available,draft,device="default",onActive,keepOn=false,
           setHint(keepOn?`Listening for “Hey ${wakeName()}”`:text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
         }
       }catch{
-        end("Couldn’t transcribe. Test your local speech model in Diagnostics.")
+        if(!stale())end("Couldn’t transcribe. Test your local speech model in Diagnostics.")
       }finally{
         clearTimeout(transcriptionTimer)
         working=false
@@ -123,50 +231,79 @@ export function Standby({available,draft,device="default",onActive,keepOn=false,
       }
     }
     try{
+      // Give WebView2 a live session to preserve while minimized. Release the
+      // lock and all device resources together on stop, failure or page unload.
+      if(keepOn&&navigator.locks){
+        const lifetime=new Promise<void>(resolve=>{unlock=resolve})
+        void navigator.locks.request("openskydive-standby",()=>lifetime).catch(()=>{})
+      }
       ctx=new AudioContext({sampleRate:16000})
+      ctx.onstatechange=()=>{
+        if(!closed&&keepOn&&ctx?.state==="suspended")void ctx.resume().catch(()=>{})
+      }
       await ctx.resume()
       if(closed)return
       await ctx.audioWorklet.addModule("/live-mic.js")
       if(closed)return
       mic=await openMic(device,()=>closed)
       if(closed){mic.getTracks().forEach(t=>t.stop());return}
-      mic.getAudioTracks()[0].onended=()=>end("Microphone disconnected. Select a device in Voice.")
+      const track=mic.getAudioTracks()[0]
+      if(!track||track.readyState==="ended"){end("Microphone disconnected. Select a device in Voice & Hotkey.");return}
+      track.onended=()=>end("Microphone disconnected. Select a device in Voice & Hotkey.")
       node=new AudioWorkletNode(ctx,"live-mic")
       node.onprocessorerror=()=>end("Audio stopped. Restart standby.")
       node.port.onmessage=({data})=>{
         if(closed)return
         if(Date.now()>=until){end();return}
+        lastFrame=Date.now()
+        if(context.current.muted)return
         const wasHearing=gate.voiced>=4
         const samples=gate.push(data.frame)
-        if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.",!keepOn);return}
-        if(gate.voiced===4&&gate.detected&&!working){received=true;if(!keepOn)setHint("Hearing speech…")}
+        if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.");return}
+        if(gate.voiced===4&&gate.detected&&!working)setHint("Hearing speech…")
         if(!samples){
+          if(keepOn&&!previewing&&!working&&gate.voiced>=35&&gate.frames.length-probed>=30)void preview()
           if(wasHearing&&!gate.voiced&&!working){
+            clearPreview()
             awake=false
             clearTimeout(followup)
             setHint(`Steady background noise detected. Say “Hey ${wakeName()}” again.`)
           }
           return
         }
+        const launch=opening,heardName=matched
+        clearPreview()
         if(working){
           // Keep the next phrase while the local recognizer processes the wake word.
-          if(pending)end("Too many phrases. Restart standby and try again.",!keepOn)
+          if(pending)end("Too many phrases. Restart standby and try again.")
           else pending=samples
-        }else void recognize(samples)
+        }else void recognize(samples,launch,heardName)
       }
       ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination)
-      if(awake){setHint("What next? Just say it.");waitForTask(FOLLOW_UP_MS)}
-      else setHint(`Listening for “Hey ${wakeName()}”`)
-      watchdog=setTimeout(()=>{if(!closed&&!received&&!working)setHint("No speech yet. Check your microphone in Voice.")},12000)
+      reset.current=sync
+      sync()
+      // Silence still produces frames. Detect a stalled worklet, not a quiet room.
+      clearTimeout(watchdog)
+      lastFrame=Date.now()
+      const checkFrames=()=>{
+        if(closed)return
+        if(Date.now()-lastFrame>=4000){end("Audio stopped. Check your microphone in Voice & Hotkey.");return}
+        watchdog=setTimeout(checkFrames,2000)
+      }
+      watchdog=setTimeout(checkFrames,4000)
     }catch(e){
-      end(e instanceof Error&&e.message.startsWith("Selected microphone")?e.message:"Could not open the microphone. Check Windows permissions.")
+      const denied=e instanceof Error&&e.name==="NotAllowedError"
+      if(denied)halted.current=true
+      end(e instanceof Error&&e.message.startsWith("Selected microphone")?e.message:
+        denied?"Microphone access denied. Allow it in Windows Settings, then retry.":"Could not open the microphone. Check Windows permissions.")
     }
   }
   if(!on&&!available&&!hint)return null
-  return <div className="standbyPanel">
-    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title={`Say Hey ${wakeName()}, then your task.${keepOn?"":" Opens a draft only."}`} onClick={()=>{
-      if(on){halted.current=true;session.current?.()}else{halted.current=false;void start()}}}>{on?"Stop standby mic":`Hey ${wakeName()} · standby`}</button>
+  return <div className="standbyPanel" data-active={on}>
+    <div className="standbyState"><i aria-hidden="true"/>{on?"Standby mic on":"Standby mic off"}</div>
+    <button type="button" className="osLink" disabled={!on&&!available&&!retry} aria-pressed={on} title={`Say Hey ${wakeName()}, then your task.${keepOn?"":" Opens a draft only."}`} onClick={()=>{
+      if(on||retry){halt()}else{halted.current=false;failures.current=0;void start()}}}>{on?"Stop standby mic":retry?"Stop retrying":`Hey ${wakeName()} · standby`}</button>
     {hint&&<p role="status">{hint}</p>}
-    {on&&(keepOn?<small>The mic stays on. Speech is recognized on this PC.</small>:<small>Local mic · 15 min max<br/>Say your task after the wake phrase. Review before running.</small>)}
+    {on&&(keepOn?<small>On device · wake phrase runs tasks.</small>:<small>Local speech · draft only · 15 min max</small>)}
   </div>
 }

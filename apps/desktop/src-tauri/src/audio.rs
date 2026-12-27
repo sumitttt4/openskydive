@@ -119,8 +119,8 @@ impl AudioCaptureHandle {
             .map_err(|e| anyhow!("Failed to spawn audio thread: {e}"))?;
 
         let tap = ready_rx
-            .recv()
-            .map_err(|e| anyhow!("Audio capture thread exited prematurely: {e}"))??;
+            .recv_timeout(std::time::Duration::from_secs(8))
+            .map_err(|e| anyhow!("Microphone did not start ({e}). Check the device in Voice & Hotkey."))??;
 
         Ok(Self {
             stop_tx: Some(stop_tx),
@@ -154,13 +154,13 @@ impl AudioRecorder {
         let host = cpal::default_host();
         if let Some(target) = device_name {
             if !target.is_empty() && target != "default" {
-                if let Ok(devices) = host.input_devices() {
-                    for dev in devices {
-                        if dev.name().ok().as_deref() == Some(target) {
-                            return Ok(dev);
-                        }
-                    }
+                // Respect the selected input just as standby does. A disconnected
+                // headset must not silently start recording the built-in mic.
+                let mut matches = host.input_devices()?.filter(|dev| dev.name().ok().as_deref() == Some(target));
+                if let (Some(device), None) = (matches.next(), matches.next()) {
+                    return Ok(device);
                 }
+                return Err(anyhow!("Selected microphone missing or ambiguous. Choose a device in Voice & Hotkey."));
             }
         }
         host.default_input_device().ok_or_else(|| {
@@ -193,7 +193,8 @@ impl AudioRecorder {
         let buf_clone = Arc::clone(&buffer);
         let rec_clone = Arc::clone(&is_recording);
         let callback = Arc::new(Mutex::new(on_rms));
-        let last_emit = Arc::new(Mutex::new(Instant::now()));
+        let mut last_emit = Instant::now();
+        let mut metered = 0;
 
         let err_fn = |err| {
             log::error!("Audio input stream error: {err}");
@@ -203,24 +204,15 @@ impl AudioRecorder {
             if !rec_clone.load(Ordering::Relaxed) || mono.is_empty() {
                 return;
             }
-            if let Ok(mut guard) = buf_clone.lock() {
-                guard.extend_from_slice(mono);
-            }
-
-            // Throttle UI RMS emissions to ~30 Hz for smooth 12-bar capsule animation
-            let should_emit = if let Ok(mut last) = last_emit.lock() {
-                if last.elapsed().as_millis() >= 33 {
-                    *last = Instant::now();
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            if should_emit {
-                let payload = compute_rms_payload(mono, started_at.elapsed().as_millis() as u64);
+            // WASAPI can deliver several buffers per UI tick. Measure all
+            // of them so short syllables between two ticks are not skipped.
+            let Ok(mut guard) = buf_clone.lock() else { return };
+            guard.extend_from_slice(mono);
+            if last_emit.elapsed().as_millis() >= 33 {
+                let payload = compute_rms_payload(&guard[metered..], started_at.elapsed().as_millis() as u64);
+                metered = guard.len();
+                last_emit = Instant::now();
+                drop(guard);
                 if let Ok(cb) = callback.lock() {
                     cb(payload);
                 }
@@ -229,7 +221,7 @@ impl AudioRecorder {
 
         let stream = match sample_format {
             SampleFormat::F32 => {
-                let handler = process_mono;
+                let mut handler = process_mono;
                 device.build_input_stream(
                     &config,
                     move |data: &[f32], _| {
@@ -241,7 +233,7 @@ impl AudioRecorder {
                 )?
             }
             SampleFormat::I16 => {
-                let handler = process_mono;
+                let mut handler = process_mono;
                 device.build_input_stream(
                     &config,
                     move |data: &[i16], _| {
@@ -253,7 +245,7 @@ impl AudioRecorder {
                 )?
             }
             SampleFormat::U16 => {
-                let handler = process_mono;
+                let mut handler = process_mono;
                 device.build_input_stream(
                     &config,
                     move |data: &[u16], _| {
@@ -286,7 +278,7 @@ impl AudioRecorder {
         let raw_samples = self
             .buffer
             .lock()
-            .map(|g| g.clone())
+            .map(|mut g| std::mem::take(&mut *g))
             .unwrap_or_default();
 
         let samples_16k = resample_to_16k(&raw_samples, self.source_sample_rate)?;

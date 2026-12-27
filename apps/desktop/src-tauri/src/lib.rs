@@ -552,6 +552,12 @@ fn disarm_cancel_key(app: &AppHandle) {
     });
 }
 
+// The dashboard's Speak button promises a draft even when shortcuts run tasks.
+// Apply the same decision before speculative launches and final dispatch.
+fn review_voice(draft: bool, voice_to_agent: bool, mode: agent::executor::AgentMode) -> bool {
+    draft || (voice_to_agent && mode.needs_window())
+}
+
 fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), String> {
     // During a task, the shortcut listens for a change to it: "actually, make it red".
     let running = state.agent_runtime.running.load(Ordering::SeqCst);
@@ -616,7 +622,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     let tap_agent = !draft && settings.agent.voice_to_agent && settings.trigger_mode==ShortcutTriggerMode::PressToToggle;
     // When you stop talking, finish on your own: the in-app mic and a tapped hotkey
     // both end after 2.5 s of silence, long enough for a pause mid-sentence, or after
-    // 1 s when the words so far are a whole command (see early.rs).
+    // sooner when the words so far are a whole command (see early.rs).
     let silence_ms = match settings.silence_auto_stop_ms {
         0 if draft || tap_agent => 2500,
         ms => ms as u64,
@@ -658,7 +664,13 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         let released_missed = watch_release_vk
             .is_some_and(|vk| elapsed >= 600 && !is_vk_physically_down(vk));
         let too_long = (max_ms > 0 && elapsed >= max_ms) || ((tap_agent || draft) && elapsed>=60000);
-        let wait_ms = if let (true, Some(ms)) = (end_sooner, voice.finished_after()) { ms.min(silence_ms) } else { silence_ms };
+        let wait_ms = match (end_sooner, voice.finished_after()) {
+            // Drafts can be edited before running. Keep the longer pause for
+            // dictation, incomplete sentences and explicit user preferences.
+            (true, Some(ms)) if draft => ms.min(700),
+            (true, Some(ms)) => ms.min(silence_ms),
+            _ => silence_ms,
+        };
         let quiet = silence_ms > 0
             && voice.heard.load(Ordering::Relaxed)
             && elapsed.saturating_sub(voice.last_voice_ms.load(Ordering::Relaxed)) >= wait_ms;
@@ -679,7 +691,9 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
                 "Tap again"
             } else { "Release" };
             // Never with a cloud speech key: every pause would send the recording again.
-            let opens = (!changing && settings.agent.voice_to_agent && settings.agent.mode == agent::executor::AgentMode::Drive).then(|| {
+            let opens = (!changing && settings.agent.voice_to_agent
+                && !review_voice(draft, settings.agent.voice_to_agent, settings.agent.mode)
+                && settings.agent.mode == agent::executor::AgentMode::Drive).then(|| {
                 let (app, sensitive) = (app.clone(), settings.agent.sensitive_apps.clone());
                 Box::new(move |text: &str| {
                     let found = agent::router::early_open(text, &sensitive);
@@ -948,8 +962,6 @@ async fn finish_voice(app: AppHandle, tail: bool) {
         return;
     }
 
-    let vocab = state.storage.list_vocabulary().unwrap_or_default();
-
     // Dispatch to active local engine or BYOK fallback
     let language = settings.language_for(&fg_ctx.exe_name);
     let (engine, backup) = voice_engines(&state, &settings, &language);
@@ -1012,15 +1024,13 @@ async fn finish_voice(app: AppHandle, tail: bool) {
             emit_status(&app, status("idle"));
             return;
         }
-        // The task ended meanwhile, so this is a request of its own.
+        // Never turn a late correction into an unrelated second task.
+        emit_status(&app, error_status("The task ended before the change arrived."));
+        hide_capsule_delayed(app.clone(), 1600);
+        return;
     }
 
-    // Dashboard recordings are drafts. A global shortcut cannot identify the
-    // dashboard's selected window, so Target App also requires review.
-    // A mode tied to one selected window needs that window picked first, so
-    // its voice text waits for review. Otherwise a spoken task runs at once.
-    if (settings.agent.mode.needs_window() && (draft || settings.agent.voice_to_agent))
-        || (draft && !settings.agent.voice_to_agent) {
+    if review_voice(draft, settings.agent.voice_to_agent, settings.agent.mode) {
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.show();
             let _ = main.set_focus();
@@ -1064,6 +1074,7 @@ async fn finish_voice(app: AppHandle, tail: bool) {
         return;
     }
 
+    let vocab = state.storage.list_vocabulary().unwrap_or_default();
     let cleanup_res = run_cleanup(
         &raw_output.text,
         settings.cleanup_mode,
@@ -2469,7 +2480,9 @@ pub fn run() {
             // "Open Dashboard" in the tray silently stops working.
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    let _=window.emit("standby://stop",());
+                    // Only end one-shot draft capture here. An explicitly enabled wake
+                    // listener spans tray hides. The tray Stop item still ends both.
+                    let _=window.emit("standby://hidden",());
                     live::close(window.app_handle(), None);
                     api.prevent_close();
                     let _ = window.hide();
@@ -2653,7 +2666,7 @@ pub fn run() {
             open_project_url,
             start_mic_test,
             stop_mic_test,
-            live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::standby_transcribe, live::live_transcribe, live::live_dispatch,
+            live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::standby_transcribe, live::standby_open, live::standby_change, live::live_transcribe, live::live_dispatch,
             agent_start_run,
             agent_stop_run,
             agent_resume_run,
@@ -2692,6 +2705,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speak_always_waits_for_review_and_shortcuts_keep_their_scope() {
+        use agent::executor::AgentMode::*;
+        for mode in [Drive, DryRun, Guide, TargetApp] {
+            assert!(review_voice(true, true, mode));
+            assert!(review_voice(true, false, mode));
+            assert!(!review_voice(false, false, mode));
+            assert_eq!(review_voice(false, true, mode), mode.needs_window());
+        }
+    }
 
     #[test]
     fn only_a_bare_stop_or_continue_is_not_a_change() {
