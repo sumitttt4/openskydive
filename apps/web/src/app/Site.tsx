@@ -168,6 +168,8 @@ export function CommandInstall({ release, compact = false }: { release: ReleaseS
     ? (beta ? toAbsolute(msi.url) : `${origin}/download/windows/msi`)
     : `${origin}/download/windows/msi`;
 
+  // Both the preview and stable checksum URLs carry the exact published tag.
+  const releaseTag = release.checksumsUrl.match(/\/(test-\d+\.\d+\.\d+-\d+|v\d+(?:\.\d+)*)\/SHA256SUMS\.txt$/)?.[1];
   const tabs = [
     ...(directReady
       ? [
@@ -200,13 +202,13 @@ export function CommandInstall({ release, compact = false }: { release: ReleaseS
       cmd: "git clone https://github.com/sumitttt4/openskydive.git; cd openskydive\\apps\\desktop; npm ci; npx tauri build",
       note: "Builds the native Windows x64 app locally. Requires Git, Node.js 22+, Rust, and Visual Studio C++ Build Tools.",
     },
-    {
+    ...(directReady && releaseTag ? [{
       id: "gh",
       label: "GitHub CLI",
       prompt: "PS>",
-      cmd: "gh run download --repo sumitttt4/openskydive -n openskydive-windows-unsigned-ci-only",
-      note: "Downloads the latest unsigned Windows x64 EXE & MSI CI test artifact. Requires GitHub CLI (gh auth login).",
-    },
+      cmd: `gh release download ${releaseTag} --repo sumitttt4/openskydive -p "*-setup.exe" -p "*.msi" -p "SHA256SUMS.txt"`,
+      note: "Downloads both Windows installers and their SHA-256 checksums for " + release.version + ". Requires GitHub CLI.",
+    }] : []),
   ];
 
   const [tabId, setTabId] = useState<string>("");
