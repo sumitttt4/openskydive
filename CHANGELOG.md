@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1 (Windows)
+
+- **Voice no longer hangs on slow PCs.** A small, fast English speech model now comes with the app. It answers when your chosen model is slow on your PC, still loading or stuck for 4 seconds. Whisper Large always hands English over to it, unless you turned on translation. Other languages keep the model you chose.
+- **You can always stop.** While it says "On it", press Esc, the shortcut or the Stop button to forget what you said.
+- **Keeps listening after a task.** With "Keep listening" on, just say the next task within 15 seconds, without the name. "Thanks" or "that's all" goes back to waiting for the name. It waits until its own spoken reply is over, and one failed phrase no longer turns listening off.
+- **Voice works right after install.** English needs no separate download. The installer is larger because of this.
+- **Shows how far it is.** For a task with several parts, the pill, the cursor and the action timeline show progress such as "2/8 done" and the part it is working on. The AI does the counting.
+- **New cursor.** While it works, an orange cursor glides in under a parachute, names what it is about to click, and lands with a ring when it clicks.
+- **Real logos** for ChatGPT, Claude, Gemini and the other AI services.
+- **New Welcome screen**, in the look of the website.
+- **Diagnostics shows speech times.** The report lists how long the last phrases took and which model answered, never what you said.
+
 ## 0.6.0 (Windows)
 
 Includes everything in 0.5.2: faster speech to text, routines, your own wake name, more voices and private-screen protection.

@@ -49,7 +49,7 @@ struct Api {
     _lib: libloading::Library,
 }
 
-/// One loaded Parakeet model.
+/// One loaded speech model: Parakeet, or the small Quick English one.
 pub struct Recognizer {
     api: Api,
     handle: *const SherpaOnnxOfflineRecognizer,
@@ -110,14 +110,15 @@ pub(crate) fn cstring(path: &Path) -> Result<CString> {
 }
 
 impl Recognizer {
-    /// Loads the Parakeet TDT transducer in `model_dir` with the library in `runtime_dir`.
+    /// Loads the model in `model_dir` with the library in `runtime_dir`.
     pub fn load(runtime_dir: &Path, model_dir: &Path, num_threads: i32) -> Result<Self> {
         let api = load_api(runtime_dir)?;
         let tokens = cstring(&model_dir.join("tokens.txt"))?;
         let encoder = cstring(&model_dir.join("encoder.int8.onnx"))?;
         let decoder = cstring(&model_dir.join("decoder.int8.onnx"))?;
         let joiner = cstring(&model_dir.join("joiner.int8.onnx"))?;
-        let model_type = CString::new("nemo_transducer").unwrap();
+        let model_type = CString::new(if is_quick(model_dir) { "" } else { "nemo_transducer" }).unwrap();
+        let quick = QUICK_FILES[..4].iter().map(|f| cstring(&model_dir.join(f))).collect::<Result<Vec<_>>>()?;
         let provider = CString::new("cpu").unwrap();
         let method = CString::new("greedy_search").unwrap();
 
@@ -125,9 +126,16 @@ impl Recognizer {
         let mut config: SherpaOnnxOfflineRecognizerConfig = unsafe { std::mem::zeroed() };
         config.feat_config.sample_rate = 16_000;
         config.feat_config.feature_dim = 80;
-        config.model_config.transducer.encoder = encoder.as_ptr();
-        config.model_config.transducer.decoder = decoder.as_ptr();
-        config.model_config.transducer.joiner = joiner.as_ptr();
+        if is_quick(model_dir) {
+            config.model_config.moonshine.preprocessor = quick[0].as_ptr();
+            config.model_config.moonshine.encoder = quick[1].as_ptr();
+            config.model_config.moonshine.uncached_decoder = quick[2].as_ptr();
+            config.model_config.moonshine.cached_decoder = quick[3].as_ptr();
+        } else {
+            config.model_config.transducer.encoder = encoder.as_ptr();
+            config.model_config.transducer.decoder = decoder.as_ptr();
+            config.model_config.transducer.joiner = joiner.as_ptr();
+        }
         config.model_config.tokens = tokens.as_ptr();
         config.model_config.num_threads = num_threads;
         config.model_config.provider = provider.as_ptr();
@@ -136,7 +144,7 @@ impl Recognizer {
 
         let handle = unsafe { (api.create_recognizer)(&config) };
         if handle.is_null() {
-            return Err(anyhow!("sherpa-onnx could not load the Parakeet model"));
+            return Err(anyhow!("sherpa-onnx could not load the speech model"));
         }
         Ok(Self { api, handle, model_dir: model_dir.to_path_buf() })
     }
@@ -176,20 +184,42 @@ struct Slot {
     failed: Option<PathBuf>,
 }
 
-fn slot() -> &'static Mutex<Slot> {
-    static SLOT: OnceLock<Mutex<Slot>> = OnceLock::new();
-    SLOT.get_or_init(|| {
+/// Files of the Quick English model (Moonshine Base), in the order the library wants them.
+pub const QUICK_FILES: [&str; 5] =
+    ["preprocess.onnx", "encode.int8.onnx", "uncached_decode.int8.onnx", "cached_decode.int8.onnx", "tokens.txt"];
+
+fn is_quick(model_dir: &Path) -> bool {
+    model_dir.join(QUICK_FILES[0]).is_file()
+}
+
+/// Quick English has its own place, so it can answer while the larger model loads or decodes.
+fn slot(quick: bool) -> &'static Mutex<Slot> {
+    static SLOTS: OnceLock<[Mutex<Slot>; 2]> = OnceLock::new();
+    let slots = SLOTS.get_or_init(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(60));
-            if let Ok(mut s) = slot().lock() {
-                if s.recognizer.is_some() && s.last_used.elapsed() > IDLE_UNLOAD {
-                    s.recognizer = None;
-                    log::info!("Released the idle Parakeet model");
+            for quick in [false, true] {
+                if let Ok(mut s) = slot(quick).lock() {
+                    if s.recognizer.is_some() && s.last_used.elapsed() > IDLE_UNLOAD {
+                        s.recognizer = None;
+                        log::info!("Released an idle speech model");
+                    }
                 }
             }
         });
-        Mutex::new(Slot { recognizer: None, last_used: Instant::now(), failed: None })
-    })
+        [false, true].map(|_| Mutex::new(Slot { recognizer: None, last_used: Instant::now(), failed: None }))
+    });
+    &slots[quick as usize]
+}
+
+/// Frees the memory of a model that is not needed now.
+pub fn release(model_dir: &Path) {
+    // Never wait here: a model that is still loading holds the lock.
+    if let Ok(mut s) = slot(is_quick(model_dir)).try_lock() {
+        if s.recognizer.as_ref().is_some_and(|r| r.model_dir == model_dir) {
+            s.recognizer = None;
+        }
+    }
 }
 
 /// Real cores only, at most 4. Measured on 4 cores, 8 threads took about three times as long as 4.
@@ -199,13 +229,13 @@ fn threads() -> i32 {
 
 /// Whether `model_dir` is in memory. False while it is still loading.
 pub fn is_loaded(model_dir: &Path) -> bool {
-    slot().try_lock().is_ok_and(|s| s.recognizer.as_ref().is_some_and(|r| r.model_dir == model_dir))
+    slot(is_quick(model_dir)).try_lock().is_ok_and(|s| s.recognizer.as_ref().is_some_and(|r| r.model_dir == model_dir))
 }
 
 /// Returns the loaded recognizer for `model_dir`, loading it on first use.
 /// Blocking: call from a blocking thread.
 pub fn get(runtime_dir: &Path, model_dir: &Path) -> Result<Arc<Recognizer>> {
-    let mut s = slot().lock().map_err(|_| anyhow!("speech engine lock poisoned"))?;
+    let mut s = slot(is_quick(model_dir)).lock().map_err(|_| anyhow!("speech engine lock poisoned"))?;
     s.last_used = Instant::now();
     if let Some(r) = &s.recognizer {
         if r.model_dir == model_dir {
@@ -219,14 +249,14 @@ pub fn get(runtime_dir: &Path, model_dir: &Path) -> Result<Arc<Recognizer>> {
     let started = Instant::now();
     match Recognizer::load(runtime_dir, model_dir, threads()) {
         Ok(r) => {
-            log::info!("Loaded Parakeet in memory in {} ms", started.elapsed().as_millis());
+            log::info!("Loaded {} in memory in {} ms", model_dir.display(), started.elapsed().as_millis());
             let r = Arc::new(r);
             s.recognizer = Some(r.clone());
             s.failed = None;
             Ok(r)
         }
         Err(e) => {
-            log::warn!("In-memory Parakeet failed to load: {e:#}");
+            log::warn!("In-memory speech model failed to load: {e:#}");
             s.failed = Some(model_dir.to_path_buf());
             Err(e)
         }
@@ -268,6 +298,28 @@ mod tests {
             eprintln!("decode {} ms: {text}", t.elapsed().as_millis());
             assert!(!text.is_empty());
         }
+    }
+
+    /// The bundled model reads commands. QUICK_TEST_MODEL is its folder; QUICK_TEST_WAV a 16 kHz
+    /// clip that says "Open YouTube".
+    #[test]
+    #[ignore]
+    fn quick_english_reads_a_command() {
+        let runtime = PathBuf::from(std::env::var("SHERPA_TEST_RUNTIME").unwrap());
+        let model = PathBuf::from(std::env::var("QUICK_TEST_MODEL").unwrap());
+        let wav = hound_like_read(Path::new(&std::env::var("QUICK_TEST_WAV").unwrap()));
+        let t = Instant::now();
+        let r = get(&runtime, &model).unwrap();
+        eprintln!("load {} ms", t.elapsed().as_millis());
+        assert!(is_loaded(&model));
+        for _ in 0..3 {
+            let t = Instant::now();
+            let text = r.transcribe(&wav).unwrap();
+            eprintln!("decode {} ms: {text}", t.elapsed().as_millis());
+            assert!(text.to_lowercase().contains("open youtube"));
+        }
+        release(&model);
+        assert!(!is_loaded(&model));
     }
 
     /// Times a phrase alone, and while background speech is being checked for the wake name.

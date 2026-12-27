@@ -105,6 +105,9 @@ export function FluidOrb({ color = "#1A73F2", speed = 1, className }: FluidOrbPr
     };
     fit();
     canvas.dataset.ready = "true";
+    // Windows can take the graphics context away. Show the CSS orb then, not a broken image.
+    const lost = () => { delete canvas.dataset.ready; };
+    canvas.addEventListener("webglcontextlost", lost);
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0, last = performance.now(), clock = 0, shown = "";
@@ -120,7 +123,7 @@ export function FluidOrb({ color = "#1A73F2", speed = 1, className }: FluidOrbPr
     };
     raf = requestAnimationFrame(render);
 
-    return () => {
+    return () => { lost(); canvas.removeEventListener("webglcontextlost", lost);
       cancelAnimationFrame(raf);
       gl.deleteProgram(program);
       gl.deleteShader(vert);

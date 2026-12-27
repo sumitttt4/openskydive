@@ -26,6 +26,8 @@ pub enum AgentCommand {
     Inspect { x: f64, y: f64, w: f64, h: f64 },
     Say { text: String },
     Note { text: String },
+    /// The part of the task being worked on now, such as 3 of 8. Shown to the user only.
+    Part { now: u32, total: u32, text: String },
     Done { summary: String },
 }
 
@@ -83,6 +85,7 @@ impl AgentCommand {
             }
             AgentCommand::Press { keys } => format!("Press {}", keys.join("+")),
             AgentCommand::Wait { ms } => format!("Wait {}ms", ms),
+            AgentCommand::Part { now, total, text } => format!("Part {now} of {total}: {text}"),
             AgentCommand::WaitFor { text, gone, .. } => {
                 format!("Wait until \"{text}\" {}", if *gone { "is gone" } else { "appears" })
             }
@@ -183,6 +186,7 @@ pub fn parse_command_line(raw: &str) -> ParsedLine {
         "inspect" | "zoom" => "inspect",
         "say" => "say",
         "note" => "note",
+        "part" => "part",
         "done" | "finish" => "done",
         _ => return ParsedLine::Prose(raw.to_string()),
     };
@@ -231,6 +235,7 @@ pub fn parse_command_line(raw: &str) -> ParsedLine {
         }),
         "say" => parse_string_arg(rest).map(|text| AgentCommand::Say { text }),
         "note" => parse_string_arg(rest).map(|text| AgentCommand::Note { text }),
+        "part" => parse_part(rest),
         "done" => {
             let summary = parse_string_arg(rest).unwrap_or_else(|_| "Task completed".into());
             Ok(AgentCommand::Done { summary })
@@ -415,6 +420,18 @@ pub fn normalize_windows_key(raw: &str) -> String {
     }
 }
 
+/// `3/8 "Add eggs"`
+fn parse_part(rest: &str) -> Result<AgentCommand, String> {
+    let (count, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let numbers = count.split_once('/').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)));
+    match numbers {
+        Some((now, total)) if (2..=99).contains(&total) && (1..=total).contains(&now) => {
+            Ok(AgentCommand::Part { now, total, text: parse_string_arg(text.trim()).unwrap_or_default() })
+        }
+        _ => Err("Use part N/TOTAL \"what it is\"".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +440,9 @@ mod tests {
     fn reads_waits_for_text() {
         let parse = |l: &str| match parse_command_line(l) { ParsedLine::Command { cmd, .. } => Some(cmd), _ => None };
         assert_eq!(parse("waitfor \"Message sent\" 5000"), Some(AgentCommand::WaitFor { text: "Message sent".into(), gone: false, ms: 5000 }));
+        assert_eq!(parse("part 3/8 \"Add eggs\""), Some(AgentCommand::Part { now: 3, total: 8, text: "Add eggs".into() }));
+        assert_eq!(parse("part 2/5"), Some(AgentCommand::Part { now: 2, total: 5, text: String::new() }));
+        assert!(parse("part 9/8 \"x\"").is_none() && parse("part 1/1 \"x\"").is_none());
         assert_eq!(parse("waitgone \"Uploading\""), Some(AgentCommand::WaitFor { text: "Uploading".into(), gone: true, ms: 8000 }));
         assert_eq!(parse("waitfor(\"Save\", 90000)"), Some(AgentCommand::WaitFor { text: "Save".into(), gone: false, ms: 20_000 }));
         assert_eq!(parse("waitfor \"\""), None);

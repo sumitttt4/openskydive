@@ -213,10 +213,12 @@ waitgone "text" [MS]      (continues the moment this text is gone, such as "Uplo
 inspect X Y W H           (zoom into a region on the 0-1000 grid; you receive the crop next turn)
 say "short reply"         (brief spoken/HUD status update to the user)
 note "text"               (remember something for later turns)
+part N/TOTAL "what"        (the user sees "2/8 done" while you work on part 3/8)
 done "summary"            (the whole task is complete)
 
 How to work on Windows:
 - Start with the single most useful command immediately; speed matters.
+- When a task has two or more parts the user would count, such as items to add or messages to send, write a part line right before the first command of each part, with a 2 to 5 word name in the user's language. Count results the user asked for, not clicks. Never write one for a part before the previous part is finished. Tasks with one part get no part line.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot and Windows UI Automation tree showing the result.
 - End the turn after anything that changes the screen significantly (launching an app, loading a page, opening a dialog).
 - When that change takes time, add one waitfor or waitgone line right after it, with a word you are sure will show or go. Prefer it over wait MS.

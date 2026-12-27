@@ -1,6 +1,6 @@
 [package]
 name = "openskydive"
-version = "0.6.0"
+version = "0.6.1"
 description = "Open-source, model-agnostic real-time voice and screen agent for Windows"
 authors = ["OpenSkydive Contributors"]
 license = "Apache-2.0"
@@ -76,3 +76,6 @@ sherpa-native = []
 # Enable native whisper-rs bindings when LLVM/Clang & CMake toolchain are present
 whisper-native = []
 
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

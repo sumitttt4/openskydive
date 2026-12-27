@@ -107,8 +107,6 @@
 }
 
 /* Setup keeps its larger display titles */
-.osDesktop .deskWindow main .onboarding h1{font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.03em}
-.osDesktop .deskWindow main .onboarding .obHero h1{font-size:clamp(30px,3.4vw,40px);letter-spacing:-.04em}
 .osDesktop .deskWindow main .onboarding h1+p{font-size:14px}
 .osDesktop .deskWindow main .onboarding .obHero h1+p{font-size:15px}
 /* Providers sits at the same width as every other page */

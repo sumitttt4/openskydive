@@ -60,6 +60,8 @@ import { starters, historyKey, keepRecent, parseWorkflows, readSnapshots, readWo
 
 type TabId = "assistant" | "diagnostics" | "console" | "models" | "voice" | "safety" | "history";
 
+import { AiLogo } from "./AiLogo";
+import { ProgressBar, useTaskProgress } from "./TaskProgress";
 import { Providers, providerName } from "./Providers";
 import "./providers.css";
 import "./pickers.css";
@@ -81,6 +83,7 @@ const modeDefaultKey="os.modeDefault.v2";
 /** Short name of the speech engine for the timing note. */
 export function engineName(id:string){
   if(id.startsWith("parakeet"))return "Parakeet";
+  if(id==="moonshine-base-en")return "Quick English";
   if(id.includes("large"))return "Whisper Large v3 Turbo";
   if(id.startsWith("whisper"))return "Whisper Small";
   if(id.startsWith("byok:"))return "cloud speech";
@@ -134,6 +137,7 @@ export function SkydiveDashboard({
     if(old!==text.trim()) restore(old);
   }
   const [status, setStatus] = useState<AgentStatusEvent | null>(null);
+  const progress=useTaskProgress(status);
   const [hello,setHello]=useState(()=>localStorage.getItem("hello-confirm")==="1");
   function answer(approved:boolean){
     const c=status?.confirm;
@@ -161,7 +165,11 @@ export function SkydiveDashboard({
   const liveActive=speech==="live";
   const listening=speech==="listening";
   const transcribing=speech==="transcribing";
-  const localSpeech=models.find(m=>m.id===settings.activeModelId);
+  // The bundled model answers in English when the chosen one is not downloaded.
+  const usable=(m?:ModelDescriptor)=>m?.installed&&m.runtimeReady!==false;
+  const chosenSpeech=models.find(m=>m.id===settings.activeModelId);
+  const localSpeech=usable(chosenSpeech)?chosenSpeech:
+    (settings.language.startsWith("en")?models.find(m=>m.id==="moonshine-base-en"&&usable(m)):undefined)??chosenSpeech;
   const ready=settings.byok.enabled || (localSpeech?.installed && localSpeech.runtimeReady!==false);
   const [shortcut,setShortcut]=useState(settings.shortcut);
   useEffect(()=>setShortcut(settings.shortcut),[settings.shortcut]);
@@ -189,6 +197,7 @@ export function SkydiveDashboard({
     setHeard(null);
     setErrorBanner(null);
     try {
+      if(transcribing){await api.cancelVoice();return}
       if(listening){await api.stopManualRecording();return}
       if(!ready){setTab("voice");return}
       if(!isTauriRuntime())throw new Error("Open the Windows app to use the microphone.");
@@ -567,7 +576,8 @@ export function SkydiveDashboard({
         </div>
 
         <div className="mt-auto space-y-3">
-                <Standby keepOn={settings.wakeWord} device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning}
+                <Standby keepOn={settings.wakeWord} device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning&&!replies.talking}
+          followUp={voiceDraft&&status?.task===taskInput&&(status?.phase==="completed"||status?.phase==="error")?status.runId:""}
           draft={text=>{
             setRevisit(false);setTab("console");
             receiveVoice(text);
@@ -576,7 +586,7 @@ export function SkydiveDashboard({
           }}/>
         <UpdateNotice enabled={settings.checkForUpdates}/>
         <button className="deskAccount" onClick={()=>setTab("models")} title="Manage providers">
-          <span><Cpu size={15}/></span><span>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
+          <span><AiLogo spec={settings.agent.modelSpec} size={17}/></span><span>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
           <small>{demoMode?"Connect a provider":settings.agent.modelSpec.split(":").slice(1).join(":")}</small></span>
         </button></div>
       </aside>
@@ -618,7 +628,7 @@ export function SkydiveDashboard({
         {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}
         {tab === "console" && setup && (
           <Onboarding step={obStep} go={setObStep} onboarded={!!workspace.onboarded} demoMode={demoMode}
-            providerLabel={providerName(settings.agent.modelSpec)} speechReady={!!ready} cloudSpeech={settings.byok.enabled}
+            providerLabel={providerName(settings.agent.modelSpec)} providerSpec={settings.agent.modelSpec} speechReady={!!ready} cloudSpeech={settings.byok.enabled}
             shortcut={settings.shortcut} holdToTalk={settings.triggerMode!=="press_to_toggle"} busy={starting||planning}
             connecting={connecting} setConnecting={setConnecting}
             providers={<Providers current={settings.agent} busy={isRunning || starting}
@@ -757,12 +767,12 @@ export function SkydiveDashboard({
                 <button
                   type="button"
                   onClick={recordDraft}
-                  disabled={liveActive || (!listening && (transcribing || starting || isRunning))}
+                  disabled={liveActive || (!listening && !transcribing && (starting || isRunning))}
                   aria-pressed={listening}
-                  title="Record a draft for review"
-                  className={!currentTask || listening ? "voicePrimary" : "rounded-xl border border-line hover:bg-subtle text-muted"}
+                  title={transcribing?"Stop and forget what you said (Esc)":"Say a task"}
+                  className={!currentTask || listening || transcribing ? "voicePrimary" : "rounded-xl border border-line hover:bg-subtle text-muted"}
                 >
-                  {listening?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"On it…":ready?"Speak":"Set up mic"}
+                  {listening||transcribing?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"Stop":ready?"Speak":"Set up mic"}
                 </button>
                 {currentTask && !listening && !transcribing && <button
                   type="submit"
@@ -800,7 +810,7 @@ export function SkydiveDashboard({
                   onClick={() => setTab("models")}
                   className="providerSwitch"
                 >
-                  <Cpu size={14}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
+                  <AiLogo spec={settings.agent.modelSpec} size={15}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
                   {/^(gemini:|acp:antigravity[/])/.test(settings.agent.modelSpec)&&<span className="truncate max-w-48 text-muted">{settings.agent.modelSpec.replace(/^(gemini:|acp:antigravity[/])/,"")}</span>}<ChevronDown size={13}/>
                 </button>
               </div>
@@ -838,7 +848,7 @@ export function SkydiveDashboard({
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Show me first. No clicks or typing." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Heard you. Starting…":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Heard you. Starting… Press Esc or Stop to cancel.":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>
@@ -900,11 +910,12 @@ export function SkydiveDashboard({
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-[13px] font-semibold">Action timeline</h2>
                   {status && (
-                    <span className="font-mono text-[11px] text-muted">
-                      {status.phase.toUpperCase()} - {(status.elapsedMs / 1000).toFixed(1)}s
+                    <span className="text-[11px] text-muted tabular-nums">
+                      {progress && !["completed","killed","error"].includes(status.phase) ? `${progress.done}/${progress.total} done · ` : ""}{(status.elapsedMs / 1000).toFixed(1)} s
                     </span>
                   )}
                 </div>
+                {progress && <ProgressBar {...progress} />}
 
                 {status?.isElevated && (
                   <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center gap-2">

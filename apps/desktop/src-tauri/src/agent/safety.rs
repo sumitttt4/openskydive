@@ -282,6 +282,13 @@ pub fn target_is_known_control(cmd: &AgentCommand, insp: &WindowInspection) -> b
     }
 }
 
+/// The name of the control a pointer command lands on, short enough for the label at the cursor.
+pub fn target_name(cmd: &AgentCommand, insp: &WindowInspection) -> Option<String> {
+    let (x, y) = cmd.target_point()?;
+    let name = nearest_uia_element(insp, x as i32, y as i32)?.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty() && name.chars().count() <= 32).then_some(name)
+}
+
 fn nearest_uia_element<'a>(
     insp: &'a WindowInspection,
     norm_x: i32,

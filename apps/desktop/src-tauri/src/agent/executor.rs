@@ -154,6 +154,7 @@ pub fn execute_command(
         }
         // The run loop watches the screen for this one.
         AgentCommand::WaitFor { .. }
+        | AgentCommand::Part { .. }
         | AgentCommand::Inspect { .. }
         | AgentCommand::Say { .. }
         | AgentCommand::Note { .. }

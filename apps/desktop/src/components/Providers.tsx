@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from "react";
 import { ArrowRight, Check, ChevronRight, Cpu, Globe, KeyRound, Monitor, Plus, Search, Server, MessageCircle, Terminal, AudioLines, Unplug, X } from "./icons";
 import { api, isTauriRuntime } from "../tauriApi";
 import type { ProviderConfig } from "../types";
+import { AiLogo } from "./AiLogo";
 
 const agents={opencode:"OpenCode",cursor:"Cursor",antigravity:"Antigravity",devin:"Devin",custom:"Custom ACP"};
 const choices = [
@@ -278,14 +279,14 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
       <p>Sign in with ChatGPT or use a Google AI Studio API key. Gemini API usage is billed separately from a Google AI subscription.</p>
       <div className="pLine flex-wrap">
         <button className="osAction" disabled={busy||pending} onClick={openChat}>
-          <MessageCircle size={16}/> Sign in with ChatGPT
+          <AiLogo spec="chatgpt:" size={16}/> Sign in with ChatGPT
         </button>
         <button className="osAction" disabled={busy||pending} onClick={()=>open(rows.find(a=>vendor(a.modelSpec)==="gemini")??{
           id:crypto.randomUUID(),name:"Gemini",modelSpec:"gemini:gemini-2.5-flash",apiKey:"",baseUrl:""
-        })}>Connect Gemini</button>
+        })}><AiLogo spec="gemini:" size={16}/> Connect Gemini</button>
         <button className="osAction" disabled={busy||pending} onClick={()=>open(rows.find(a=>a.modelSpec.split("/")[0]==="acp:antigravity")??{
           id:crypto.randomUUID(),name:"Antigravity",modelSpec:"acp:antigravity",apiKey:"",baseUrl:""
-        })}>Connect Antigravity</button>
+        })}><AiLogo spec="acp:antigravity" size={16}/> Connect Antigravity</button>
         {installed.filter(id=>id!=="antigravity"&&Object.hasOwn(agents,id)).map(id=>{
           const name=agents[id as keyof typeof agents]
           return <button key={id} className="osLink" disabled={busy||pending}
@@ -317,7 +318,7 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
     {rows.length>0 && <div className="pBox">
       {!filtered.length && <p className="pEmpty">{rows.length?"No matching accounts.":"Choose a provider below to add your first account."}</p>}
       {filtered.map(a=><button key={a.id} className="pRow" disabled={pending} onClick={()=>open(a)}>
-        <Cpu/><span><strong>{a.name}</strong><p>{providerName(a.modelSpec)} · {model(a.modelSpec)}</p></span>
+        <AiLogo spec={a.modelSpec} size={20}/><span><strong>{a.name}</strong><p>{providerName(a.modelSpec)} · {model(a.modelSpec)}</p></span>
         <small>{active===a.id?"Default":validateAccount(a)?"Setup needed":"Saved"}</small><ChevronRight size={16}/>
       </button>)}
     </div>}
@@ -325,9 +326,9 @@ export function Providers({current,busy,apply,done,onboarding,compact}:Props) {
     <div className="pBox">
       {available.map(([id,name,hint,url,spec])=>{
 
-        const Icon = ({swooplet:Monitor,codex:Terminal,acp:Cpu,"claude-cli":Terminal,opencode:Cpu,chatgpt:MessageCircle,gemini:AudioLines,openai:Cpu,anthropic:MessageCircle,openrouter:Globe,ollama:Monitor,lmstudio:Server,"openai-compatible":Plus})[id];
+        const Icon = ({swooplet:Monitor,"openai-compatible":Plus} as Partial<Record<typeof id,typeof Plus>>)[id];
         return <button key={id} className="pRow" disabled={pending} onClick={()=>open({id:crypto.randomUUID(),name:id==="chatgpt"&&rows.some(a=>a.name===name)?"":name,baseUrl:url,modelSpec:id+":"+spec,apiKey:""})}>
-          <Icon size={20} strokeWidth={1.65}/>
+          {Icon?<Icon size={20} strokeWidth={1.65}/>:<AiLogo spec={id+":"} size={20}/>}
           <span><strong>{name}</strong><p>{id==="codex"&&installed.includes("codex")?"Codex detected · check sign-in":id==="acp"&&installed.some(a=>Object.hasOwn(agents,a))?"Detected · "+installed.filter(a=>Object.hasOwn(agents,a)).join(", "):local[id]?.length ? local[id].length + " models detected on this PC" : hint}</p></span><ChevronRight size={16}/>
         </button>
       })}

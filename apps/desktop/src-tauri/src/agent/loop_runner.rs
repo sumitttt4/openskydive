@@ -84,6 +84,17 @@ pub struct AgentStatusEvent {
     pub confirm: Option<ConfirmPromptPayload>,
 }
 
+/// How many parts of the task are finished, as counted by the AI or by a routine's steps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskProgressEvent {
+    pub run_id: String,
+    pub done: u32,
+    pub total: u32,
+    /// The part being worked on now.
+    pub part: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceMetrics {
@@ -467,6 +478,8 @@ async fn run_loop(
     let mut pending_crop: Option<String> = None;
     let mut active_task = req.task.clone();
     let mut said_approval_used = false;
+    // Routine steps finished here, before the AI counts the rest.
+    let mut parts_before = 0u32;
 
     // Helper to record a deterministic local step event.
     let emit_local_step = |step_idx: u32, raw: String, label: String, status: &str, detail: String, dispatch_ms: u64| {
@@ -526,6 +539,11 @@ async fn run_loop(
                 if runtime.cancelled() || left.len() == 1 && completed_steps.is_empty() { break; }
                 let plan = route_request(&step, req.mode, &safety_cfg.sensitive_apps).plan;
                 let Some((label, raw)) = opening_label(&plan) else { break };
+                if routine.steps.len() > 1 {
+                    let _ = app.emit("agent://progress", TaskProgressEvent {
+                        run_id: run_id.clone(), done: parts_before, total: routine.steps.len() as u32, part: label.clone(),
+                    });
+                }
                 let _ = app.emit("agent://status", AgentStatusEvent {
                     run_id: run_id.clone(), phase: "acting".into(), task: req.task.clone(),
                     mode: req.mode, model_spec: req.provider.model_spec.clone(),
@@ -553,7 +571,13 @@ async fn run_loop(
                     }
                 }
                 completed_steps.push(label);
+                parts_before += 1;
                 left.pop_front();
+            }
+            if let (Some(next), true) = (left.front(), routine.steps.len() > 1) {
+                let _ = app.emit("agent://progress", TaskProgressEvent {
+                    run_id: run_id.clone(), done: parts_before, total: routine.steps.len() as u32, part: next.clone(),
+                });
             }
             asked = left.into_iter().collect::<Vec<_>>().join(", then ");
             active_task = asked.clone();
@@ -1107,7 +1131,7 @@ async fn run_loop(
                 mode: req.mode,
                 phase: "planning".into(),
                 pointer_norm: trail.last().copied(),
-                highlight_label: Some(format!("Planning turn {turn}/{max_turns}...")),
+                highlight_label: Some("Looking".into()),
                 status_text: String::new(),
                 recent_trail: trail.clone(),
             },
@@ -1252,6 +1276,17 @@ async fn run_loop(
                     ParsedLine::Prose(_) => continue,
                     ParsedLine::Rejected { raw, reason } => {
                         feedback.push(format!("Rejected '{raw}': {reason}"));
+                        continue;
+                    }
+                    ParsedLine::Command { cmd: AgentCommand::Part { now, total, text }, raw } => {
+                        if guide { continue; }
+                        let _ = app.emit("agent://progress", TaskProgressEvent {
+                            run_id: run_id.clone(), done: parts_before + now - 1, total: parts_before + total, part: text,
+                        });
+                        // The AI sees its own count in the next turn, so it goes on from there.
+                        if confirmed.last() != Some(&raw) {
+                            confirmed.push(raw);
+                        }
                         continue;
                     }
                     ParsedLine::Command { cmd, raw } => {
@@ -1460,7 +1495,14 @@ async fn run_loop(
                                     mode: req.mode,
                                     phase: if dry_run { "dry_run" } else { "acting" }.into(),
                                     pointer_norm: Some((tx_n, ty_n)),
-                                    highlight_label: Some(cmd.short_label()),
+                                    highlight_label: Some(match (&cmd, crate::agent::safety::target_name(&cmd, &inspection)) {
+                                        (AgentCommand::Scroll { .. }, _) => "Scrolling".into(),
+                                        (AgentCommand::Inspect { .. }, _) => "Looking closer".into(),
+                                        (AgentCommand::Drag { .. }, _) => "Dragging".into(),
+                                        (_, Some(name)) => name,
+                                        (AgentCommand::Move { .. }, None) => "Pointing".into(),
+                                        _ => "Clicking".into(),
+                                    }),
                                     status_text: String::new(),
                                     recent_trail: trail.clone(),
                                 },
