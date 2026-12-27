@@ -4,10 +4,11 @@
 
 Includes everything planned for 0.5.0 and 0.5.1, which were not published.
 
+- **Speech becomes text while you talk.** Each pause is transcribed in the background, so the words are usually ready the moment you finish, and the pill shows them as you speak. This happens on your PC only, never with your own cloud speech key.
+- **Starts sooner after you stop talking.** A command that sounds finished, such as "Open Chrome", ends after 1 second of silence instead of 2.5. Unfinished sentences and dictated text keep the longer wait. Tap the shortcut again to start at once.
 - **Faster speech to text.** Uses your processor's real cores instead of overloading it, and stays on the fast path after a slow first load. The speech model stays loaded for two hours instead of 30 minutes.
 - **Background talk no longer slows you down.** With "Keep listening" on, only the first three seconds are checked for the name, and your own recording always goes first.
 - **Says when it is loading.** The pill shows "Loading speech model" on first use instead of "Transcribing".
-
 - **Call it what you like.** Choose your own name in Voice & hotkey, then say "Hey" and that name. "Hey Skydive" keeps working.
 - **Eight more talk-back voices.** Spanish (Spain and Mexico), French, German, Italian, Brazilian Portuguese, Polish and Vietnamese. The AI is asked to answer in the language you use.
 - **Accents and Hindi are read correctly.** Natural voices now receive the text directly instead of through the Windows code page.

@@ -65,12 +65,27 @@ pub struct AudioRecorder {
     started_at: Instant,
 }
 
+/// Reads a recording while it is still running.
+#[derive(Clone)]
+pub struct AudioTap {
+    pub rate: u32,
+    pub buffer: Arc<Mutex<Vec<f32>>>,
+}
+
+impl AudioTap {
+    /// Samples recorded from position `from` until now.
+    pub fn since(&self, from: usize) -> Vec<f32> {
+        self.buffer.lock().map(|b| b.get(from..).unwrap_or_default().to_vec()).unwrap_or_default()
+    }
+}
+
 // Stream is created and dropped on a dedicated worker or under Mutex guard;
 // wrap usage safely behind Send wrapper via dedicated capture thread when needed.
 // Here we manage AudioCaptureHandle on a dedicated audio thread so AppState stays Send + Sync.
 pub struct AudioCaptureHandle {
     stop_tx: Option<std::sync::mpsc::Sender<()>>,
     result_rx: Option<std::sync::mpsc::Receiver<Result<CapturedAudio>>>,
+    tap: AudioTap,
 }
 
 impl AudioCaptureHandle {
@@ -78,7 +93,7 @@ impl AudioCaptureHandle {
     where
         F: Fn(RmsPayload) + Send + 'static,
     {
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<AudioTap>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let (result_tx, result_rx) = std::sync::mpsc::channel::<Result<CapturedAudio>>();
 
@@ -87,7 +102,7 @@ impl AudioCaptureHandle {
             .spawn(move || {
                 let recorder = match AudioRecorder::start(device_name.as_deref(), on_rms) {
                     Ok(rec) => {
-                        let _ = ready_tx.send(Ok(()));
+                        let _ = ready_tx.send(Ok(AudioTap { rate: rec.source_sample_rate, buffer: rec.buffer.clone() }));
                         rec
                     }
                     Err(err) => {
@@ -103,14 +118,19 @@ impl AudioCaptureHandle {
             })
             .map_err(|e| anyhow!("Failed to spawn audio thread: {e}"))?;
 
-        ready_rx
+        let tap = ready_rx
             .recv()
             .map_err(|e| anyhow!("Audio capture thread exited prematurely: {e}"))??;
 
         Ok(Self {
             stop_tx: Some(stop_tx),
             result_rx: Some(result_rx),
+            tap,
         })
+    }
+
+    pub fn tap(&self) -> AudioTap {
+        self.tap.clone()
     }
 
     pub fn stop(mut self) -> Result<CapturedAudio> {
