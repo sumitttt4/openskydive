@@ -41,7 +41,7 @@ See the [changelog](CHANGELOG.md) and the [0.4 test guide](WINDOWS-04.md).
 
 Start with **Load offline demo** and choose **Dry-Run**. For a local reminder, type “Remind me in five minutes to stretch” and choose **Set local reminder**. Keep the dashboard running.
 
-- **Standby** listens locally for up to 15 minutes and prepares a draft. It requires a local speech model. The system tray can end standby and Live. Turn on **Keep listening for "Hey Skydive"** to leave it on and run tasks without a draft.
+- **Standby** listens locally for up to 15 minutes and prepares a draft. It requires a local speech model. The system tray can end standby and Live. Turn on **Keep listening for "Hey Skydive"** to leave it on and run tasks without a draft. Set **Name to call** to use your own name instead of Skydive.
 - **Routines** run several steps from one phrase: "When I say good morning, open Outlook then Google Calendar".
 - **Assistant** saves encrypted preferences and reminders and offers an optional 500-event activity log. Review drafts before sharing. Run History is separate.
 - **Parallel plans** can prepare three requests through supported CLI agents. Review results individually. Only one task controls desktop input.

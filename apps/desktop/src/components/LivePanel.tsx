@@ -1,3 +1,4 @@
+import {wakeName} from "../wakeName"
 import {goals,totals,type Stage,type Stats} from "../latency"
 import {useEffect,useRef,useState} from "react"
 import {Radio,Square} from "./icons"
@@ -74,7 +75,7 @@ export function LivePanel({device,speechReady,setupSpeech,reminder,hwnd,busy,byo
         <button className="osAction" disabled={needsModel||!hwnd||busy||(engine==="deepgram"&&!speechKey.trim())||(share&&(!key.trim()||!model.trim()))} onClick={start}>Start Live</button>}
     </div>
     {!active&&needsModel&&<div className="speechSetup"><span>Choose an installed speech model to use local voice.</span><button className="osLink" onClick={setupSpeech}>Set up speech</button></div>}
-    {connected&&<p role="status" className="font-semibold text-orange-500">Microphone on · {share?"Sharing screen and audio":wake?"Local wake filter · say Hey Skydive":"Live session"} · {idleMinutes?"Auto-stop after "+idleMinutes+" min idle":"Manual stop"}</p>}
+    {connected&&<p role="status" className="font-semibold text-orange-500">Microphone on · {share?"Sharing screen and audio":wake?"Local wake filter · say Hey "+wakeName():"Live session"} · {idleMinutes?"Auto-stop after "+idleMinutes+" min idle":"Manual stop"}</p>}
     {!active&&<div className="liveFields">
       <label>Speech recognition
         <select className="bg-surface border border-line rounded-lg p-2" value={engine} onChange={e=>setEngine(e.target.value as Engine)}>
@@ -96,7 +97,7 @@ export function LivePanel({device,speechReady,setupSpeech,reminder,hwnd,busy,byo
       {engine==="deepgram"&&<input className="border border-line rounded-lg p-2 w-full" type="password" autoComplete="off" placeholder="Deepgram key · session only" value={speechKey} onChange={e=>setSpeechKey(e.target.value)}/>}
       {!practice&&<details><summary className="cursor-pointer">Voice, memory and additional windows</summary>
         <div className="grid gap-3 py-3">
-        <label><input type="checkbox" checked={wake} onChange={e=>{setWake(e.target.checked);setTools(false)}}/> Require “Hey Skydive” for actions. The mic stays on.</label>
+        <label><input type="checkbox" checked={wake} onChange={e=>{setWake(e.target.checked);setTools(false)}}/> Require “Hey {wakeName()}” for actions. The mic stays on.</label>
         <label><input type="checkbox" checked={natural} disabled={tools} onChange={e=>setNatural(e.target.checked)}/> Allow direct instructions like “draft a reply” without saying “task”</label>
         <label><input type="checkbox" checked={readBack} onChange={e=>setReadBack(e.target.checked)}/> Read task results using an installed English voice</label>
         <label>Voice style <select className="bg-surface" value={personality} onChange={e=>setPersonality(e.target.value)}>{["Friendly","Brief","Calm","Playful"].map(x=><option key={x}>{x}</option>)}</select></label>

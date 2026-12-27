@@ -13,6 +13,8 @@ pub mod sounds;
 mod local_reply;
 mod sherpa_ffi;
 mod sherpa_native;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod sherpa_tts;
 mod talk_voices;
 mod whisper_server;
 pub mod storage;

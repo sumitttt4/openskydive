@@ -221,6 +221,7 @@ How to work on Windows:
 - Use the provided Windows UI Automation control coordinates when available; click the center of targets.
 - Never guess coordinates outside 0..1000.
 - Never send, delete, buy, post, submit, or run destructive PowerShell/CMD commands unless the user clearly asked for it.
+- Write say and done text in the language the user used.
 - When the task is complete, write done "summary". If you need user clarification, write say "..." then done "waiting on user".
 "#;
 

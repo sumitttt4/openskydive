@@ -5,6 +5,14 @@ import { Check, Play, Trash2 } from "./icons";
 
 const SAMPLE: Record<string, string> = {
   Hindi: "नमस्ते, मैं आपकी आवाज़ हूँ। आपका काम हो गया।",
+  "Spanish (Spain)": "Hola, tu tarea está lista.",
+  "Spanish (Mexico)": "Hola, tu tarea está lista.",
+  French: "Bonjour, votre tâche est terminée.",
+  German: "Hallo, deine Aufgabe ist erledigt.",
+  Italian: "Ciao, il tuo compito è finito.",
+  "Portuguese (Brazil)": "Olá, sua tarefa está pronta.",
+  Polish: "Cześć, twoje zadanie jest gotowe.",
+  Vietnamese: "Xin chào, việc của bạn đã xong.",
 };
 const sample = (v: TalkVoice) => SAMPLE[v.language] ?? `Hi, I'm ${v.name}. Your task is done.`;
 
@@ -60,7 +68,7 @@ export function TalkBackVoices({ disabled = false }: { disabled?: boolean }) {
   return (
     <section className="setGroup" aria-labelledby="talk-voices">
       <h2 id="talk-voices">Talk-back voice</h2>
-      <p className="cardHelp">Free natural voices that run on this PC. Nothing you hear is sent anywhere.</p>
+      <p className="cardHelp">Free natural voices that run on this PC. Nothing you hear is sent anywhere. Your AI answers in the language you speak, so pick a voice that matches.</p>
       <div role="radiogroup" aria-label="Talk-back voice">
         <div className="modelRow" data-active={chosen === null}>
           <div>

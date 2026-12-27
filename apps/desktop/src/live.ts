@@ -1,3 +1,4 @@
+import {wakeName} from "./wakeName"
 import {openMic} from "./microphone"
 import {localVoice} from "./replies"
 import {Latency,type FirstAction,type Stats} from "./latency"
@@ -400,7 +401,7 @@ export class LiveSession {
         return
       }
       if(kind==="conversation"){
-        this.signal("idle",this.opts.wake?"Say Hey Skydive":"Listening")
+        this.signal("idle",this.opts.wake?"Say Hey "+wakeName():"Listening")
         if(!this.socket&&!this.call)this.report("Say “task” before an instruction")
         return
       }

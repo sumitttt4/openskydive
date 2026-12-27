@@ -45,6 +45,19 @@ class RoutinesTest {
         assertNull(Routines.appToOpen("find Mail"))
     }
 
+    @Test fun hearsAChosenName() {
+        assertEquals("open notes", WakePhrase.after("Hey Jarvis, open notes", "Jarvis"))
+        assertEquals("open notes", WakePhrase.after("hey jar vis open notes", "Jarvis"))
+        assertEquals("abre notas", WakePhrase.after("Hey José abre notas", "Jose"))
+        assertEquals("open notes", WakePhrase.after("Hey Skydive, open notes", "Jarvis"))
+        assertEquals("", WakePhrase.after("hey jarvis", "Jarvis"))
+        assertNull(WakePhrase.after("hey James open notes", "Jarvis"))
+        assertNull(WakePhrase.after("hey Mix open notes", "Max"))
+        assertNull(WakePhrase.after("Jarvis open notes", "Jarvis"))
+        assertNull(WakePhrase.issue("Jarvis"))
+        assertTrue(WakePhrase.issue("Al") != null && WakePhrase.issue("R2D2") != null && WakePhrase.issue("one two three") != null)
+    }
+
     @Test fun hearsTheWakePhrase() {
         assertEquals("open notes", WakePhrase.after("Hey, Skydive! open notes"))
         assertEquals("", WakePhrase.after("hey sky dive"))
