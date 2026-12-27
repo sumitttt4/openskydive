@@ -54,3 +54,8 @@
 .runPanels .taskProgress{height:5px;margin:0 0 12px;gap:4px}
 @media(prefers-reduced-motion:no-preference){.taskProgress i[data-state=now]{animation:partNow 1.4s ease-in-out infinite alternate}}
 @keyframes partNow{to{opacity:.45}}
+
+.voiceWave{display:flex;gap:2px;align-items:center;height:26px;margin-right:9px;color:#82baff}
+.taskPill-light .voiceWave{color:#2368ca}
+.voiceWave i{width:2px;border-radius:2px;background:currentColor;transition:height 80ms linear}
+@media(prefers-reduced-motion:reduce){.voiceWave i{transition:none}}

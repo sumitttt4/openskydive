@@ -104,6 +104,7 @@ export interface SafetyConfig {
 }
 
 export interface AgentRunRequest {
+  voiceHwnd?: number;
   resumeId?: string;
   background?: WindowTargetInfo;
   task: string;

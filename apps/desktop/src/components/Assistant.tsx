@@ -14,7 +14,7 @@ export function ReminderBar({a}:{a:Assistant}){
    <button onClick={()=>a.replace(r.id,{...r,due:Date.now()+300000})}>Snooze 5 min</button></div>
  </section>
 }
-export function AssistantPanel({a,model,scope,draft,load}:{a:Assistant,model:string,scope:string,draft:string,load:(s:string)=>void}){
+export function AssistantPanel({a,model,scope,draft,load,children}:{children?:React.ReactNode,a:Assistant,model:string,scope:string,draft:string,load:(s:string)=>void}){
  const {book,set}=a
  const [query,search]=useState("")
  const [title,name]=useState("")
@@ -50,7 +50,8 @@ export function AssistantPanel({a,model,scope,draft,load}:{a:Assistant,model:str
  const planner=/^(opencode|claude-cli|codex|acp):/.test(model)
  return <div className="max-w-4xl mx-auto space-y-4 assistantPage">
  <header className="pageHead"><h1>Assistant</h1>
- <p>Reminders, preferences and activity, encrypted on this Windows account.</p></header>
+ <p>Manage your day, saved tasks and local memory. Encrypted on this Windows account.</p></header>
+ {children}
  <section className="setGroup">
  <label className="setRow"><div><strong>Pause memory and activity</strong><p>For this session only. Reminders stay on. Run History is kept separately.</p></div>
  <input type="checkbox" className="setSwitch" aria-label="Pause memory and activity for this session" checked={a.paused} onChange={e=>a.pause(e.target.checked)}/></label>

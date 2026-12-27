@@ -5,6 +5,11 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: { manualChunks: { react: ["react", "react-dom"] } },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

@@ -17,7 +17,7 @@ it("allows split wake words without accepting unrelated phrases",()=>{
 })
 async function setup(keepOn=false,fakeTime=false){
   const stop=vi.fn(),draft=vi.fn()
-  const track={stop,onended:null}
+  const track={stop,onended:null,muted:false}
   const port={onmessage:null as null|((e:{data:{frame:Float32Array}})=>void)}
   vi.stubGlobal("AudioContext",class{
     resume=async()=>{}
@@ -35,7 +35,7 @@ async function setup(keepOn=false,fakeTime=false){
   function phrase(loud=10){
     act(()=>{for(let i=0;i<loud+25;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<loud?.08:0)}})})
   }
-  return {phrase,stop,draft,view,port}
+  return {phrase,stop,draft,view,port,track}
 }
 it("keeps a task spoken during wake transcription and produces only a draft",async()=>{
   const {phrase,draft,stop}=await setup()
@@ -266,4 +266,103 @@ it("keeps listening after cancelling a command and only stops when addressed",as
   phrase();await act(async()=>{})
   expect(stop).toHaveBeenCalledOnce()
   expect(draft).not.toHaveBeenCalled()
+})
+
+it("accepts only an addressed stop during playback, never echoes or partial launches",async()=>{
+  const {phrase,view,draft,stop}=await setup(true)
+  const interrupt=vi.fn()
+  view.rerender(<Standby available keepOn drive draft={draft} reading interrupt={interrupt}/>)
+  for(const text of ["Stop","Hey Skydive, open Chrome and post it","हे स्काईडाइव, बोलना बंद करो।"]){
+    vi.mocked(invoke).mockResolvedValueOnce(text)
+    phrase(45)
+    await act(async()=>{})
+  }
+  expect(interrupt).toHaveBeenCalledOnce()
+  expect(stop).not.toHaveBeenCalled()
+  expect(draft).not.toHaveBeenCalled()
+  expect(vi.mocked(invoke).mock.calls.every(([cmd])=>cmd==="standby_transcribe")).toBe(true)
+})
+
+it("overlaps decoding with a pause but discards the tentative result on more speech",async()=>{
+  const {port,draft}=await setup(true)
+  const frames=async(n:number,level:number)=>act(async()=>{
+    for(let i=0;i<n;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(level)}})
+  })
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive open Chrome").mockResolvedValueOnce("Hey Skydive open Chrome instead open Notepad")
+  await frames(10,.08);await frames(20,0)
+  expect(invoke).toHaveBeenCalledOnce()
+  expect(draft).not.toHaveBeenCalled()
+  await frames(8,.08);await frames(22,0)
+  expect(draft).toHaveBeenCalledExactlyOnceWith("open Chrome instead open Notepad")
+})
+
+it("queues an addressed task during an active run without changing the run",async()=>{
+  const {phrase,view,draft}=await setup(true)
+  const enqueue=vi.fn(()=>true)
+  view.rerender(<Standby available keepOn activeRun="a" draft={draft} enqueue={enqueue}/>)
+  vi.mocked(invoke).mockResolvedValueOnce("Queue open mail").mockResolvedValueOnce("Hey Skydive queue open Notepad")
+  for(let i=0;i<2;i++){phrase();await act(async()=>{})}
+  expect(enqueue).toHaveBeenCalledExactlyOnceWith("open Notepad")
+  expect(draft).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenCalledTimes(2)
+})
+
+it("processes one simulated hour of worklet frames across tray and focus changes",async()=>{
+  const {port,draft,stop}=await setup(true,true)
+  try{
+    await act(async()=>vi.advanceTimersByTimeAsync(200))
+    const silence={data:{frame:new Float32Array(320)}}
+    const sound={data:{frame:new Float32Array(320).fill(.085)}}
+    vi.mocked(invoke).mockResolvedValue("Hey Skydive open Notepad")
+    for(let minute=0;minute<60;minute++){
+      await act(async()=>{
+        window.dispatchEvent(new Event(minute%2?"focus":"blur"))
+        events.get("standby://hidden")?.()
+        for(let second=0;second<60;second++){
+          for(let frame=0;frame<50;frame++)port.onmessage?.(second===5&&frame<20?sound:silence)
+          await vi.advanceTimersByTimeAsync(1000)
+        }
+      })
+      expect(draft).toHaveBeenCalledTimes(minute+1)
+    }
+    expect(invoke).toHaveBeenCalledTimes(60)
+    expect(stop).not.toHaveBeenCalled()
+    act(()=>events.get("standby://stop")?.())
+    await act(async()=>vi.advanceTimersByTimeAsync(60000))
+    expect(stop).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  }finally{vi.useRealTimers()}
+},20000)
+
+it("keeps the original foreground handle for local input and clears the meter",async()=>{
+  const {view,phrase,draft}=await setup(true)
+  const meter=vi.fn().mockResolvedValueOnce(41).mockResolvedValue(42)
+  const timing=vi.fn()
+  view.rerender(<Standby available keepOn draft={draft} onMeter={meter} onTiming={timing}/>)
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive next tab")
+  phrase()
+  await act(async()=>{})
+  expect(meter).toHaveBeenLastCalledWith(null)
+  expect(timing).toHaveBeenCalledWith(expect.any(Number),41)
+  expect(draft).toHaveBeenCalledWith("next tab")
+})
+
+it("recovers from a muted track even when silent frames still arrive",async()=>{
+  const {track,stop,port,phrase,draft}=await setup(true,true)
+  try{
+    await act(async()=>vi.advanceTimersByTimeAsync(200))
+    track.muted=true
+    for(let i=0;i<9;i++){
+      await act(async()=>{
+        port.onmessage?.({data:{frame:new Float32Array(320)}})
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+    }
+    expect(stop).toHaveBeenCalledOnce()
+    track.muted=false
+    await act(async()=>vi.advanceTimersByTimeAsync(1100))
+    vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive open Paint")
+    phrase();await act(async()=>{})
+    expect(draft).toHaveBeenCalledWith("open Paint")
+  }finally{vi.useRealTimers()}
 })

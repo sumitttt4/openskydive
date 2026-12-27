@@ -318,7 +318,7 @@ pub fn live_dispatch(app:AppHandle,state:State<'_,AppState>,id:String,hwnd:isize
     };
     s.check(&id,&state)?;
     let run_id = spawn_agent_run(app.clone(),runtime.clone(),state.storage.clone(),AgentRunRequest{
-        resume_id:None, background:None, task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
+        voice_hwnd:None, resume_id:None, background:None, task, mode:AgentMode::TargetApp,target_hwnd:Some(s.hwnd),max_turns:Some(a.max_turns),
         safety:Some(safety),provider:alternate.unwrap_or(ProviderConfig{model_spec:a.model_spec,api_key:a.api_key,base_url:a.base_url})
     }).map_err(|e|e.to_string())?;
     s.recent.push(goal.to_string());

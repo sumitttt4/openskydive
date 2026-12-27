@@ -1,6 +1,6 @@
 # OpenSkydive for Windows
 
-[0.4 test guide](WINDOWS-04.md) · [Changelog](CHANGELOG.md) · [0.3 test guide](WINDOWS-03.md) · [Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
+[All-day assistant and Windows acceptance test](apps/desktop/ALL-DAY.md) · [0.4 test guide](WINDOWS-04.md) · [Changelog](CHANGELOG.md) · [0.3 test guide](WINDOWS-03.md) · [Windows test walkthrough](WINDOWS-VERIFICATION.md) · [Release plan](RELEASE_PLAN.md) · [Local demo recorder](tools/record-demo.html)
 
 Open-source (Apache 2.0), model-agnostic real-time voice and screen agent for Windows - built natively with **Tauri v2, Rust, Win32, Windows UI Automation, and React 19**.
 

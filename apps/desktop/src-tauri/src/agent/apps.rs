@@ -335,7 +335,8 @@ pub fn is_safe_launch_target(target: &str) -> bool {
     if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
         return false;
     }
-    let path = Path::new(trimmed);
+    // Apply Windows basename rules even in portable routing tests.
+    let path = Path::new(trimmed.rsplit(['/', '\\']).next().unwrap_or_default());
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -590,7 +591,7 @@ pub async fn launch_or_focus_app(
     let outcome = wait_for_app_window(
         expected_exe,
         &app.display_name,
-        &[],
+        None,
         Duration::from_millis(4500),
         cancelled,
         started,
@@ -601,7 +602,7 @@ pub async fn launch_or_focus_app(
 }
 
 /// Opens a validated HTTPS URL in a specific browser (if requested and installed) or
-/// the user's default Windows browser, then verifies the browser window and destination title.
+/// the user's default Windows browser, then verifies the foreground browser and its address bar.
 pub async fn open_url_in_browser(
     browser_spoken: Option<&str>,
     url: &str,
@@ -610,6 +611,7 @@ pub async fn open_url_in_browser(
 ) -> Result<LaunchOutcome> {
     let started = Instant::now();
     let valid_url = validate_browser_url(url)?;
+    if cancelled() { anyhow::bail!("Stopped before opening the browser."); }
 
     let browser_app = match browser_spoken {
         Some(name) => match resolve_app(name) {
@@ -644,6 +646,7 @@ pub async fn open_url_in_browser(
         if cancelled() { return Err(anyhow!("Stopped before the site opened.")); }
     }
 
+    if cancelled() { anyhow::bail!("Stopped before opening the browser."); }
     #[cfg(target_os = "windows")]
     {
         if let Some(app) = &browser_app {
@@ -668,7 +671,7 @@ pub async fn open_url_in_browser(
     wait_for_app_window(
         expected_exe,
         display,
-        verify_keywords,
+        Some(&valid_url),
         Duration::from_millis(5500),
         cancelled,
         started,
@@ -692,6 +695,31 @@ pub fn address_on_host(address: &str, host: &str) -> bool {
     !host.is_empty() && shown.trim_start_matches("www.") == host
 }
 
+/// Check the requested destination, including a search query or explicit path.
+pub fn address_matches(shown: &str, requested: &str) -> bool {
+    let shown = shown.trim();
+    let address = if shown.contains("://") { shown.to_owned() } else { format!("https://{shown}") };
+    let (Ok(got), Ok(want)) = (reqwest::Url::parse(&address), reqwest::Url::parse(requested)) else {
+        return false;
+    };
+    let host = |url: &reqwest::Url| url.host_str().unwrap_or("").trim_start_matches("www.").to_owned();
+    matches!(got.scheme(), "http" | "https") && !host(&want).is_empty() && host(&got) == host(&want)
+        && got.port() == want.port() && got.username().is_empty() && got.password().is_none()
+        && (want.path() == "/" || got.path().trim_end_matches('/') == want.path().trim_end_matches('/'))
+        && want.query_pairs().all(|pair| got.query_pairs().any(|actual| actual == pair))
+        && (want.fragment().is_none() || want.fragment() == got.fragment())
+}
+
+#[test]
+fn verifies_browser_address_including_the_query() {
+    let search = "https://www.google.com/search?q=red+fox";
+    assert!(address_matches("google.com/search?q=red%20fox&source=chrome", search));
+    assert!(!address_matches("google.com/search?q=other", search));
+    assert!(!address_matches("google.com.example.com/search?q=red+fox", search));
+    assert!(!address_matches("github.com/other", "https://github.com/project"));
+    assert!(address_matches("github.com/project/", "https://github.com/project"));
+}
+
 /// Whether a tab title names the site: "Inbox (3) - Gmail" does, "gmail tips - Google Search" doesn't.
 pub fn tab_names_site(title: &str, words: &[String]) -> bool {
     let t = title.to_lowercase();
@@ -705,7 +733,7 @@ pub fn tab_names_site(title: &str, words: &[String]) -> bool {
 async fn wait_for_app_window(
     expected_exe: &str,
     display_name: &str,
-    verify_keywords: &[String],
+    destination: Option<&str>,
     budget: Duration,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
     started: Instant,
@@ -731,12 +759,19 @@ async fn wait_for_app_window(
         if let Some(w) = matching {
             let is_fg = w.hwnd == fg;
             best_match = Some((w.hwnd, w.app_exe.clone(), w.title.clone()));
-            let title_lc = w.title.to_lowercase();
-            let destination_ok = verify_keywords.is_empty()
-                || verify_keywords
-                    .iter()
-                    .any(|kw| !kw.is_empty() && title_lc.contains(&kw.to_lowercase()));
-            if is_fg && destination_ok && crate::agent::capture::foreground_hwnd()==w.hwnd {
+            let destination_ok = match destination {
+                None => true,
+                Some(url) if is_fg && is_browser_exe(&w.app_exe) => {
+                    let (hwnd, url) = (w.hwnd, url.to_owned());
+                    let check = tokio::task::spawn_blocking(move || crate::agent::uia::browser_at(hwnd, &url));
+                    match tokio::time::timeout(Duration::from_millis(750), check).await {
+                        Ok(Ok(found)) => found,
+                        _ => break, // Never pile up UIA calls against a hung window.
+                    }
+                }
+                _ => false,
+            };
+            if is_fg && destination_ok && !cancelled() && crate::agent::capture::foreground_hwnd()==w.hwnd {
                 return Ok(LaunchOutcome {
                     app_exe: w.app_exe.clone(),
                     display_name: display_name.to_string(),

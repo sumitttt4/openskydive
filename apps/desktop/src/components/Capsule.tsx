@@ -65,6 +65,7 @@ export function Capsule() {
   const buddy=useBuddy()
   const [status, setStatus] = useState<DictationStatusPayload>({ phase: "idle", partialText: "", message: null });
   const [bars, setBars] = useState<number[]>(DEFAULT_BARS);
+  const [standby,setStandby]=useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [look, setLook] = useState<OverlayLook>({ style: "capsule", theme: "dark", accent: "#10B981", pet: "" });
   const [shortcut, setShortcut] = useState("Alt+Space");
@@ -82,7 +83,13 @@ export function Capsule() {
       if (disposed) fn();
       else unlisteners.push(fn);
     };
-    listenEvent<AgentStatusEvent>("agent://status", event=>{setAgent(event);setStopError(false)}).then(subscribe);
+    listenEvent<AgentStatusEvent>("agent://status", event=>{setStandby(false);setAgent(event);setStopError(false)}).then(subscribe);
+    listenEvent<number|null>("standby://level", level=>{
+      if(level===null){setStandby(false);setBars(DEFAULT_BARS);return}
+      setAgent(null)
+      setStandby(true)
+      setBars(old=>[...old.slice(1),level])
+    }).then(subscribe);
 
     const applySettings = (s: AppSettings) => {
       setLook(lookFromSettings(s));
@@ -99,6 +106,7 @@ export function Capsule() {
     }).then(subscribe);
 
     listenEvent<DictationStatusPayload>("dictation://status", (payload) => {
+      setStandby(false);
       if (payload.phase === "listening") setAgent(null);
       setStatus(payload);
       if (payload.phase !== "listening") setBars(DEFAULT_BARS);
@@ -134,10 +142,10 @@ export function Capsule() {
           }} />
       ) : <OverlayPill
         look={look}
-        phase={status.phase}
+        phase={standby?"listening":status.phase}
         appExe={status.appExe}
-        message={status.message}
-        partial={showPartials ? status.partialText : ""}
+        message={standby?"Standby":status.message}
+        partial={!standby&&showPartials ? status.partialText : ""}
         bars={bars}
         seconds={(elapsedMs / 1000).toFixed(1)}
         shortcut={formatShortcut(shortcut)}
@@ -192,7 +200,7 @@ export function AgentPill({ agent, progress, dark, stopError, onStop, onResume, 
   const asking = agent.phase === "awaiting_confirm" && !!agent.confirm && !!onAnswer
     && localStorage.getItem("hello-confirm") !== "1";
   const counting = progress && !finished && !asking;
-  const label = asking ? agent.confirm!.commandLabel : (counting && taskLabel(progress.part)) || taskLabel(agent.task) || PHASE_LABEL[agent.phase];
+  const label = asking ? agent.confirm!.commandLabel : agent.phase==="error"&&agent.message ? agent.message : (counting && taskLabel(progress.part)) || taskLabel(agent.task) || PHASE_LABEL[agent.phase];
   const phase = agent.mode === "dry_run" && agent.phase === "acting" ? "Previewing"
     : agent.mode === "dry_run" && agent.phase === "completed" ? "Preview done"
     : asking ? "Approve this step?"
@@ -281,7 +289,7 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
 
   const [label, main] = {
     idle: ["Ready", "Say a task"],
-    listening: [`${finishHint} · ${seconds}s`, latestWords(partial) || (message === "Change" ? "Say what to change" : "Listening…")],
+    listening: message==="Standby"?["Local microphone","Listening…"]:[`${finishHint} · ${seconds}s`, latestWords(partial) || (message === "Change" ? "Say what to change" : "Listening…")],
     transcribing: message ? ["First use takes longer", latestWords(partial) || `${message}…`] : ["On it", latestWords(partial) || "Starting…"],
     pasted: ["Done", message || (app ? `Ready for ${app}` : "OpenSkydive ready")],
     copied: ["Copied", "Press Ctrl + V to paste"],
@@ -321,6 +329,9 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
         <small>{label}</small>
         <strong title={phase === "error" ? message ?? "" : undefined}>{main}</strong>
       </span>
+      {phase==="listening"&&<span className="voiceWave" aria-hidden="true">
+        {bars.slice(-12).map((level,i)=><i key={i} style={{height:3+Math.round(21*Math.max(0,Math.min(1,level)))}}/>)}
+      </span>}
       {phase === "idle" && <span className="taskKeys">{shortcut}</span>}
       {phase === "transcribing" && onStop && (
         <button type="button" className="taskStop" onClick={onStop} title="Stop (or press Esc)" aria-label="Stop">

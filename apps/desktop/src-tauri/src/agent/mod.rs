@@ -2,6 +2,7 @@ pub mod apps;
 pub mod capture;
 pub mod commands;
 pub mod executor;
+pub mod files;
 pub mod hooks;
 pub mod loop_runner;
 pub mod privacy;

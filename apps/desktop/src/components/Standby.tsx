@@ -3,7 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react"
 import {invoke} from "@tauri-apps/api/core"
 import {listenEvent,isTauriRuntime} from "../tauriApi"
 import {SpeechGate,pcm64} from "../live"
-import {afterWake,wakeName} from "../wakeName"
+import {afterWake,wakeName,voiceControl} from "../wakeName"
 
 export const wakeDraft=(text:string)=>afterWake(text)
 
@@ -14,6 +14,13 @@ interface StandbyProps {
   available:boolean
   keepOn?:boolean
   name?:string
+  reading?:boolean
+  interrupt?:()=>void
+  enqueue?:(text:string)=>boolean
+  onFrame?:()=>void
+  onRetry?:()=>void
+  onTiming?:(end:number,hwnd?:number)=>void
+  onMeter?:(level:number|null)=>Promise<number>
   onHalt?:()=>void
   activeRun?:string
   muted?:string
@@ -26,13 +33,13 @@ interface StandbyProps {
 
 // One local capture stream spans idle time, commands, task execution and replies.
 export function Standby({available,draft,device="default",onActive,onPartial,keepOn=false,
-  name=wakeName(),onHalt,activeRun="",muted="",drive=false}:StandbyProps){
-  const context=useRef({activeRun,muted,drive})
+  name=wakeName(),reading=false,interrupt,enqueue,onFrame,onRetry,onTiming,onMeter,onHalt,activeRun="",muted="",drive=false}:StandbyProps){
+  const context=useRef({activeRun,muted,drive,reading})
   const reset=useRef<(()=>void)|null>(null)
   useLayoutEffect(()=>{
-    context.current={activeRun,muted,drive}
+    context.current={activeRun,muted,drive,reading}
     reset.current?.()
-  },[activeRun,muted,name,drive])
+  },[activeRun,muted,name,drive,reading])
   const [on,setOn]=useState(false)
   const [hint,setHint]=useState("")
   const session=useRef<(()=>void)|null>(null)
@@ -40,8 +47,8 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
   const halted=useRef(false)
   const [retry,setRetry]=useState(0)
   const failures=useRef(0)
-  const latest=useRef({draft,onPartial,onHalt,keepOn})
-  latest.current={draft,onPartial,onHalt,keepOn}
+  const latest=useRef({draft,onPartial,onHalt,keepOn,interrupt,enqueue,onFrame,onRetry,onTiming,onMeter})
+  latest.current={draft,onPartial,onHalt,keepOn,interrupt,enqueue,onFrame,onRetry,onTiming,onMeter}
   function halt(){
     halted.current=true
     clearTimeout(restart.current)
@@ -87,7 +94,17 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
     let unlock:(()=>void)|undefined
     let watchdog:ReturnType<typeof setTimeout>|undefined
     let transcriptionTimer:ReturnType<typeof setTimeout>|undefined
-    let pending:Float32Array|undefined
+    let pending:{samples:Float32Array,end:number,window?:Promise<number>}|undefined
+    let mutedSince:number|undefined
+    let decoding:Promise<string|null>|undefined
+    let tentativeBusy=false
+    let foreground:Promise<number>|undefined
+    let metering=false
+    function clearMeter(){
+      if(metering)latest.current.onMeter?.(null)
+      foreground=undefined
+      metering=false
+    }
     // Allow a short pause inside a command. At 20 ms per frame this
     // leaves 440 ms of trailing silence for the local recognizer.
     const gate=new SpeechGate(22)
@@ -95,11 +112,13 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
     const end=(message="")=>{
       if(closed)return
       closed=true
+      clearMeter()
       reset.current=null
       latest.current.onPartial?.("")
       // Recover from device changes, sleep and temporary recognizer failures.
       // Permission denial and explicit stops always require user action.
       if(keepOn&&message&&!halted.current){
+        latest.current.onRetry?.()
         ++failures.current
         setRetry(n=>n+1)
         message+=" Retrying…"
@@ -125,7 +144,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
         awake=false;setHint(keepOn?idle():`Listening for “Hey ${wakeName()}” again.`)
       },ms)
     }
-    const idle=()=>context.current.activeRun
+    const idle=()=>context.current.reading?"Reading reply · Say “Hey "+wakeName()+", stop speaking”":context.current.activeRun
       ? "Working · Say “Hey "+wakeName()+", stop task” or “Hey "+wakeName()+", instead…”"
       : "Listening for “Hey "+wakeName()+"”"
     let previewing=false,probed=0,matched=false
@@ -161,6 +180,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
       finally{previewing=false}
     }
     function sync(){
+      clearMeter();decoding=undefined
       ++epoch
       pending=undefined;gate.reset();clearPreview()
       clearTimeout(followup)
@@ -168,7 +188,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
       const {muted}=context.current
       setHint(muted?muted+" · listening resumes automatically":idle())
     }
-    async function recognize(samples:Float32Array,launch?:Promise<boolean>,heardName=false){
+    async function recognize(samples:Float32Array,endAt:number,windowAtStart?:Promise<number>,launch?:Promise<boolean>,heardName=false,early?:Promise<string|null>){
       const ticket=epoch
       const stale=()=>closed||ticket!==epoch
       const runId=context.current.activeRun
@@ -182,7 +202,11 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
       }
       try{
         const long=!awake&&!heardName&&samples.length>NAME_SAMPLES
-        let text=await hear(long?samples.subarray(0,NAME_SAMPLES):samples)
+        const prepared=early?await early:undefined
+        if(stale())return
+        if(prepared===null)throw Error("Speech unavailable")
+        let text=prepared??await hear(long?samples.subarray(0,NAME_SAMPLES):samples)
+        if(prepared!==undefined)failures.current=0
         if(stale())return
         if(Date.now()>=until){end();return}
         if(long&&wakeDraft(text)!==null){
@@ -193,7 +217,25 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
         }
         if(!keepOn&&/^stop listening[.!?]*$/i.test(text)){halt();return}
         const request=wakeDraft(text)
-        const task=request??(awake?text:"")
+        const task=voiceControl(request??(awake?text:""))
+        if(context.current.reading){
+          // Even an echo with the wake name must never become task input.
+          if(request!==null&&/^(stop|stop reading|stop speaking|quiet|cancel|stop listening)[.!?]*$/i.test(task)){
+            latest.current.interrupt?.()
+            if(/^stop listening/i.test(task))halt()
+          }
+          if(!closed)sync()
+          return
+        }
+        if(keepOn&&/^(stop reading|stop speaking|quiet)[.!?]*$/i.test(task)){
+          latest.current.interrupt?.();sync();return
+        }
+        const queued=/^queue\s+(.+)$/i.exec(task)
+        if(keepOn&&queued&&latest.current.enqueue){
+          sync()
+          setHint(latest.current.enqueue(queued[1])?"Task queued · "+idle():"Queue unavailable or full.")
+          return
+        }
         if(/^stop listening[.!?]*$/i.test(task)){halt();return}
         if(task&&keepOn&&runId){
           awake=false;clearTimeout(followup)
@@ -208,9 +250,11 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
         }
         if(task){
           if(launch)await launch
+          const hwnd=windowAtStart?await windowAtStart:undefined
           if(stale())return
           if(keepOn)sync()
           else end()
+          if(keepOn)latest.current.onTiming?.(endAt,hwnd)
           latest.current.draft(task)
           return
         }
@@ -231,7 +275,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
         working=false
         const next=pending
         pending=undefined
-        if(next&&!closed)void recognize(next)
+        if(next&&!closed)void recognize(next.samples,next.end,next.window)
       }
     }
     try{
@@ -260,28 +304,53 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
         if(closed)return
         if(Date.now()>=until){end();return}
         lastFrame=Date.now()
+        if(keepOn)latest.current.onFrame?.()
+        if(track.muted)mutedSince??=lastFrame
+        else mutedSince=undefined
+        if(mutedSince!==undefined&&lastFrame-mutedSince>=8000){end("Microphone stopped delivering audio.");return}
         if(context.current.muted)return
         const wasHearing=gate.voiced>=4
         const samples=gate.push(data.frame)
         if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.");return}
         if(gate.voiced===4&&gate.detected&&!working)setHint("Hearing speech…")
         if(!samples){
-          if(keepOn&&!previewing&&!working&&gate.voiced>=35&&gate.frames.length-probed>=30)void preview()
+          if(!gate.quiet)decoding=undefined
+          if(keepOn&&!context.current.reading&&!context.current.activeRun&&gate.voiced>=4&&(!metering||gate.frames.length%4===0)){
+            let sum=0
+            for(const x of data.frame)sum+=x*x
+            const handle=latest.current.onMeter?.(Math.min(1,Math.sqrt(sum/data.frame.length)*9))
+            if(!metering)foreground=handle
+            metering=true
+          }
+          // Overlap recognition with the final 240 ms of the pause. If speech
+          // resumes, throw the tentative decode away. Never act on it early.
+          if(keepOn&&!previewing&&!working&&!decoding&&!tentativeBusy&&gate.voiced>=4&&gate.quiet===10&&gate.frames.length<=138){
+            const pcm=new Float32Array(gate.frames.length*320)
+            gate.frames.forEach((frame,i)=>pcm.set(frame,i*320))
+            tentativeBusy=true
+            decoding=invoke<string>("standby_transcribe",{pcm:pcm64(pcm)})
+              .then(s=>s.trim()).catch(()=>null).finally(()=>{tentativeBusy=false})
+          }
+          if(keepOn&&!context.current.reading&&!previewing&&!tentativeBusy&&!working&&gate.voiced>=35&&gate.frames.length-probed>=30)void preview()
           if(wasHearing&&!gate.voiced&&!working){
-            clearPreview()
+            clearMeter();clearPreview()
             awake=false
             clearTimeout(followup)
             setHint(`Steady background noise detected. Say “Hey ${wakeName()}” again.`)
           }
           return
         }
+        const endAt=performance.now()-gate.endpointFrames*20
+        const early=decoding,windowAtStart=foreground
+        decoding=undefined
+        clearMeter()
         const launch=opening,heardName=matched
         clearPreview()
         if(working){
           // Keep the next phrase while the local recognizer processes the wake word.
           if(pending)end("Too many phrases. Restart standby and try again.")
-          else pending=samples
-        }else void recognize(samples,launch,heardName)
+          else pending={samples,end:endAt,window:windowAtStart}
+        }else void recognize(samples,endAt,windowAtStart,launch,heardName,early)
       }
       ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination)
       reset.current=sync
