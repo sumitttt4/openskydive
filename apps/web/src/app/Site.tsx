@@ -306,13 +306,13 @@ function AndroidPanel({loaded,android}:Pick<ReleaseState,"loaded"|"android">){
 }
 
 export function DownloadPanel(){
-  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName,android}=useRelease();
+  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName,android,version}=useRelease();
   const showDirect = loaded && available && !!exe;
-  return <><div className="releaseBox"><small><i/>Windows · x64</small>
-    {beta && <p><strong>Unsigned beta.</strong> For isolated testing only. Windows cannot verify the publisher. Respect any browser or Windows block.</p>}
+  return <><div className="releaseBox"><small><i/>Windows · x64{showDirect && version && " · " + version}</small>
+    {beta && <p><strong>Unsigned preview.</strong> For isolated testing only. Windows cannot verify the publisher. Respect any browser or Windows block.</p>}
     <div className="links">
       {showDirect ? (
-        <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>{beta ? "Download unsigned beta (.exe)" : "Download for Windows (.exe)"}</a>
+        <a className="primary" href={exe?.url || installer} download={exe?.name || true}><Download size={17}/>{beta ? "Download unsigned preview (.exe)" : "Download for Windows (.exe)"}</a>
       ) : (
         <span className="primary disabledBtn"><Download size={17}/>{loaded ? "No public installer yet" : "Checking release…"}</span>
       )}
