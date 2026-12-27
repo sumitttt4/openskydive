@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2 (Windows)
+
+- **Keep listening in other apps.** Turn on Keep listening with a local speech model. Closing the dashboard to the tray keeps the mic active. Start each new task with “Hey Skydive” or your chosen wake name. Say “Hey Skydive, stop listening” or use Stop in the tray to switch it off.
+- **Get a head start.** With a fast local model and Do it for me, a known app can start opening while you finish saying “Hey Skydive, open Chrome and search for…” The Speak button still lets you review a draft.
+- **Change a running task.** Say “Hey Skydive, instead use blue” during a supported desktop task. Say “Hey Skydive, stop task” to end the task and keep listening.
+- **Pick up interrupted work.** Say “Hey Skydive, continue” or choose Continue task in Run History for an eligible Do it for me task. OpenSkydive saves the goal, recent steps and notes locally, checks the screen again and requires fresh approvals. Use the original provider and model. Clear history removes saved progress.
+- **See what happened.** Mission Control shows microphone status, partial speech and the newest steps first. Windows gets a brief chance to focus a text field before typing begins. A stalled planning request can retry once before any input.
+
 ## 0.6.1 (Windows)
 
 - **Voice no longer hangs on slow PCs.** A small, fast English speech model now comes with the app. It answers when your chosen model is slow on your PC, still loading or stuck for 4 seconds. Whisper Large always hands English over to it, unless you turned on translation. Other languages keep the model you chose.
