@@ -307,14 +307,19 @@ it("queues an addressed task during an active run without changing the run",asyn
   expect(invoke).toHaveBeenCalledTimes(2)
 })
 
-it("processes one simulated hour of worklet frames across tray and focus changes",async()=>{
-  const {port,draft,stop}=await setup(true,true)
+it("processes eight simulated hours of worklet frames across tray and focus changes",async()=>{
+  const commands=["open Notepad","next tab","क्रोम खोलो","Chrome kholo"]
+  let frameCount=0
+  const frame=()=>{frameCount++}
+  const {port,draft,stop,view}=await setup(true,true)
+  view.rerender(<Standby available keepOn draft={draft} onFrame={frame}/>)
   try{
     await act(async()=>vi.advanceTimersByTimeAsync(200))
     const silence={data:{frame:new Float32Array(320)}}
     const sound={data:{frame:new Float32Array(320).fill(.085)}}
-    vi.mocked(invoke).mockResolvedValue("Hey Skydive open Notepad")
-    for(let minute=0;minute<60;minute++){
+    for(let minute=0;minute<480;minute++){
+      const command=commands[minute%commands.length]
+      vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive "+command)
       await act(async()=>{
         window.dispatchEvent(new Event(minute%2?"focus":"blur"))
         events.get("standby://hidden")?.()
@@ -324,15 +329,17 @@ it("processes one simulated hour of worklet frames across tray and focus changes
         }
       })
       expect(draft).toHaveBeenCalledTimes(minute+1)
+      expect(draft).toHaveBeenLastCalledWith(command)
     }
-    expect(invoke).toHaveBeenCalledTimes(60)
+    expect(frameCount).toBe(1_440_000)
+    expect(invoke).toHaveBeenCalledTimes(480)
     expect(stop).not.toHaveBeenCalled()
     act(()=>events.get("standby://stop")?.())
     await act(async()=>vi.advanceTimersByTimeAsync(60000))
     expect(stop).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
   }finally{vi.useRealTimers()}
-},20000)
+},90000)
 
 it("keeps the original foreground handle for local input and clears the meter",async()=>{
   const {view,phrase,draft}=await setup(true)
