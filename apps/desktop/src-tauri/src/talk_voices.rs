@@ -1,5 +1,5 @@
 //! Natural talk-back voices. Free, open-source Piper voices that run on this PC with the
-//! bundled sherpa-onnx text-to-speech runner, so replies sound like a person and never
+//! bundled sherpa-onnx library (its command-line runner is the fallback), so replies sound like a person and never
 //! leave the machine. The built-in Windows voice stays the default and the fallback.
 //!
 //! Each voice is two files from Hugging Face (the model and its tokens, about 63 MB).
@@ -42,6 +42,30 @@ const VOICES: &[Voice] = &[
     Voice { id: "voice-hi-in-pratham", piper: "hi_IN-pratham-medium", name: "Pratham", language: "Hindi",
         description: "Male Hindi voice.",
         sha256: "1d77908e8ab724c813c5cefaa48feadc9f2670ec5d145f83bade981c428740a0" },
+    Voice { id: "voice-es-es-davefx", piper: "es_ES-davefx-medium", name: "Dave", language: "Spanish (Spain)",
+        description: "Male voice.",
+        sha256: "329fc723ef304f8688df9ef819eea169a4181f60a77f53e087b19dbca07b09f8" },
+    Voice { id: "voice-es-mx-ald", piper: "es_MX-ald-medium", name: "Ald", language: "Spanish (Mexico)",
+        description: "Male voice.",
+        sha256: "b5e77074846d97651421244167a11d53c762fa41f953de98ab21957a6036eab4" },
+    Voice { id: "voice-fr-fr-siwis", piper: "fr_FR-siwis-medium", name: "Siwis", language: "French",
+        description: "Female voice.",
+        sha256: "830f55d861ce7c8a442fd5593890ff5ee50c9d5efd4c4f42d24d537fe46d2d52" },
+    Voice { id: "voice-de-de-thorsten", piper: "de_DE-thorsten-medium", name: "Thorsten", language: "German",
+        description: "Male voice.",
+        sha256: "1c305abe13dda2f50a9783da3e7645396833cdf2d09f24fa9a823c91293d65a6" },
+    Voice { id: "voice-it-it-paola", piper: "it_IT-paola-medium", name: "Paola", language: "Italian",
+        description: "Female voice.",
+        sha256: "cbe315465f8a0be7db8b40f922fe906cf202996b0e15d388c540e9ac3d4b7fd7" },
+    Voice { id: "voice-pt-br-faber", piper: "pt_BR-faber-medium", name: "Faber", language: "Portuguese (Brazil)",
+        description: "Male voice.",
+        sha256: "39fb6b580d6d40a3230b7a9d0851d282074537b9694892b5b3cd90ff87c6cbb3" },
+    Voice { id: "voice-pl-pl-darkman", piper: "pl_PL-darkman-medium", name: "Darkman", language: "Polish",
+        description: "Male voice.",
+        sha256: "fe8df9888ce02d985472355b3cad5fa2267c8bffa7c09438029bb16d07060adc" },
+    Voice { id: "voice-vi-vn-vais1000", piper: "vi_VN-vais1000-medium", name: "Vais", language: "Vietnamese",
+        description: "Female voice.",
+        sha256: "7264e130a2f2e62c2dd586e3790ba054b669f9f72a2bdb2c0d60207136611576" },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -185,21 +209,28 @@ pub fn speak(models_dir: &Path, runtimes_dir: Option<&Path>, id: &str, text: &st
     // Two files in turn, so a new reply never overwrites the one still playing.
     let out = std::env::temp_dir().join(format!("openskydive-reply-{}.wav", turn % 2));
     let args = tts_args(models_dir, &data, id, text, &out).ok_or("Unknown voice")?;
+    let files = artifacts(id);
+    let (model, tokens) = (models_dir.join(&files[0].0), models_dir.join(&files[1].0));
+    let text = text.to_string();
 
     std::thread::spawn(move || {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = std::process::Command::new(&exe);
-        if let Some(dir) = exe.parent() {
-            cmd.current_dir(dir);
-        }
-        let done = cmd
-            .args(&args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let dir = exe.parent().unwrap_or(Path::new("."));
+        let done = match crate::sherpa_tts::render(dir, &data, &model, &tokens, &text) {
+            Ok(wav) => std::fs::write(&out, wav).is_ok(),
+            Err(e) => {
+                log::warn!("In-process voice failed, using the runner: {e:#}");
+                std::process::Command::new(&exe)
+                    .current_dir(dir)
+                    .args(&args)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }
+        };
         // A newer reply or Esc arrived while this one was rendering: drop it.
         if done && TURN.load(Ordering::SeqCst) == turn {
             play_file(&out);

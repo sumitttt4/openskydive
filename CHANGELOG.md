@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Call it what you like.** Choose your own name in Voice & hotkey on Windows, or Settings on Android, then say "Hey" and that name. "Hey Skydive" keeps working.
+- **Eight more talk-back voices (Windows).** Spanish (Spain and Mexico), French, German, Italian, Brazilian Portuguese, Polish and Vietnamese. The AI is asked to answer in the language you use.
+- **Accents and Hindi are read correctly (Windows).** Natural voices now receive the text directly instead of through the Windows code page.
+
 ## 0.5.0 (Windows)
 
 - **Routines.** Say "When I say good morning, open Outlook then Google Calendar". After that, "good morning" runs both. Steps that only open an app or site don't use your AI. Edit routines in Mission Control.

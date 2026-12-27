@@ -17,7 +17,7 @@ Buttons like Send, Post, Delete and Pay wait for **Allow** unless your request a
 for that action ("post this on X" counts as asking to post).
 
 To start from anywhere, add the **Speak to OpenSkydive** tile to Quick Settings, or turn on
-**Listen for "Hey Skydive"** in Settings.
+**Listen for "Hey Skydive"** in Settings. **Name to call** lets you use another name.
 
 ### Routines
 

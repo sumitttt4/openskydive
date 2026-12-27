@@ -20,16 +20,52 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import java.text.Normalizer
 
 object WakePhrase {
     // Recognisers write the name several ways.
     private val phrase = Regex("^(?:hey|hi|hay|ok|okay)\\s+(?:sky\\s*div(?:e|ing|er)|skydive)\\b\\s*", RegexOption.IGNORE_CASE)
 
     /** What follows "Hey Skydive": null when it wasn't said, "" when nothing followed it. */
-    fun after(heard: String): String? {
+    fun after(heard: String, name: String = DEFAULT): String? {
         val text = heard.trim().replace(Regex("^(\\w+)[,.!]\\s*"), "$1 ")
-        val m = phrase.find(text) ?: return null
-        return text.substring(m.range.last + 1).trimStart(',', '.', '!', '?', ':', ' ').trim()
+        phrase.find(text)?.let { return rest(text, it.range.last + 1) }
+        val want = letters(name)
+        if (want.isEmpty() || want == letters(DEFAULT)) return null
+        val start = hey.find(text)?.range?.last?.plus(1) ?: return null
+        // Recognisers spell names their own way ("Jarvis", "Jar vis"), so allow a near match.
+        val allowed = if (want.length < 5) 0 else if (want.length < 8) 1 else 2
+        var said = ""; var best = allowed + 1; var end = -1
+        for (word in Regex("\\S+").findAll(text, start).take(3)) {
+            said += letters(word.value)
+            val off = distance(said, want)
+            if (off < best) { best = off; end = word.range.last + 1 }
+        }
+        return if (end < 0) null else rest(text, end)
+    }
+
+    /** Null when the name can be used, otherwise what is wrong with it. */
+    fun issue(name: String): String? = when {
+        !Regex("[\\p{L}\\p{M}' -]+").matches(name.trim()) -> "Use letters only."
+        name.trim().split(Regex("\\s+")).size > 2 || name.trim().length > 20 -> "Use one or two short words."
+        letters(name).length < 3 -> "Use at least three letters, so it isn't heard by mistake."
+        else -> null
+    }
+
+    const val DEFAULT = "Skydive"
+    fun name(context: Context): String = Prefs.of(context).getString("wakeName", null)?.takeIf { it.isNotBlank() } ?: DEFAULT
+
+    private val hey = Regex("^(?:hey|hi|hay|ok|okay)\\s+", RegexOption.IGNORE_CASE)
+    private fun rest(text: String, from: Int) = text.substring(from).trimStart(',', '.', '!', '?', ':', ' ').trim()
+    private fun letters(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+    private fun distance(a: String, b: String): Int {
+        var row = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val next = IntArray(b.length + 1); next[0] = i
+            for (j in 1..b.length) next[j] = minOf(row[j] + 1, next[j - 1] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            row = next
+        }
+        return row[b.length]
     }
 
     fun isStop(text: String) = text.trim().trimEnd('.', '!').lowercase() in setOf("stop", "cancel", "stop it")
@@ -68,7 +104,7 @@ class WakeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { turnOff(); return START_NOT_STICKY }
         try {
-            if (Build.VERSION.SDK_INT >= 30) startForeground(1, notification("Say “Hey Skydive”, then your task."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            if (Build.VERSION.SDK_INT >= 30) startForeground(1, notification("Say “Hey ${WakePhrase.name(this)}”, then your task."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: RuntimeException) { stopSelf(); return START_NOT_STICKY }
         if (!running) {
             running = true; current = this
@@ -93,7 +129,7 @@ class WakeService : Service() {
 
     private fun notification(message: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey Skydive", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Wake phrase", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val off = PendingIntent.getService(this, 2, Intent(this, WakeService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_tile).setContentTitle("Microphone is on")
@@ -138,7 +174,7 @@ class WakeService : Service() {
                     // Something else may be using the microphone. Wait longer each time, then give up.
                     else -> if (++failures > 6) {
                         turnOff()
-                        ControlService.instance?.let { it.showPill("“Hey Skydive” turned off: speech isn't working on this phone (code $error).", Phase.STOPPED); it.hidePillLater(6000) }
+                        ControlService.instance?.let { it.showPill("“Hey ${WakePhrase.name(this@WakeService)}” turned off: speech isn't working on this phone (code $error).", Phase.STOPPED); it.hidePillLater(6000) }
                     } else listenSoon(1000L * failures * failures)
                 }
             }
@@ -149,7 +185,7 @@ class WakeService : Service() {
     }
 
     private fun heard(options: List<String>) {
-        val called = options.firstNotNullOfOrNull(WakePhrase::after)
+        val called = WakePhrase.name(this).let { name -> options.firstNotNullOfOrNull { WakePhrase.after(it, name) } }
         val awake = SystemClock.elapsedRealtime() < awakeUntil
         awakeUntil = 0
         val task = called ?: options.firstOrNull()?.takeIf { awake } ?: return

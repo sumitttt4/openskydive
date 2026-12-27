@@ -79,6 +79,8 @@ class MainActivity : Activity(), Agent.Listener {
     private lateinit var micButton: TextView
     private lateinit var wake: Switch
     private lateinit var wakeStatus: TextView
+    private lateinit var wakeName: EditText
+    private lateinit var wakeNameNote: TextView
     private lateinit var routineList: LinearLayout
 
     private var signingIn = false
@@ -312,11 +314,17 @@ class MainActivity : Activity(), Agent.Listener {
         micButton = wide("Allow microphone", false) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST) }
 
         wake = ui.style(Switch(this), 16f, Ui.INK, 600).apply {
-            text = "Listen for “Hey Skydive”"; minHeight = dp(48)
+            text = "Listen for “Hey ${WakePhrase.name(this@MainActivity)}”"; minHeight = dp(48)
             isChecked = prefs.getBoolean("wake", false)
             setOnCheckedChangeListener { _, on -> setWake(on) }
         }
         wakeStatus = ui.text("", 15f, Ui.MUTED)
+        wakeName = field(WakePhrase.DEFAULT).apply {
+            contentDescription = "Name to call"
+            setText(prefs.getString("wakeName", ""))
+            setOnFocusChangeListener { _, focused -> if (!focused) saveWakeName() }
+        }
+        wakeNameNote = ui.text("", 15f, Ui.MUTED)
         routineList = column()
 
         val header = LinearLayout(this).apply {
@@ -329,7 +337,8 @@ class MainActivity : Activity(), Agent.Listener {
             addView(column(header,
                 section("Your AI", vendor, signInButton, note, key, model, baseUrl, freeKey),
                 section("Phone control", controlStatus, controlButton),
-                section("Voice", micStatus, micButton, wake, wakeStatus),
+                section("Voice", micStatus, micButton, wake, wakeStatus,
+                    ui.text("Name to call", 14f, Ui.MUTED, 600), wakeName, wakeNameNote),
                 section("Routines", ui.text("One phrase, several steps. Say “When I say good morning, open Mail then Calendar”, or add one here.", 15f, Ui.MUTED),
                     routineList, wide("Add routine", false) { editRoutine(null) }),
                 section("Privacy", ui.text("While a task runs, your screen and request go to the AI you chose. Password boxes and visible keys are blacked out, and tasks stop on banks, payment pages and password managers.\n\nSend, Post, Delete and Pay wait for your OK unless your own words asked for them.", 15f, Ui.MUTED))
@@ -402,8 +411,21 @@ class MainActivity : Activity(), Agent.Listener {
 
     // ---- State --------------------------------------------------------------
 
+    private fun saveWakeName() {
+        val name = wakeName.text.toString().trim().replace(Regex("\\s+"), " ")
+        val issue = if (name.isEmpty()) null else WakePhrase.issue(name)
+        if (issue == null && name != Prefs.of(this).getString("wakeName", "")) {
+            Prefs.of(this).edit().putString("wakeName", name).apply()
+            // Refresh the notification, which says what to call.
+            if (WakeService.running) WakeService.start(this)
+        }
+        wakeNameNote.text = issue ?: "Uncommon names of two or more syllables work best. “Hey Skydive” always works too."
+        wake.text = "Listen for “Hey ${WakePhrase.name(this)}”"
+    }
+
     private fun save() {
         if (!::vendor.isInitialized) return
+        saveWakeName()
         Prefs.of(this).edit().putString("vendor", Vendor.values()[vendor.selectedItemPosition].name)
             .putString("key", key.text.toString().trim()).putString("model", model.text.toString().trim())
             .putString("url", baseUrl.text.toString().trim()).apply()
@@ -447,7 +469,8 @@ class MainActivity : Activity(), Agent.Listener {
         micStatus.text = if (mic) "Microphone allowed. You can also add the Speak to OpenSkydive tile to Quick Settings." else "Needed to speak tasks. You can still type them."
         micButton.shownIf(!mic)
         val canWake = WakeService.supported(this)
-        wake.isEnabled = canWake
+        wake.isEnabled = canWake; wakeName.isEnabled = canWake
+        if (wakeNameNote.text.isEmpty()) saveWakeName()
         if (wake.isChecked != Prefs.of(this).getBoolean("wake", false)) wake.isChecked = !wake.isChecked
         wakeStatus.text = if (canWake) "The microphone stays on while the phone is unlocked and uses more battery. Speech is recognised on this phone. Anyone nearby can say it."
             else "This phone can't recognise speech by itself, so this isn't available. It needs Android 12 or later with offline speech."

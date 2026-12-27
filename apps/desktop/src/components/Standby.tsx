@@ -3,11 +3,9 @@ import {useEffect,useRef,useState} from "react"
 import {invoke} from "@tauri-apps/api/core"
 import {listenEvent,isTauriRuntime} from "../tauriApi"
 import {SpeechGate,pcm64} from "../live"
+import {afterWake,wakeName} from "../wakeName"
 
-export function wakeDraft(text:string){
-  const match=/^hey[,.!\s]+sky[\s-]*dive\b[,!.?:\s-]*(.*)$/i.exec(text.trim())
-  return match?match[1].trim():null
-}
+export const wakeDraft=(text:string)=>afterWake(text)
 
 // Speech is only transcribed on this PC here. keepOn stays on and starts again after each task.
 export function Standby({available,draft,device="default",onActive,keepOn=false}:{available:boolean,keepOn?:boolean,draft:(s:string)=>void,device?:string,onActive?:(value:boolean)=>void}){
@@ -75,12 +73,12 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
           clearTimeout(followup)
           followup=setTimeout(()=>{
             if(closed||working||gate.voiced>=4)return
-            awake=false;setHint("Listening for “Hey Skydive” again.")
+            awake=false;setHint(`Listening for “Hey ${wakeName()}” again.`)
           },8000)
         }else {
           awake=false
           clearTimeout(followup)
-          setHint(text?"Speech heard. Try “Hey Skydive” again.":"No words detected. Say “Hey Skydive” again.")
+          setHint(text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
         }
       }catch{
         end("Couldn’t transcribe. Test your local speech model in Diagnostics.")
@@ -114,7 +112,7 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
           if(wasHearing&&!gate.voiced&&!working){
             awake=false
             clearTimeout(followup)
-            setHint("Steady background noise detected. Say “Hey Skydive” again.")
+            setHint(`Steady background noise detected. Say “Hey ${wakeName()}” again.`)
           }
           return
         }
@@ -125,7 +123,7 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
         }else void recognize(samples)
       }
       ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination)
-      setHint("Listening for “Hey Skydive”")
+      setHint(`Listening for “Hey ${wakeName()}”`)
       watchdog=setTimeout(()=>{if(!closed&&!received&&!working)setHint("No speech yet. Check your microphone in Voice.")},12000)
     }catch(e){
       end(e instanceof Error&&e.message.startsWith("Selected microphone")?e.message:"Could not open the microphone. Check Windows permissions.")
@@ -133,8 +131,8 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
   }
   if(!on&&!available&&!hint)return null
   return <div className="standbyPanel">
-    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title={keepOn?"Say Hey Skydive, then your task.":"Say Hey Skydive, then your task. Opens a draft only."} onClick={()=>{
-      if(on){halted.current=true;session.current?.()}else{halted.current=false;void start()}}}>{on?"Stop standby mic":"Hey Skydive · standby"}</button>
+    <button className="osLink" disabled={!on&&!available} aria-pressed={on} title={`Say Hey ${wakeName()}, then your task.${keepOn?"":" Opens a draft only."}`} onClick={()=>{
+      if(on){halted.current=true;session.current?.()}else{halted.current=false;void start()}}}>{on?"Stop standby mic":`Hey ${wakeName()} · standby`}</button>
     {hint&&<p role="status">{hint}</p>}
     {on&&(keepOn?<small>The mic stays on. Speech is recognized on this PC.</small>:<small>Local mic · 15 min max<br/>Say your task after the wake phrase. Review before running.</small>)}
   </div>

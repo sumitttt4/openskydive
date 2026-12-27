@@ -60,3 +60,10 @@ Benson is MIT licensed:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+Talk-back voices are downloaded by the user from the Piper project
+(https://huggingface.co/rhasspy/piper-voices). Voices that require attribution:
+- Siwis (French): SIWIS French Speech Synthesis Database, CC BY 4.0,
+  https://datashare.is.ed.ac.uk/handle/10283/2353
+- Vais (Vietnamese): VAIS-1000 Vietnamese Speech Synthesis Corpus, CC BY 4.0,
+  https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus

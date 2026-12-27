@@ -1,4 +1,6 @@
 import {Standby} from "./Standby"
+import {WakeName} from "./WakeName";
+import {wakeName} from "../wakeName";
 import {Routines} from "./Routines"
 import {useBook,parseReminder} from "../assistant"
 import {AssistantPanel,ReminderBar} from "./Assistant"
@@ -411,6 +413,7 @@ export function SkydiveDashboard({
   // "Hey Skydive" kept on runs what you said; approvals still apply.
   // State, not a ref, so it always changes together with the task text it is compared to.
   const [spoken,setSpoken]=useState("");
+  const [calledName,setCalledName]=useState(wakeName);
   useEffect(()=>{
     if(!spoken)return;
     // Edited since: leave it for the user to run.
@@ -1124,7 +1127,7 @@ export function SkydiveDashboard({
                   onChange={(e) => saveAgentSettings({ voiceToAgent: e.target.checked })}/>
               </label>
               <label className="setRow">
-                <div><strong>Keep listening for “Hey Skydive”</strong>
+                <div><strong>Keep listening for “Hey {calledName}”</strong>
                   <p>{settings.byok.enabled?"Needs a speech model on this PC. Turn off your speech provider to use it.":"Say it, then your task. The mic stays on while OpenSkydive is open, speech is recognized on this PC, and anyone nearby can say it. Risky steps still ask you."}</p></div>
                 <input type="checkbox" className="setSwitch" checked={settings.wakeWord} disabled={settings.byok.enabled}
                   onChange={async e=>{
@@ -1132,6 +1135,7 @@ export function SkydiveDashboard({
                     catch(err){setErrorBanner(String(err))}
                   }}/>
               </label>
+              <WakeName disabled={settings.byok.enabled} onChange={setCalledName}/>
             </section>
 
             <section className="setGroup" aria-labelledby="voiceInput">

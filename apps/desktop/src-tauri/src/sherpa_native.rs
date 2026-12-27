@@ -19,9 +19,9 @@ pub const PINNED_VERSION: &str = "1.13.8";
 const IDLE_UNLOAD: Duration = Duration::from_secs(30 * 60);
 
 #[cfg(windows)]
-const LIB_NAME: &str = "sherpa-onnx-c-api.dll";
+pub(crate) const LIB_NAME: &str = "sherpa-onnx-c-api.dll";
 #[cfg(not(windows))]
-const LIB_NAME: &str = "libsherpa-onnx-c-api.so";
+pub(crate) const LIB_NAME: &str = "libsherpa-onnx-c-api.so";
 
 type CreateRecognizer =
     unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerConfig) -> *const SherpaOnnxOfflineRecognizer;
@@ -66,7 +66,7 @@ impl Drop for Recognizer {
 }
 
 #[cfg(windows)]
-fn open_library(path: &Path) -> Result<libloading::Library> {
+pub(crate) fn open_library(path: &Path) -> Result<libloading::Library> {
     // Resolve onnxruntime.dll from the runtime folder rather than the app folder.
     const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
     let lib = unsafe { libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }?;
@@ -74,7 +74,7 @@ fn open_library(path: &Path) -> Result<libloading::Library> {
 }
 
 #[cfg(not(windows))]
-fn open_library(path: &Path) -> Result<libloading::Library> {
+pub(crate) fn open_library(path: &Path) -> Result<libloading::Library> {
     Ok(unsafe { libloading::Library::new(path) }?)
 }
 
@@ -104,7 +104,7 @@ fn load_api(runtime_dir: &Path) -> Result<Api> {
     }
 }
 
-fn cstring(path: &Path) -> Result<CString> {
+pub(crate) fn cstring(path: &Path) -> Result<CString> {
     CString::new(path.to_string_lossy().into_owned()).map_err(|_| anyhow!("path contains a NUL byte"))
 }
 

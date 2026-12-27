@@ -45,6 +45,14 @@ let previewVoices: TalkVoice[] = [
   voiceSeed("voice-en-gb-alba", "Alba", "English (UK)", "Soft Scottish English female voice."),
   voiceSeed("voice-hi-in-priyamvada", "Priyamvada", "Hindi", "Female Hindi voice."),
   voiceSeed("voice-hi-in-pratham", "Pratham", "Hindi", "Male Hindi voice."),
+  voiceSeed("voice-es-es-davefx", "Dave", "Spanish (Spain)", "Male voice."),
+  voiceSeed("voice-es-mx-ald", "Ald", "Spanish (Mexico)", "Male voice."),
+  voiceSeed("voice-fr-fr-siwis", "Siwis", "French", "Female voice."),
+  voiceSeed("voice-de-de-thorsten", "Thorsten", "German", "Male voice."),
+  voiceSeed("voice-it-it-paola", "Paola", "Italian", "Female voice."),
+  voiceSeed("voice-pt-br-faber", "Faber", "Portuguese (Brazil)", "Male voice."),
+  voiceSeed("voice-pl-pl-darkman", "Darkman", "Polish", "Male voice."),
+  voiceSeed("voice-vi-vn-vais1000", "Vais", "Vietnamese", "Female voice."),
 ];
 
 export async function listenEvent<T>(

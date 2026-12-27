@@ -1,6 +1,7 @@
 import type {ProviderConfig} from "./types"
 import type {Look} from "./components/Buddy"
 import type {Engine} from "./streamSpeech"
+import {afterWake} from "./wakeName"
 export interface Options{
   continuity?:boolean
   arrowsOnly?:boolean
@@ -21,7 +22,9 @@ export interface Options{
   proposal?:(goal:string)=>void
 }
 export function route(text:string,options:Options){
- const phrase=text.trim().replace(/^task[,.:]\s*/i,"task ")
+ // Your own name for it counts the same as "Hey Skydive".
+ const called=afterWake(text)
+ const phrase=called?"Hey Skydive, "+called:text.trim().replace(/^task[,.:]\s*/i,"task ")
  if(/^((please )?stop|cancel|end live|stop listening)[.!?]*$/i.test(phrase))return "stop"
  if(/^(stop|pause|cancel) task[.!?]*$/i.test(phrase))return "stop task"
  const woken=/^(hey )?skydive[,.! ]+/i.test(phrase)
