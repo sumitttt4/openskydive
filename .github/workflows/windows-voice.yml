@@ -1,0 +1,29 @@
+name: Windows voice reliability
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["voice-check/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  standby:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Simulate eight hours and exercise standby recovery, interruption and queue controls
+        run: npm test -- src/__tests__/standby.test.tsx src/__tests__/day.test.tsx --reporter=verbose
+      - name: Benchmark speech gate and navigation
+        run: |
+          npx --no-install vite-node scripts/bench-live.ts
+          npx --no-install vite-node scripts/bench-voice.ts
