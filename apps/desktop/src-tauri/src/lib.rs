@@ -2552,6 +2552,24 @@ pub fn run() {
             if option_env!("OPENSKYDIVE_UPDATE_KEY").is_some_and(|key|!key.is_empty()) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
+            #[cfg(feature = "voice-soak")]
+            {
+                use std::io::Write;
+                use tauri::Listener;
+                if let Ok(id) = std::env::var("OPENSKYDIVE_SOAK_ID") {
+                    let nonce = uuid::Uuid::parse_str(&id)?;
+                    let path = std::env::temp_dir().join(format!("openskydive-{nonce}.jsonl"));
+                    let report = std::sync::Mutex::new(std::fs::OpenOptions::new().create_new(true).write(true).open(path)?);
+                    app.listen("voice-soak", move |event| {
+                        // Test-only numeric counters. Never log audio or dashboard content.
+                        if let Ok(data) = serde_json::from_str::<std::collections::BTreeMap<String, u64>>(event.payload()) {
+                            if let Ok(mut file) = report.lock() {
+                                let _ = writeln!(file, "{}", serde_json::json!(data));
+                            }
+                        }
+                    });
+                }
+            }
             let handle = app.handle();
             let state = app.state::<AppState>();
             if let Ok(res) = app.path().resource_dir() {
