@@ -764,6 +764,60 @@ pub fn route_request(raw: &str, mode: AgentMode, sensitive_apps: &[String]) -> R
     }
 }
 
+fn opens_known(raw: &str, sensitive_apps: &[String]) -> Option<RoutedPlan> {
+    let decision = route_request(raw, AgentMode::Drive, sensitive_apps);
+    let known = match &decision.plan {
+        RoutedPlan::ApplicationLaunch { app_name, .. } => known_alias(app_name).is_some(),
+        RoutedPlan::BrowserNavigation { url, .. } => crate::agent::apps::site_root(url).is_some(),
+        _ => false,
+    };
+    known.then_some(decision.plan)
+}
+
+/// Whether the whole request only opens one known app or site.
+pub fn only_opens(text: &str) -> bool {
+    static OPEN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(?:open|launch)\s").unwrap());
+    OPEN.is_match(&normalize_input(text.trim())) && opens_known(text, &[]).is_some()
+}
+
+/// What a sentence that is still being spoken already allows to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EarlyOpen {
+    /// Too early to tell.
+    Wait,
+    /// "Open YouTube and ...": the app or site is settled, the rest can follow.
+    Open(RoutedPlan),
+    /// Nothing in this sentence may start early.
+    No,
+}
+
+/// Only a known app or site front page opens early, and only once the next word shows that
+/// its name is complete ("open YouTube Music and" is not YouTube). Opening is harmless if
+/// the user changes their mind; nothing else ever starts before the sentence ends.
+pub fn early_open(partial: &str, sensitive_apps: &[String]) -> EarlyOpen {
+    static START: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(?:open|launch)\b").unwrap());
+    static TARGET: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)^((?:open|launch)\s+[^,;]{2,40}?)[,.;]?\s+(?:and|then)\b").unwrap()
+    });
+    static CHANGED: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)\b(?:never ?mind|cancel|forget it|actually|instead|no wait|don'?t|do not)\b").unwrap()
+    });
+    let text = partial.trim();
+    let norm = normalize_input(text);
+    if CHANGED.is_match(text) {
+        return EarlyOpen::No;
+    }
+    if !START.is_match(&norm) {
+        // One or two words can still be a polite start: "Hey Skydive", "could you".
+        return if text.split_whitespace().count() < 4 { EarlyOpen::Wait } else { EarlyOpen::No };
+    }
+    match TARGET.captures(&norm) {
+        Some(c) => opens_known(&c[1], sensitive_apps).map_or(EarlyOpen::No, EarlyOpen::Open),
+        None if norm.split_whitespace().count() > 8 => EarlyOpen::No,
+        None => EarlyOpen::Wait,
+    }
+}
+
 /// Strictly read-only speculative intent predictor for partial spoken transcripts.
 /// Never triggers side effects; only identifies an app or website host to prewarm.
 pub fn predict_speculative(partial: &str) -> Option<SpeculativeHint> {
@@ -838,6 +892,24 @@ mod tests {
             "cmd.exe".into(),
             "keepass.exe".into(),
         ]
+    }
+
+    #[test]
+    fn opens_early_only_when_the_name_is_complete_and_known() {
+        let early = |t: &str| early_open(t, &defaults());
+        for yes in ["Open YouTube and", "Hey Skydive, open YouTube and find a Rust", "please open Chrome, then search", "open Notepad and write a list"] {
+            assert!(matches!(early(yes), EarlyOpen::Open(_)), "{yes}: {:?}", early(yes));
+        }
+        for wait in ["", "Open", "Open YouTube", "Hey Skydive", "could you"] {
+            assert_eq!(early(wait), EarlyOpen::Wait, "{wait}");
+        }
+        for no in ["Don't open Chrome and", "How do I open Chrome and", "Open YouTube and actually", "Send this to Maya and",
+            "Open Chrome or Edge and go", "Open my bank statement and pay", "Open cmd and run", "Open PowerShell and run"] {
+            assert_eq!(early(no), EarlyOpen::No, "{no}");
+        }
+        assert_ne!(early("open YouTube Music and play"), early("open YouTube and play"));
+        assert!(only_opens("Open YouTube.") && only_opens("open Chrome"));
+        assert!(!only_opens("Open Chrome and search for shoes") && !only_opens("Delete Chrome") && !only_opens("Open the report"));
     }
 
     #[test]

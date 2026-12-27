@@ -152,7 +152,9 @@ pub fn execute_command(
         AgentCommand::Wait { ms } => {
             std::thread::sleep(Duration::from_millis((*ms).min(10_000)));
         }
-        AgentCommand::Inspect { .. }
+        // The run loop watches the screen for this one.
+        AgentCommand::WaitFor { .. }
+        | AgentCommand::Inspect { .. }
         | AgentCommand::Say { .. }
         | AgentCommand::Note { .. }
         | AgentCommand::Done { .. } => {}

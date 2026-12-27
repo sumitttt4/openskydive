@@ -814,6 +814,16 @@ mod win_uia {
 
 pub use win_uia::{inspect_window, invoke_nearby_control, process_start_time, switch_to_tab};
 
+/// Whether `text` shows in the window: in its title, a control's name or the page text.
+pub fn shows_text(inspection: &WindowInspection, text: &str) -> bool {
+    let wanted = text.trim().to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&wanted);
+    !wanted.is_empty()
+        && (has(&inspection.title)
+            || has(&inspection.page_text)
+            || inspection.elements.iter().any(|e| !e.is_password && has(&e.name)))
+}
+
 /// Formats a compact, token-efficient Windows UI Automation summary to ground
 /// the planner's clicks on a 0..1000 grid.
 pub fn format_uia_hints(inspection: &WindowInspection, max_items: usize) -> String {

@@ -21,6 +21,8 @@ pub enum AgentCommand {
     TypeText { text: String },
     Press { keys: Vec<String> },
     Wait { ms: u64 },
+    /// Waits on this PC until a text appears, or disappears, in the window in front.
+    WaitFor { text: String, gone: bool, ms: u64 },
     Inspect { x: f64, y: f64, w: f64, h: f64 },
     Say { text: String },
     Note { text: String },
@@ -81,6 +83,9 @@ impl AgentCommand {
             }
             AgentCommand::Press { keys } => format!("Press {}", keys.join("+")),
             AgentCommand::Wait { ms } => format!("Wait {}ms", ms),
+            AgentCommand::WaitFor { text, gone, .. } => {
+                format!("Wait until \"{text}\" {}", if *gone { "is gone" } else { "appears" })
+            }
             AgentCommand::Inspect { x, y, w, h } => {
                 format!("Inspect ({:.0},{:.0} {:.0}x{:.0})", x, y, w, h)
             }
@@ -173,6 +178,8 @@ pub fn parse_command_line(raw: &str) -> ParsedLine {
         "type" | "write" => "type",
         "press" | "key" | "hotkey" | "keypress" => "press",
         "wait" | "sleep" => "wait",
+        "waitfor" | "wait_for" => "waitfor",
+        "waitgone" | "wait_gone" => "waitgone",
         "inspect" | "zoom" => "inspect",
         "say" => "say",
         "note" => "note",
@@ -215,6 +222,7 @@ pub fn parse_command_line(raw: &str) -> ParsedLine {
         "wait" => parse_nums(rest, 1).map(|n| AgentCommand::Wait {
             ms: (n[0].max(0.0) as u64).min(10_000),
         }),
+        "waitfor" | "waitgone" => parse_wait_for(rest, canonical == "waitgone"),
         "inspect" => parse_nums(rest, 4).map(|n| AgentCommand::Inspect {
             x: n[0],
             y: n[1],
@@ -240,6 +248,20 @@ pub fn parse_command_line(raw: &str) -> ParsedLine {
             reason,
         },
     }
+}
+
+/// `waitfor "Sent" 8000`: the text in quotes, then an optional limit in milliseconds.
+fn parse_wait_for(rest: &str, gone: bool) -> Result<AgentCommand, String> {
+    let (quoted, limit) = match rest.rfind('"') {
+        Some(end) => (&rest[..=end], rest[end + 1..].trim()),
+        None => (rest, ""),
+    };
+    let text = parse_string_arg(quoted)?.trim().to_string();
+    if text.is_empty() || text.chars().count() > 80 {
+        return Err("waitfor needs a short text in quotes".into());
+    }
+    let ms = if limit.is_empty() { 8000 } else { parse_nums(limit, 1)?[0].max(0.0) as u64 };
+    Ok(AgentCommand::WaitFor { text, gone, ms: ms.clamp(250, 20_000) })
 }
 
 fn split_verb(s: &str) -> (&str, &str) {
@@ -396,6 +418,16 @@ pub fn normalize_windows_key(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_waits_for_text() {
+        let parse = |l: &str| match parse_command_line(l) { ParsedLine::Command { cmd, .. } => Some(cmd), _ => None };
+        assert_eq!(parse("waitfor \"Message sent\" 5000"), Some(AgentCommand::WaitFor { text: "Message sent".into(), gone: false, ms: 5000 }));
+        assert_eq!(parse("waitgone \"Uploading\""), Some(AgentCommand::WaitFor { text: "Uploading".into(), gone: true, ms: 8000 }));
+        assert_eq!(parse("waitfor(\"Save\", 90000)"), Some(AgentCommand::WaitFor { text: "Save".into(), gone: false, ms: 20_000 }));
+        assert_eq!(parse("waitfor \"\""), None);
+        assert!(!AgentCommand::WaitFor { text: "x".into(), gone: false, ms: 1 }.is_mutating());
+    }
 
     #[test]
     fn parses_streaming_chunks_and_lenient_syntax() {

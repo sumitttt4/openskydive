@@ -208,6 +208,8 @@ scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)
 type "text"               (types Unicode text into the focused field; \n for Enter)
 press KEY[+KEY]           (Windows shortcuts: e.g. press win+s, press ctrl+l, press ctrl+t, press alt+tab, press enter)
 wait MS                   (max 10000)
+waitfor "text" [MS]       (continues the moment this text shows in the window; default 8000, max 20000)
+waitgone "text" [MS]      (continues the moment this text is gone, such as "Uploading")
 inspect X Y W H           (zoom into a region on the 0-1000 grid; you receive the crop next turn)
 say "short reply"         (brief spoken/HUD status update to the user)
 note "text"               (remember something for later turns)
@@ -217,6 +219,7 @@ How to work on Windows:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot and Windows UI Automation tree showing the result.
 - End the turn after anything that changes the screen significantly (launching an app, loading a page, opening a dialog).
+- When that change takes time, add one waitfor or waitgone line right after it, with a word you are sure will show or go. Prefer it over wait MS.
 - Prefer reliable Windows shortcuts: win+s opens Windows Search, ctrl+l focuses the browser address bar, ctrl+t opens a new tab, alt+tab switches apps, win+e opens File Explorer.
 - Use the provided Windows UI Automation control coordinates when available; click the center of targets.
 - Never guess coordinates outside 0..1000.

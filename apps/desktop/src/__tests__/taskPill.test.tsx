@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { AgentPill, taskLabel } from "../components/Capsule";
+import { AgentPill, OverlayPill, taskLabel } from "../components/Capsule";
 import type { AgentStatusEvent } from "../types";
 
 const event = (phase: AgentStatusEvent["phase"], task = "play 2048."): AgentStatusEvent => ({
@@ -16,6 +16,16 @@ describe("task pill", () => {
     render(<AgentPill agent={event("acting")} dark stopError={false} onStop={() => {}} onResume={() => {}} />);
     expect(screen.getByRole("status").textContent).toContain("Play 2048");
     expect(screen.getByRole("status").textContent).toContain("Working");
+  });
+
+  it("asks what to change while a task is on hold, and never says it is transcribing", () => {
+    const look = { style: "capsule", theme: "dark", accent: "#10B981", pet: "" } as const;
+    const pill = { look, bars: [0], seconds: "1.0", shortcut: "Alt+Space" };
+    const { container, rerender } = render(<OverlayPill {...pill} phase="listening" message="Change" />);
+    expect(container.textContent).toContain("Say what to change");
+    rerender(<OverlayPill {...pill} phase="transcribing" partial="make it red" />);
+    expect(container.textContent).toContain("make it red");
+    expect(container.textContent).not.toMatch(/transcrib/i);
   });
 
   it("approves or skips a step from the pill, but not with Windows Hello on", () => {
