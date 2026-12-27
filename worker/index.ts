@@ -259,6 +259,12 @@ function redirectToVersionedAsset(asset: ReleaseAssetInfo | null): Response {
 // so a new build can be listed here before a person publishes it.
 const PREVIEWS = [
   {
+    version: "0.6.1", tag: "test-0.6.1-52111634276",
+    exe: "73a9292981be69c25ecf0b55830444ae430730bc46508ad41f8d700afb20a1e4",
+    msi: "dbf4b8725ea4b663fbdc8a6b5e88aad78dbbbf744e0df68666d3f18c64445032",
+    sums: "3021afaa485126e4be6f4aab481ff3310f16a70f13a3a2e703bf2e4c859f5da8",
+  },
+  {
     version: "0.6.0", tag: "test-0.6.0-52101739927",
     exe: "398df8250f129730954d597e59fe8821db8dcc5e34e212be27a67dd6e55f58e3",
     msi: "d1318b90fde7382bf2ebdce8385841aa89d8a6aa3250552f2aecf8502171f3a5",
