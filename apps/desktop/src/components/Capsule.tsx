@@ -268,12 +268,12 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
   const problem = phase === "error" ? voiceProblem(message) : null;
   const finishHint = message === "Review" ? "Pause to review"
     : message === "Tap again" ? `${shortcut} to finish`
-    : message === "Release" ? "Release to finish" : "Listening";
+    : message === "Change" ? "Task on hold" : message === "Release" ? "Release to finish" : "Listening";
 
   const [label, main] = {
     idle: ["Ready", "Say a task"],
-    listening: [`${finishHint} · ${seconds}s`, latestWords(partial) || "Listening…"],
-    transcribing: message ? ["First use takes longer", `${message}…`] : ["One moment", "Transcribing…"],
+    listening: [`${finishHint} · ${seconds}s`, latestWords(partial) || (message === "Change" ? "Say what to change" : "Listening…")],
+    transcribing: message ? ["First use takes longer", latestWords(partial) || `${message}…`] : ["On it", latestWords(partial) || "Starting…"],
     pasted: ["Done", message || (app ? `Ready for ${app}` : "OpenSkydive ready")],
     copied: ["Copied", "Press Ctrl + V to paste"],
     error: [problem?.hint ?? "", problem?.title ?? "Voice command failed"],

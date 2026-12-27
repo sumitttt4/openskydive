@@ -71,6 +71,27 @@ pub struct DictationStatusPayload {
     pub style: Option<AppToneStyle>,
 }
 
+struct Opening {
+    cancelled: Arc<AtomicBool>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+/// Opens the app or site a spoken sentence starts with. Only in Do it for me, where the
+/// finished sentence would open it without asking as well.
+fn open_early(app: &AppHandle, plan: agent::router::RoutedPlan, sensitive: Vec<String>) {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop = cancelled.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        if let Err(e) = agent::loop_runner::open_plan(&plan, &sensitive, &move || stop.load(Ordering::SeqCst)).await {
+            // The full sentence runs next and reports anything that is really wrong.
+            log::info!("Could not open early: {e:#}");
+        }
+    });
+    if let Ok(mut guard) = app.state::<AppState>().opening.lock() {
+        *guard = Some(Opening { cancelled, task });
+    }
+}
+
 pub struct AppState {
     pub storage: Arc<Storage>,
     pub models_dir: PathBuf,
@@ -79,12 +100,16 @@ pub struct AppState {
     pub recorder: Mutex<Option<AudioCaptureHandle>>,
     /// Decodes the running recording at each pause.
     early: Mutex<Option<Arc<early::Early>>>,
+    /// The app or site that is opening while the user still talks.
+    opening: Mutex<Option<Opening>>,
     pub meeting_recorder: Mutex<Option<MeetingCaptureHandle>>,
     pub mic_test: Mutex<Option<AudioCaptureHandle>>,
     pub active_context: Mutex<Option<(ForegroundContext, bool)>>,
     pub shortcuts_paused: AtomicBool,
     pub is_listening: AtomicBool,
     finishing_voice: AtomicBool,
+    /// The recording is a change to the task that is running.
+    changing_task: AtomicBool,
     /// Last text we pasted, for the "paste last dictation" shortcut.
     pub last_text: Mutex<Option<String>>,
     /// What we last typed or pasted, where, and when: lets "scratch that" remove it.
@@ -116,12 +141,14 @@ impl AppState {
             runtimes_dir: std::sync::OnceLock::new(),
             recorder: Mutex::new(None),
             early: Mutex::new(None),
+            opening: Mutex::new(None),
             meeting_recorder: Mutex::new(None),
             mic_test: Mutex::new(None),
             active_context: Mutex::new(None),
             shortcuts_paused: AtomicBool::new(false),
             is_listening: AtomicBool::new(false),
             finishing_voice: AtomicBool::new(false),
+            changing_task: AtomicBool::new(false),
             last_text: Mutex::new(None),
             last_injected: Mutex::new(None),
             recent_issues: Mutex::new(std::collections::VecDeque::new()),
@@ -418,7 +445,10 @@ fn disarm_cancel_key(app: &AppHandle) {
 }
 
 fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), String> {
-    if state.finishing_voice.load(Ordering::SeqCst) || state.agent_runtime.running.load(Ordering::SeqCst) {
+    // During a task, the shortcut listens for a change to it: "actually, make it red".
+    let running = state.agent_runtime.running.load(Ordering::SeqCst);
+    let changing = running && !draft && state.agent_runtime.takes_changes();
+    if state.finishing_voice.load(Ordering::SeqCst) || (running && !changing) {
         return Err("Finish or stop the current task before recording.".into());
     }
     if app.state::<live::Live>().0.lock().map_err(|_|"Live session busy")?.is_some() {
@@ -432,6 +462,10 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         .storage
         .get_settings()
         .unwrap_or_else(|_| AppSettings::default());
+    if changing && !settings.agent.voice_to_agent {
+        state.is_listening.store(false, Ordering::SeqCst);
+        return Err("Finish or stop the current task before recording.".into());
+    }
     let rules = state.storage.list_app_styles().unwrap_or_default();
     let fg_ctx = resolve_foreground_context(&rules);
 
@@ -457,6 +491,11 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         *guard = Some((fg_ctx.clone(), draft));
     }
     let seq = state.capture_seq.fetch_add(1, Ordering::SeqCst) + 1;
+
+    state.changing_task.store(changing, Ordering::SeqCst);
+    if changing {
+        state.agent_runtime.killswitch.hold_for_voice();
+    }
 
     show_capsule_no_focus(app, &settings);
     // Load the speech model while the user talks, so the phrase decodes right away.
@@ -510,7 +549,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         let released_missed = watch_release_vk
             .is_some_and(|vk| elapsed >= 600 && !is_vk_physically_down(vk));
         let too_long = (max_ms > 0 && elapsed >= max_ms) || ((tap_agent || draft) && elapsed>=60000);
-        let wait_ms = if end_sooner && voice.sounds_finished() { early::FINISHED_MS.min(silence_ms) } else { silence_ms };
+        let wait_ms = if let (true, Some(ms)) = (end_sooner, voice.finished_after()) { ms.min(silence_ms) } else { silence_ms };
         let quiet = silence_ms > 0
             && voice.heard.load(Ordering::Relaxed)
             && elapsed.saturating_sub(voice.last_voice_ms.load(Ordering::Relaxed)) >= wait_ms;
@@ -527,14 +566,27 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         }
     }) {
         Ok(handle) => {
-            let hint = if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
+            let hint = if changing { "Change" } else if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
                 "Tap again"
             } else { "Release" };
             // Never with a cloud speech key: every pause would send the recording again.
+            let opens = (!changing && settings.agent.voice_to_agent && settings.agent.mode == agent::executor::AgentMode::Drive).then(|| {
+                let (app, sensitive) = (app.clone(), settings.agent.sensitive_apps.clone());
+                Box::new(move |text: &str| {
+                    let found = agent::router::early_open(text, &sensitive);
+                    let state = app.state::<AppState>();
+                    if let agent::router::EarlyOpen::Open(plan) = &found {
+                        if state.is_listening.load(Ordering::SeqCst) && state.capture_seq.load(Ordering::SeqCst) == seq {
+                            open_early(&app, plan.clone(), sensitive.clone());
+                        }
+                    }
+                    found
+                }) as Box<dyn Fn(&str) -> agent::router::EarlyOpen + Send + Sync>
+            });
             let early = (!settings.byok.enabled).then(|| {
                 let (app, exe, style) = (app.clone(), fg_ctx.exe_name.clone(), fg_ctx.style);
                 early::Early::start(
-                    build_engine(state, &settings), handle.tap(), heard, settings.language_for(&fg_ctx.exe_name),
+                    build_engine(state, &settings), handle.tap(), heard, settings.language_for(&fg_ctx.exe_name), opens,
                     move |partial_text| {
                         let state = app.state::<AppState>();
                         if state.is_listening.load(Ordering::SeqCst) && state.capture_seq.load(Ordering::SeqCst) == seq {
@@ -579,6 +631,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         }
         Err(err) => {
             state.is_listening.store(false, Ordering::SeqCst);
+            drop(ChangingTask(state));
             let msg = format!("Microphone error: {err}");
             emit_status(app, error_status(msg.clone()));
             hide_capsule_delayed(app.clone(), 2200);
@@ -596,9 +649,13 @@ fn cancel_capture(app: AppHandle) {
         if !state.is_listening.swap(false, Ordering::SeqCst) {
             return;
         }
+        let _resume = ChangingTask(state.inner());
         disarm_cancel_key(&app);
         if let Some(early) = state.early.lock().ok().and_then(|mut g| g.take()) {
             early.close();
+        }
+        if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
+            opening.cancelled.store(true, Ordering::SeqCst);
         }
         let handle = state.recorder.lock().ok().and_then(|mut g| g.take());
         if let Ok(mut g) = state.active_context.lock() {
@@ -629,6 +686,32 @@ fn is_scratch_command(raw: &str) -> bool {
     )
 }
 
+/// While the user says a change, the task waits. However that ends, let it go on.
+struct ChangingTask<'a>(&'a AppState);
+impl Drop for ChangingTask<'_> {
+    fn drop(&mut self) {
+        if self.0.changing_task.swap(false, Ordering::SeqCst) && self.0.agent_runtime.running.load(Ordering::SeqCst) {
+            self.0.agent_runtime.resume_from_pause();
+        }
+    }
+}
+
+/// "Stop", "cancel" and similar, said on their own during a task.
+fn is_stop_command(raw: &str) -> bool {
+    let words: String = raw.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    matches!(
+        words.split_whitespace().collect::<Vec<_>>().join(" ").as_str(),
+        "stop" | "stop it" | "stop that" | "stop the task" | "stop task" | "cancel" | "cancel it" | "cancel that"
+            | "cancel the task" | "cancel task" | "never mind" | "nevermind" | "forget it" | "scratch that"
+    )
+}
+
+/// "Continue" said on its own: nothing to change.
+fn is_continue_command(raw: &str) -> bool {
+    let words: String = raw.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    matches!(words.trim(), "continue" | "go on" | "carry on" | "resume" | "keep going" | "ok" | "okay")
+}
+
 struct FinishingVoice<'a>(&'a AtomicBool);
 impl Drop for FinishingVoice<'_> {
     fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); }
@@ -650,6 +733,8 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
         if !state.is_listening.swap(false, Ordering::SeqCst) {
             return;
         }
+        let changing = state.changing_task.load(Ordering::SeqCst);
+        let _resume = ChangingTask(state.inner());
         disarm_cancel_key(&app);
 
         let settings = state
@@ -686,7 +771,7 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
             &app,
             DictationStatusPayload {
                 phase: "transcribing".into(),
-                partial_text: String::new(),
+                partial_text: early.as_ref().map(|e| e.shown()).unwrap_or_default(),
                 message: None,
                 app_exe: Some(fg_ctx.exe_name.clone()),
                 style: Some(fg_ctx.style),
@@ -730,7 +815,7 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
                 &app,
                 DictationStatusPayload {
                     phase: "transcribing".into(),
-                    partial_text: String::new(),
+                    partial_text: early.as_ref().map(|e| e.shown()).unwrap_or_default(),
                     message: Some("Loading speech model".into()),
                     app_exe: Some(fg_ctx.exe_name.clone()),
                     style: Some(fg_ctx.style),
@@ -773,6 +858,22 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
             emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
             hide_capsule_delayed(app.clone(), 1800);
             return;
+        }
+
+        if changing {
+            let said = raw_output.text.trim().to_string();
+            if is_stop_command(&said) {
+                state.agent_runtime.stop_active();
+                emit_status(&app, status("idle"));
+                hide_capsule_delayed(app.clone(), 1600);
+                return;
+            }
+            // Back to the task's own pill. The run goes on when this function ends.
+            if is_continue_command(&said) || state.agent_runtime.change_task(&said) {
+                emit_status(&app, status("idle"));
+                return;
+            }
+            // The task ended meanwhile, so this is a request of its own.
         }
 
         // Dashboard recordings are drafts. A global shortcut cannot identify the
@@ -871,6 +972,12 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
                     sensitive_apps: settings.agent.sensitive_apps.clone(),
                 }),
             };
+            // Let what is already opening come up, so the task sees it and does not open it twice.
+            if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
+                if tokio::time::timeout(std::time::Duration::from_secs(3), opening.task).await.is_err() {
+                    opening.cancelled.store(true, Ordering::SeqCst);
+                }
+            }
             if let Err(err) = spawn_agent_run(
                 app.clone(),
                 state.agent_runtime.clone(),
@@ -2380,6 +2487,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bare_stop_or_continue_is_not_a_change() {
+        for t in ["Stop.", "Cancel that", "Never mind!"] { assert!(is_stop_command(t), "{t}"); }
+        for t in ["Continue.", "Go on"] { assert!(is_continue_command(t), "{t}"); }
+        for t in ["Stop at the second result", "Cancel the order and pick blue", "Continue with the red one"] {
+            assert!(!is_stop_command(t) && !is_continue_command(t), "{t}");
+        }
+    }
 
     #[test]
     fn backup_roundtrips_without_api_key() {

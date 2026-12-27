@@ -122,6 +122,8 @@ pub struct AgentRuntime {
     resume_target: AtomicIsize,
     /// When the current approval prompt appeared, in milliseconds since the epoch.
     confirm_opened_ms: AtomicU64,
+    /// Changes the user spoke during the run. None when no run can take one.
+    changes: Mutex<Option<Vec<String>>>,
 }
 
 /// How long pointer movement is ignored after Resume while the hand settles.
@@ -144,6 +146,7 @@ impl AgentRuntime {
             active_run_id: Mutex::new(None),
             resume_target: AtomicIsize::new(0),
             confirm_opened_ms: AtomicU64::new(0),
+            changes: Mutex::new(None),
         }
     }
 
@@ -188,6 +191,35 @@ impl AgentRuntime {
         false
     }
 
+    /// Whether the user can change the running task by voice. Not while an approval is open:
+    /// that needs its own answer.
+    pub fn takes_changes(&self) -> bool {
+        !self.cancelled()
+            && self.changes.lock().is_ok_and(|c| c.is_some())
+            && self.pending_confirm.lock().is_ok_and(|c| c.is_none())
+    }
+
+    /// Hands a spoken change to the run. False if the run has ended.
+    pub fn change_task(&self, change: &str) -> bool {
+        match self.changes.lock().as_deref_mut() {
+            Ok(Some(list)) => { list.push(change.trim().to_string()); true }
+            _ => false,
+        }
+    }
+
+    /// A change is waiting, or the user is saying one right now.
+    fn has_change(&self) -> bool {
+        self.changes.lock().is_ok_and(|c| c.as_ref().is_some_and(|l| !l.is_empty() || self.killswitch.is_held_for_voice()))
+    }
+
+    fn accept_changes(&self, on: bool) {
+        if let Ok(mut c) = self.changes.lock() { *c = on.then(Vec::new); }
+    }
+
+    fn take_changes(&self) -> Vec<String> {
+        self.changes.lock().ok().and_then(|mut c| c.as_mut().map(std::mem::take)).unwrap_or_default()
+    }
+
     pub fn resume_from_pause(&self) {
         let target = self.resume_target.load(Ordering::SeqCst);
         if target != 0 && foreground_hwnd() != target {
@@ -229,6 +261,44 @@ pub fn exclude_own_overlays(app: &AppHandle) {
     }
 }
 
+/// The goal after the user changed it mid-task.
+fn changed_goal(goal: &str, change: &str) -> String {
+    format!("{goal}\nThe user changed this request while you were working. They said: \"{}\". This is newer and wins where it differs. Keep what is already done and still fits, and continue from the current screen.", change.replace('"', "'"))
+}
+
+/// Waits for the screen to stop changing after an action, so the next look is not at a
+/// half-loaded page. A page that keeps moving is not waited for longer than `limit_ms`.
+async fn settle(runtime: &AgentRuntime, target: Option<isize>, limit_ms: u64) {
+    let started = std::time::Instant::now();
+    let mut gate = FrameGate::new();
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    while (started.elapsed().as_millis() as u64) < limit_ms && !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() {
+        match capture_frame(&mut gate, target, 320, 40) {
+            Ok(f) if f.change_score < 0.003 => return,
+            Ok(_) => {}
+            Err(_) => return,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    }
+}
+
+/// Watches the window until `text` shows or is gone. Runs on this PC, without the AI.
+async fn wait_for_text(runtime: &AgentRuntime, target: Option<isize>, frame: &crate::agent::capture::CapturedFrame, text: &str, gone: bool, ms: u64) -> String {
+    let started = std::time::Instant::now();
+    loop {
+        if runtime.cancelled() || runtime.killswitch.is_user_interrupted() {
+            return format!("Waiting for \"{text}\" was interrupted.");
+        }
+        if crate::agent::uia::shows_text(&inspect_window(target, frame), text) != gone {
+            return format!("\"{text}\" {} after {} ms.", if gone { "was gone" } else { "appeared" }, started.elapsed().as_millis());
+        }
+        if started.elapsed().as_millis() as u64 >= ms {
+            return format!("\"{text}\" {} within {ms} ms. Check the screen before going on.", if gone { "was still there" } else { "did not appear" });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+}
+
 /// A short label and command text for a step that only opens an app or site.
 fn opening_label(plan: &RoutedPlan) -> Option<(String, String)> {
     match plan {
@@ -238,7 +308,7 @@ fn opening_label(plan: &RoutedPlan) -> Option<(String, String)> {
     }
 }
 
-async fn open_plan(plan: &RoutedPlan, sensitive: &[String], cancelled: &(dyn Fn() -> bool + Send + Sync)) -> Result<apps::LaunchOutcome> {
+pub(crate) async fn open_plan(plan: &RoutedPlan, sensitive: &[String], cancelled: &(dyn Fn() -> bool + Send + Sync)) -> Result<apps::LaunchOutcome> {
     match plan {
         RoutedPlan::ApplicationLaunch { app_name, focus_only } => match apps::resolve_app(app_name) {
             AppLookup::Found(found) => {
@@ -778,7 +848,7 @@ async fn run_loop(
         }
     }
 
-    let goal = if background {
+    let mut goal = if background {
         format!("Explain one next step in this window. Reply only with done and the instruction as its summary. The user performs all actions. Request: {}", active_task)
     } else if guide {
         format!("Guide the user through this request: {}. Give ONE next step. First say a short instruction with the visible control name, then move to that control or use done for a text-only answer. The user performs every action. Never claim an action was performed.", active_task)
@@ -799,7 +869,11 @@ async fn run_loop(
     };
 
     let mut turn = 0;
-    'turns: while turn < max_turns {
+    if !handled_locally && !team && !guide && !background && !dry_run && req.mode == AgentMode::Drive {
+        runtime.accept_changes(true);
+    }
+    // A change the user is saying on the last turn still counts.
+    'turns: while turn < max_turns || runtime.has_change() {
         turn += 1;
         if handled_locally {
             break;
@@ -847,6 +921,26 @@ async fn run_loop(
         if runtime.cancelled() {
             final_status = "killed".into();
             final_summary = "Stopped while paused".into();
+            break;
+        }
+        // What the user just said wins. Approval words in the first request no longer count.
+        let changes = runtime.take_changes();
+        if !changes.is_empty() {
+            let change = changes.join(" ");
+            goal = changed_goal(&goal, &change);
+            asked = change.clone();
+            said_approval_used = false;
+            last_dispatch = None;
+            follow_up_window = None;
+            recent_mutating.clear();
+            consecutive_unchanged = 0;
+            verify_next = false;
+            pending_crop = None;
+            // Room to carry out the change, within the same limit.
+            turn = turn.min(max_turns / 2).max(1);
+            step_index += 1;
+            emit_local_step(step_index, format!("change \"{change}\""), format!("You said: {change}"), "executed", "Changed the task.".into(), 0);
+        } else if turn > max_turns {
             break;
         }
 
@@ -1145,7 +1239,8 @@ async fn run_loop(
                 None => Vec::new(),
             };
 
-            for item in parsed_lines {
+            let mut items = std::collections::VecDeque::from(parsed_lines);
+            while let Some(item) = items.pop_front() {
                 if runtime.cancelled() {
                     final_status = "killed".into();
                     final_summary = "Stopped by killswitch".into();
@@ -1175,7 +1270,7 @@ async fn run_loop(
                                 notes.push(text.clone());
                                 continue;
                             }
-                            if matches!(&cmd, AgentCommand::Note { .. } | AgentCommand::Wait { .. }) {
+                            if matches!(&cmd, AgentCommand::Note { .. } | AgentCommand::Wait { .. } | AgentCommand::WaitFor { .. }) {
                                 continue;
                             }
                             let point = cmd.target_point();
@@ -1416,6 +1511,23 @@ async fn run_loop(
                             _ => {}
                         }
 
+                        if let AgentCommand::WaitFor { text, gone, ms } = &cmd {
+                            if !dry_run {
+                                stream_handle.abort();
+                                let t0 = std::time::Instant::now();
+                                let seen = wait_for_text(&runtime, target_hwnd, &frame, text, *gone, *ms).await;
+                                emit_local_step(step_index, raw.clone(), cmd.short_label(), "executed", seen.clone(), t0.elapsed().as_millis() as u64);
+                                confirmed.push(raw);
+                                feedback.push(seen);
+                                continue 'turns;
+                            }
+                        }
+                        // The user spoke or took over just now: look again instead of ending the run.
+                        if !dry_run && !runtime.cancelled() && runtime.killswitch.is_user_interrupted() {
+                            stream_handle.abort();
+                            if !verify_next { turn -= 1; }
+                            continue 'turns;
+                        }
                         if runtime.cancelled() || target_hwnd.is_some_and(|hwnd| foreground_hwnd() != hwnd)
                             || (!dry_run && (runtime.killswitch.is_user_interrupted() || foreground_hwnd() != inspection.hwnd)) {
                             stream_handle.abort();
@@ -1485,6 +1597,14 @@ async fn run_loop(
                                     },
                                 );
                             }
+                            // Interrupted halfway: never assume it was done or not done.
+                            Err(_) if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() => {
+                                stream_handle.abort();
+                                last_dispatch = None;
+                                recent_mutating.pop();
+                                feedback.push(format!("'{raw}' was interrupted and may be partly done. Check the screen before repeating it."));
+                                continue 'turns;
+                            }
                             Err(e) => {
                                 final_status = "error".into();
                                 final_summary = format!("Step {step_index} failed. Check the app before retrying. {}", sanitize_provider_error(&e.to_string()));
@@ -1526,8 +1646,24 @@ async fn run_loop(
                         if !team && !dry_run && cmd.is_mutating() {
                             verify_next = true;
                             if is_screen_changing_boundary(&cmd) || commands_this_turn >= 3 {
+                                // The plan may name what to wait for next. Nothing else from it runs.
+                                if items.is_empty() {
+                                    if let Ok(Some(more)) = tokio::time::timeout(std::time::Duration::from_millis(250), rx.recv()).await {
+                                        items.extend(parser.push_chunk(&more));
+                                    }
+                                }
                                 stream_handle.abort();
-                                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                                if let Some(ParsedLine::Command { cmd: AgentCommand::WaitFor { text, gone, ms }, raw }) = items.pop_front() {
+                                    // Let the old screen go first, or its text answers the wait.
+                                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                                    let t0 = std::time::Instant::now();
+                                    let seen = wait_for_text(&runtime, target_hwnd, &frame, &text, gone, ms).await;
+                                    step_index += 1;
+                                    emit_local_step(step_index, raw, seen.clone(), "executed", String::new(), t0.elapsed().as_millis() as u64);
+                                    feedback.push(seen);
+                                } else {
+                                    settle(&runtime, target_hwnd, 1200).await;
+                                }
                                 continue 'turns;
                             }
                         }
@@ -1592,6 +1728,7 @@ async fn run_loop(
         tokio::time::sleep(std::time::Duration::from_millis(320)).await;
     }
 
+    runtime.accept_changes(false);
     if let Some(labels) = review_labels {
         // End input before review. Never auto-retry an uncertain action.
         let _ = app.emit("agent://status", AgentStatusEvent {
@@ -1800,6 +1937,46 @@ fn needs_fresh_result(pending:bool,cmd:&AgentCommand)->bool {
 
 fn can_retry(transient: bool, commands: u32, retries: u32, turn: u32, limit: u32) -> bool {
     transient && commands == 0 && retries < 2 && turn < limit
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_takes_changes_only_while_it_can_use_them() {
+        let rt = AgentRuntime::new();
+        assert!(!rt.takes_changes() && !rt.change_task("make it red"));
+        rt.accept_changes(true);
+        assert!(rt.takes_changes() && !rt.has_change());
+        rt.killswitch.hold_for_voice();
+        assert!(rt.has_change());
+        rt.killswitch.clear_pause();
+        assert!(!rt.has_change() && rt.change_task(" make it red ") && rt.has_change());
+        let (tx, _rx) = oneshot::channel();
+        rt.open_confirm("r", 1, tx);
+        assert!(!rt.takes_changes());
+        assert_eq!(rt.take_changes(), vec!["make it red".to_string()]);
+        assert!(rt.take_changes().is_empty());
+        rt.accept_changes(false);
+        assert!(!rt.change_task("too late"));
+    }
+
+    #[test]
+    fn a_change_keeps_the_task_and_wins_over_it() {
+        let g = changed_goal("draw a house", "make the \"roof\" red");
+        assert!(g.starts_with("draw a house") && g.contains("make the 'roof' red") && g.contains("wins"));
+    }
+
+    #[test]
+    fn speaking_replaces_the_key_press_pause_and_ends_with_resume() {
+        let rt = AgentRuntime::new();
+        rt.killswitch.hold_for_voice();
+        assert!(rt.killswitch.is_held_for_voice());
+        assert_eq!(rt.killswitch.pause_reason(), "Listening for your change.");
+        rt.resume_from_pause();
+        assert!(!rt.killswitch.is_user_interrupted());
+    }
 }
 
 #[cfg(test)]

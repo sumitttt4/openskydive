@@ -751,7 +751,7 @@ export function SkydiveDashboard({
                   type="text"
                   aria-label="Task" value={taskInput}
                   onChange={(e) => setTaskInput(e.target.value)}
-                  placeholder={transcribing?"Transcribing…":"Speak or type a task…"}
+                  placeholder={transcribing?"On it…":"Speak or type a task…"}
                   className="flex-1 min-w-0 bg-transparent px-2 py-2 text-[14px] text-ink placeholder:text-faint focus:outline-none select-text"
                 />}
                 <button
@@ -762,7 +762,7 @@ export function SkydiveDashboard({
                   title="Record a draft for review"
                   className={!currentTask || listening ? "voicePrimary" : "rounded-xl border border-line hover:bg-subtle text-muted"}
                 >
-                  {listening?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"Transcribing…":ready?"Speak":"Set up mic"}
+                  {listening?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"On it…":ready?"Speak":"Set up mic"}
                 </button>
                 {currentTask && !listening && !transcribing && <button
                   type="submit"
@@ -838,7 +838,7 @@ export function SkydiveDashboard({
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Show me first. No clicks or typing." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Turning your speech into text…":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
+              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Heard you. Starting…":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
               {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
               {status?.phase==="error" && <p role="alert">{status.message}</p>}
             </div>

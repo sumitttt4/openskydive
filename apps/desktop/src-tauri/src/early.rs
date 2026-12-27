@@ -4,7 +4,11 @@
 //! ends, that text is used at once if nothing more was said. Otherwise only the part after
 //! the last long pause is decoded. The final audio is always checked for quiet speech that
 //! came after the background decode, so no words are lost for speed.
+//!
+//! While a sentence may start with "open", it is also decoded mid-speech, so a known app or
+//! site can open before the user has finished speaking.
 
+use crate::agent::router::{only_opens, EarlyOpen};
 use crate::audio::{resample_to_16k, AudioTap};
 use crate::transcribe::{TranscriptionEngine, TranscriptionOutput};
 use anyhow::Result;
@@ -20,6 +24,12 @@ const PART_SECS: usize = 8;
 const SPLIT_PAUSE_MS: u64 = 500;
 /// Silence that ends a recording once the command sounds finished.
 pub const FINISHED_MS: u64 = 1000;
+/// Shorter still for "Open Chrome": nothing is lost if more follows in a new command.
+const ONLY_OPENS_MS: u64 = 600;
+/// First and following mid-speech decodes, and when to stop trying.
+const PROBE_FIRST_MS: u64 = 900;
+const PROBE_EVERY_MS: u64 = 500;
+const PROBE_UNTIL_SECS: usize = 7;
 const FRAME: usize = 320; // 20 ms at 16 kHz
 
 /// What the microphone callback knows, shared with the background decoder.
@@ -29,6 +39,8 @@ pub struct Voice {
     pub last_voice_ms: AtomicU64,
     /// `last_voice_ms` when the words so far sounded like a finished command.
     finished_at: AtomicU64,
+    first_voice_ms: AtomicU64,
+    end_after_ms: AtomicU64,
 }
 
 impl Default for Voice {
@@ -38,6 +50,8 @@ impl Default for Voice {
             now_ms: AtomicU64::new(0),
             last_voice_ms: AtomicU64::new(0),
             finished_at: AtomicU64::new(u64::MAX),
+            first_voice_ms: AtomicU64::new(u64::MAX),
+            end_after_ms: AtomicU64::new(FINISHED_MS),
         }
     }
 }
@@ -46,9 +60,10 @@ impl Voice {
     fn quiet_ms(&self) -> u64 {
         self.now_ms.load(Ordering::Relaxed).saturating_sub(self.last_voice_ms.load(Ordering::Relaxed))
     }
-    /// The command sounds finished and nothing was said since.
-    pub fn sounds_finished(&self) -> bool {
-        self.finished_at.load(Ordering::Relaxed) == self.last_voice_ms.load(Ordering::Relaxed)
+    /// Silence that ends the recording, if the command sounds finished and nothing was said since.
+    pub fn finished_after(&self) -> Option<u64> {
+        (self.finished_at.load(Ordering::Relaxed) == self.last_voice_ms.load(Ordering::Relaxed))
+            .then(|| self.end_after_ms.load(Ordering::Relaxed))
     }
 }
 
@@ -67,6 +82,8 @@ pub struct Early {
     rate: u32,
     closed: AtomicBool,
     text: Mutex<Text>,
+    /// The words so far, for the pill.
+    shown: std::sync::Mutex<String>,
 }
 
 fn join(a: &str, b: &str) -> String {
@@ -115,23 +132,65 @@ fn quiet_after(samples: &[f32], covered: usize) -> bool {
 
 impl Early {
     /// Starts decoding pauses of the recording behind `tap`. `on_text` gets the words so far.
+    /// `opens` may start opening what the sentence begins with; mid-speech decoding goes on
+    /// only while it answers `Wait`.
     pub fn start<F>(
         engine: Box<dyn TranscriptionEngine>,
         tap: AudioTap,
         voice: Arc<Voice>,
         language: String,
+        opens: Option<Box<dyn Fn(&str) -> EarlyOpen + Send + Sync>>,
         on_text: F,
     ) -> Arc<Self>
     where
         F: Fn(String) + Send + 'static,
     {
-        let early = Arc::new(Self { rate: tap.rate, closed: AtomicBool::new(false), text: Mutex::default() });
+        let early = Arc::new(Self { rate: tap.rate, closed: AtomicBool::new(false), text: Mutex::default(), shown: Default::default() });
         let me = early.clone();
         tauri::async_runtime::spawn(async move {
             let mut decoded_voice = 0;
+            let mut opens = opens;
+            let mut probed_ms = 0;
             while !me.closed.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(30)).await;
                 let last_voice = voice.last_voice_ms.load(Ordering::Relaxed);
+                if voice.heard.load(Ordering::Relaxed) {
+                    voice.first_voice_ms.fetch_min(last_voice, Ordering::Relaxed);
+                }
+                let now = voice.now_ms.load(Ordering::Relaxed);
+                let spoken = now.saturating_sub(voice.first_voice_ms.load(Ordering::Relaxed));
+                if let Some(check) = opens.as_ref().filter(|_| {
+                    voice.quiet_ms() < PAUSE_MS
+                        && spoken >= PROBE_FIRST_MS
+                        && now.saturating_sub(probed_ms) >= PROBE_EVERY_MS
+                        && engine.is_loaded()
+                }) {
+                    // Ends mid-word, so this text is only looked at and never kept.
+                    let part = tap.since(0);
+                    if part.len() > PROBE_UNTIL_SECS * me.rate as usize {
+                        opens = None;
+                        continue;
+                    }
+                    let _busy = me.text.lock().await;
+                    if me.closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(samples) = resample_to_16k(&part, me.rate) else { break };
+                    let Ok(out) = engine.transcribe(&samples, &language).await else { break };
+                    probed_ms = voice.now_ms.load(Ordering::Relaxed);
+                    if me.closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let go_on = check(&out.text) == EarlyOpen::Wait;
+                    if !out.text.trim().is_empty() {
+                        me.show(&out.text);
+                        on_text(out.text);
+                    }
+                    if !go_on {
+                        opens = None;
+                    }
+                    continue;
+                }
                 if !voice.heard.load(Ordering::Relaxed)
                     || last_voice == decoded_voice
                     || voice.quiet_ms() < PAUSE_MS
@@ -152,6 +211,8 @@ impl Early {
                 text.recent_to = to;
                 let whole = join(&text.kept, &text.recent);
                 if language.starts_with("en") && is_finished(&whole) {
+                    let wait = if only_opens(&whole) { ONLY_OPENS_MS } else { FINISHED_MS };
+                    voice.end_after_ms.store(wait, Ordering::Relaxed);
                     voice.finished_at.store(last_voice, Ordering::Relaxed);
                 }
                 // Still the same pause and long enough: this part is final.
@@ -165,11 +226,26 @@ impl Early {
                 }
                 drop(text);
                 if !whole.is_empty() && !me.closed.load(Ordering::SeqCst) {
+                    if opens.as_ref().is_some_and(|check| check(&whole) != EarlyOpen::Wait) {
+                        opens = None;
+                    }
+                    me.show(&whole);
                     on_text(whole);
                 }
             }
         });
         early
+    }
+
+    fn show(&self, text: &str) {
+        if let Ok(mut shown) = self.shown.lock() {
+            *shown = text.trim().to_string();
+        }
+    }
+
+    /// The words heard so far.
+    pub fn shown(&self) -> String {
+        self.shown.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
     /// Stops background decoding.
@@ -264,14 +340,14 @@ mod tests {
             voice.heard.store(true, Ordering::Relaxed);
             voice.last_voice_ms.store(800, Ordering::Relaxed);
             voice.now_ms.store(1050, Ordering::Relaxed);
-            let early = Early::start(Box::new(Fake(calls.clone())), tap, voice.clone(), "en".into(), |_| {});
+            let early = Early::start(Box::new(Fake(calls.clone())), tap, voice.clone(), "en".into(), None, |_| {});
             (early, voice)
         };
         let engine = Fake(calls.clone());
 
         let (early, voice) = run(tap.clone());
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(voice.sounds_finished());
+        assert_eq!(voice.finished_after(), Some(FINISHED_MS));
         let out = early.finish(&engine, &[first.clone(), room(400)].concat(), "en").await.unwrap();
         assert_eq!(out.text, format!("open {}", first.len()));
         assert_eq!(calls.lock().unwrap().len(), 1);
@@ -282,6 +358,34 @@ mod tests {
         let out = early.finish(&engine, &longer, "en").await.unwrap();
         assert_eq!(out.text, format!("open {}", longer.len()));
         assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn opens_while_the_user_is_still_talking() {
+        let calls = Arc::new(Plain::new(vec![]));
+        let tap = AudioTap { rate: 16_000, buffer: Arc::new(Plain::new(speech(1200))) };
+        let voice = Arc::new(Voice::default());
+        voice.heard.store(true, Ordering::Relaxed);
+        voice.last_voice_ms.store(100, Ordering::Relaxed);
+        voice.now_ms.store(100, Ordering::Relaxed);
+        let opened = Arc::new(AtomicU64::new(0));
+        let count = opened.clone();
+        let early = Early::start(
+            Box::new(Fake(calls.clone())), tap, voice.clone(), "en".into(),
+            Some(Box::new(move |_| { count.fetch_add(1, Ordering::SeqCst); EarlyOpen::No })), |_| {},
+        );
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        for now in [1200, 1900, 2600] {
+            voice.now_ms.store(now, Ordering::Relaxed);
+            voice.last_voice_ms.store(now, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+        // Asked once, then never again. The mid-word text is shown but not used as the result.
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert!(!early.shown().is_empty());
+        let out = early.finish(&Fake(calls.clone()), &speech(2000), "en").await.unwrap();
+        assert_eq!(out.text, "open 32000");
     }
 
     /// Plays a real clip in real time. Needs the same variables as `sherpa_native`'s test.
@@ -298,7 +402,7 @@ mod tests {
         let full = engine().transcribe(&clip, "en").await.unwrap();
         let tap = AudioTap { rate: 16_000, buffer: Arc::new(Plain::new(vec![])) };
         let voice = Arc::new(Voice::default());
-        let early = Early::start(Box::new(engine()), tap.clone(), voice.clone(), "en".into(), |t| eprintln!("  so far: {t}"));
+        let early = Early::start(Box::new(engine()), tap.clone(), voice.clone(), "en".into(), Some(Box::new(|t| { eprintln!("  mid-speech: {t}"); EarlyOpen::Wait })), |t| eprintln!("  so far: {t}"));
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         let mut ended = 0;
         for (i, chunk) in clip.chunks(528).enumerate() {
@@ -310,7 +414,7 @@ mod tests {
             if loudness(chunk) > 0.01 {
                 voice.heard.store(true, Ordering::Relaxed);
                 voice.last_voice_ms.store(now, Ordering::Relaxed);
-            } else if voice.sounds_finished() && voice.quiet_ms() >= FINISHED_MS {
+            } else if voice.finished_after().is_some_and(|ms| voice.quiet_ms() >= ms) {
                 break;
             }
         }

@@ -62,14 +62,14 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
     async function recognize(samples:Float32Array){
       working=true
       transcriptionTimer=setTimeout(()=>end("Local speech timed out. Test the speech model in Diagnostics."),30000)
-      if(awake)setHint("Transcribing on this PC…")
+      if(awake)setHint("On it…")
       const hear=async(part:Float32Array)=>(await invoke<string>("standby_transcribe",{pcm:pcm64(part)})).trim()
       try{
         const long=!awake&&samples.length>NAME_SAMPLES
         let text=await hear(long?samples.subarray(0,NAME_SAMPLES):samples)
         if(closed||Date.now()>=until){end();return}
         if(long&&wakeDraft(text)!==null){
-          setHint("Transcribing on this PC…")
+          setHint("On it…")
           text=await hear(samples)
           if(closed||Date.now()>=until){end();return}
         }

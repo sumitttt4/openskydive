@@ -125,11 +125,23 @@ impl KillswitchState {
         self.user_interrupted.store(true, Ordering::SeqCst);
     }
 
+    /// Holds the run while the user says what to change. It replaces the pause that the
+    /// shortcut's own key press may have caused, so finishing the sentence resumes the run.
+    pub fn hold_for_voice(&self) {
+        self.interrupt_source.store(4, Ordering::SeqCst);
+        self.user_interrupted.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_held_for_voice(&self) -> bool {
+        self.is_user_interrupted() && self.interrupt_source.load(Ordering::SeqCst) == 4
+    }
+
     pub fn pause_reason(&self) -> &'static str {
         match self.interrupt_source.load(Ordering::SeqCst) {
             1 => "Paused after a click or scroll.",
             2 => "Paused after pointer movement.",
             3 => "Paused after a key press.",
+            4 => "Listening for your change.",
             _ => "Paused for your input.",
         }
     }
