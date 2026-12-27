@@ -78,6 +78,12 @@ main:has(.skyHero)>header{position:relative;z-index:4}
 .talk .opened{display:flex;gap:8px;flex-wrap:wrap}
 .talk .opened span{background:#fff;color:#11161b;border-radius:14px;padding:14px 18px;font-weight:550}
 .talk .opened span::before{content:"✓";color:#0c7a4e;font-weight:700;margin-right:9px}
+.midway{background:#11161b;margin-bottom:clamp(14px,1.8vw,24px)}
+.midway h2{color:#fff}
+.midway p{color:#c9d1d8}
+.midway .routineNew{color:#ff8a57}
+.midway .talk .said{background:#ff6a2b;color:#160a04}
+.midway .talk .reply{color:#11161b}
 
 .free{padding:clamp(80px,10vw,130px) 0;text-align:center}
 .free p{max-width:60ch;margin:20px auto 0}

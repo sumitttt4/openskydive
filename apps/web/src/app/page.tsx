@@ -22,6 +22,7 @@ export default function Home() {
   const ready = loaded && available && !!exe;
   // Routines and hidden secrets arrived in 0.5. Say so honestly while an older build is still being offered.
   const has05 = ready && !version.startsWith("0.4");
+  const has06 = has05 && !version.startsWith("0.5");
   const windows = (
     <a className="primary" href={ready ? installer : "/download"} download={ready ? exe?.name || true : undefined}>
       <Download size={18} />{ready || !loaded ? "Download for Windows" : "Windows download"}
@@ -108,11 +109,26 @@ export default function Home() {
         <ol>{LEVELS.map(([name, text]) => <li key={name}><h3>{name}</h3><p>{text}</p></li>)}</ol>
       </section>
 
+      <section className="routine midway">
+        <div>
+          <h2>Change your mind halfway through</h2>
+          <p>Known apps and websites start opening while you’re still talking. If you want something different, press the shortcut and say so. The task waits, then carries on with the change.</p>
+          <p>Works when you let it control the desktop.</p>
+          <p className="routineNew">{has06 ? "New in version 0.6" : "Coming in version 0.6"}</p>
+        </div>
+        <div className="talk">
+          <p className="said">Open YouTube and search for lo-fi</p>
+          <p className="opened"><span>YouTube</span></p>
+          <p className="said">Actually, make it jazz</p>
+          <p className="reply">Searching for jazz instead.</p>
+        </div>
+      </section>
+
       <section className="routine">
         <div>
           <h2>Two words can start your whole morning</h2>
           <p>Teach it once by saying it. Apps and websites open straight away, without using your AI.</p>
-          <p className="routineNew">{has05 ? "New in version 0.5" : "Coming in version 0.5"}</p>
+          {!has05 && <p className="routineNew">Coming in version 0.5</p>}
         </div>
         <div className="talk">
           <p className="said">When I say good morning, open Outlook, then Google Calendar</p>
@@ -136,7 +152,9 @@ export default function Home() {
 
       <section className="land" id="install">
         <h2>Ready to let go?</h2>
-        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a><a className="secondaryBtn" href="/windows-04">What’s new in 0.4</a></div>
+        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a>{has06
+          ? <a className="secondaryBtn" href={repo + "/blob/main/CHANGELOG.md"}>What’s new in 0.6</a>
+          : <a className="secondaryBtn" href="/windows-04">What’s new in 0.4</a>}</div>
         <p className="skyNote">{note}</p>
         <details>
           <summary>Install from the command line</summary>
