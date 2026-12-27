@@ -376,7 +376,8 @@ pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:St
     if window.label()!="main" {return Err("Dashboard only".into());}
     let state=app.state::<AppState>();
     let settings=state.storage.get_settings().map_err(|e|e.to_string())?;
-    if settings.byok.enabled || state.is_listening.load(SeqCst) ||
+    // The user's own phrase comes first: never compete with it for the processor.
+    if settings.byok.enabled || state.is_listening.load(SeqCst) || state.finishing_voice.load(SeqCst) ||
         state.agent_runtime.running.load(SeqCst) || app.state::<Live>().0.lock().unwrap().is_some(){
         return Err("Standby requires idle local speech".into());
     }

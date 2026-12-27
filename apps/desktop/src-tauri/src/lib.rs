@@ -3,6 +3,7 @@ mod opencode;
 mod agent_bridge;
 mod live;
 mod connections;
+mod early;
 pub mod agent;
 pub mod audio;
 pub mod cleanup;
@@ -76,6 +77,8 @@ pub struct AppState {
     /// `<install dir>/runtimes`, holding the bundled sherpa-onnx and whisper.cpp runners.
     pub runtimes_dir: std::sync::OnceLock<PathBuf>,
     pub recorder: Mutex<Option<AudioCaptureHandle>>,
+    /// Decodes the running recording at each pause.
+    early: Mutex<Option<Arc<early::Early>>>,
     pub meeting_recorder: Mutex<Option<MeetingCaptureHandle>>,
     pub mic_test: Mutex<Option<AudioCaptureHandle>>,
     pub active_context: Mutex<Option<(ForegroundContext, bool)>>,
@@ -112,6 +115,7 @@ impl AppState {
             models_dir,
             runtimes_dir: std::sync::OnceLock::new(),
             recorder: Mutex::new(None),
+            early: Mutex::new(None),
             meeting_recorder: Mutex::new(None),
             mic_test: Mutex::new(None),
             active_context: Mutex::new(None),
@@ -463,7 +467,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     let app_for_rms = app.clone();
     let tap_agent = !draft && settings.agent.voice_to_agent && settings.trigger_mode==ShortcutTriggerMode::PressToToggle;
     // When you stop talking, finish on your own: the in-app mic and a tapped hotkey
-    // both end after 2.5 s of silence, long enough for a pause mid-sentence.
+    // both end after 2.5 s of silence, long enough for a pause mid-sentence, or after
+    // 1 s when the words so far are a whole command (see early.rs).
     let silence_ms = match settings.silence_auto_stop_ms {
         0 if draft || tap_agent => 2500,
         ms => ms as u64,
@@ -472,9 +477,11 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     let watch_release_vk = (!draft && settings.trigger_mode == ShortcutTriggerMode::HoldToTalk)
         .then(|| shortcut_primary_vk(&settings.shortcut))
         .flatten();
-    let heard_voice = Arc::new(AtomicBool::new(false));
+    // Without a wait chosen by the user, a command that sounds finished ends sooner.
+    let end_sooner = settings.silence_auto_stop_ms == 0;
+    let voice = Arc::new(early::Voice::default());
+    let heard = voice.clone();
     let voiced_frames = AtomicU64::new(0);
-    let last_voice_ms = Arc::new(AtomicU64::new(0));
     let noise_floor_bits = Arc::new(AtomicU64::new((0.012f32).to_bits() as u64));
     let fired = Arc::new(AtomicBool::new(false));
     let device = if settings.input_device == "default" {
@@ -485,14 +492,15 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
 
     match AudioCaptureHandle::start(device, move |rms_payload| {
         let elapsed = rms_payload.elapsed_ms;
+        voice.now_ms.store(elapsed, Ordering::Relaxed);
         let floor = f32::from_bits(noise_floor_bits.load(Ordering::Relaxed) as u32);
         // Low enough for soft speech on laptop mics; the adaptive floor still ignores fans.
         let speech_threshold = (floor * 2.2).clamp(0.010, 0.12);
         if rms_payload.rms >= speech_threshold {
             if voiced_frames.fetch_add(1,Ordering::Relaxed)>=2 {
-                heard_voice.store(true, Ordering::Relaxed);
+                voice.heard.store(true, Ordering::Relaxed);
             }
-            last_voice_ms.store(elapsed, Ordering::Relaxed);
+            voice.last_voice_ms.store(elapsed, Ordering::Relaxed);
         } else {
             voiced_frames.store(0, Ordering::Relaxed);
             // Smoothly adapt ambient floor on quiet frames (handles fans & mic gain differences).
@@ -502,9 +510,10 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         let released_missed = watch_release_vk
             .is_some_and(|vk| elapsed >= 600 && !is_vk_physically_down(vk));
         let too_long = (max_ms > 0 && elapsed >= max_ms) || ((tap_agent || draft) && elapsed>=60000);
+        let wait_ms = if end_sooner && voice.sounds_finished() { early::FINISHED_MS.min(silence_ms) } else { silence_ms };
         let quiet = silence_ms > 0
-            && heard_voice.load(Ordering::Relaxed)
-            && elapsed.saturating_sub(last_voice_ms.load(Ordering::Relaxed)) >= silence_ms;
+            && voice.heard.load(Ordering::Relaxed)
+            && elapsed.saturating_sub(voice.last_voice_ms.load(Ordering::Relaxed)) >= wait_ms;
         let _ = app_for_rms.emit("dictation://rms", rms_payload);
         if (too_long || quiet || released_missed) && !fired.swap(true, Ordering::SeqCst) {
             let still_current =
@@ -518,6 +527,33 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
         }
     }) {
         Ok(handle) => {
+            let hint = if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
+                "Tap again"
+            } else { "Release" };
+            // Never with a cloud speech key: every pause would send the recording again.
+            let early = (!settings.byok.enabled).then(|| {
+                let (app, exe, style) = (app.clone(), fg_ctx.exe_name.clone(), fg_ctx.style);
+                early::Early::start(
+                    build_engine(state, &settings), handle.tap(), heard, settings.language_for(&fg_ctx.exe_name),
+                    move |partial_text| {
+                        let state = app.state::<AppState>();
+                        if state.is_listening.load(Ordering::SeqCst) && state.capture_seq.load(Ordering::SeqCst) == seq {
+                            emit_status(&app, DictationStatusPayload {
+                                phase: "listening".into(),
+                                partial_text,
+                                message: Some(hint.into()),
+                                app_exe: Some(exe.clone()),
+                                style: Some(style),
+                            });
+                        }
+                    },
+                )
+            });
+            if let Ok(mut guard) = state.early.lock() {
+                if let Some(old) = std::mem::replace(&mut *guard, early) {
+                    old.close();
+                }
+            }
             if let Ok(mut rec_guard) = state.recorder.lock() {
                 *rec_guard = Some(handle);
             }
@@ -527,9 +563,7 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
                 DictationStatusPayload {
                     phase: "listening".into(),
                     partial_text: String::new(),
-                    message: Some(if draft { "Review" } else if settings.trigger_mode == ShortcutTriggerMode::PressToToggle {
-                        "Tap again"
-                    } else { "Release" }.to_string()),
+                    message: Some(hint.into()),
                     app_exe: Some(fg_ctx.exe_name.clone()),
                     style: Some(fg_ctx.style),
                 },
@@ -563,6 +597,9 @@ fn cancel_capture(app: AppHandle) {
             return;
         }
         disarm_cancel_key(&app);
+        if let Some(early) = state.early.lock().ok().and_then(|mut g| g.take()) {
+            early.close();
+        }
         let handle = state.recorder.lock().ok().and_then(|mut g| g.take());
         if let Ok(mut g) = state.active_context.lock() {
             *g = None;
@@ -620,6 +657,11 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
             .get_settings()
             .unwrap_or_else(|_| AppSettings::default());
 
+        // No new background decode from here on. One under way is still used below.
+        let early = state.early.lock().ok().and_then(|mut g| g.take());
+        if let Some(early) = &early {
+            early.close();
+        }
         let handle = state
             .recorder
             .lock()
@@ -683,9 +725,26 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
 
         // Dispatch to active local engine or BYOK fallback
         let engine = build_engine(&state, &settings);
+        if !engine.is_loaded() {
+            emit_status(
+                &app,
+                DictationStatusPayload {
+                    phase: "transcribing".into(),
+                    partial_text: String::new(),
+                    message: Some("Loading speech model".into()),
+                    app_exe: Some(fg_ctx.exe_name.clone()),
+                    style: Some(fg_ctx.style),
+                },
+            );
+        }
 
         let language = settings.language_for(&fg_ctx.exe_name);
-        let speech = engine.transcribe(&captured.samples_16k, &language);
+        let speech = async {
+            match &early {
+                Some(e) => e.finish(engine.as_ref(), &captured.samples_16k, &language).await,
+                None => engine.transcribe(&captured.samples_16k, &language).await,
+            }
+        };
         // Never leave "Transcribing" on screen: every engine path has its own limit,
         // this one covers anything else.
         let raw_output = match tokio::time::timeout(std::time::Duration::from_secs(60), speech).await {

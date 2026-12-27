@@ -1,6 +1,6 @@
 [package]
 name = "openskydive"
-version = "0.5.1"
+version = "0.5.2"
 description = "Open-source, model-agnostic real-time voice and screen agent for Windows"
 authors = ["OpenSkydive Contributors"]
 license = "Apache-2.0"
@@ -37,6 +37,7 @@ arboard = "3"
 enigo = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libloading = "0.8"
+num_cpus = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls"] }
 futures-util = "0.3"
 directories = "5"

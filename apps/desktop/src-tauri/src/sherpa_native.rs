@@ -5,7 +5,7 @@
 //! `sherpa-onnx-c-api` library once, keeps one recognizer in memory and decodes each
 //! phrase in-process. It loads only the exact pinned version, because the config
 //! structs in `sherpa_ffi` are tied to it. Any failure returns an error so the caller
-//! can fall back to the one-shot runner. The model is released after 30 idle minutes.
+//! can fall back to the one-shot runner. The model is released after 2 idle hours.
 
 use crate::sherpa_ffi::*;
 use anyhow::{anyhow, Result};
@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Must match `SHERPA_DEFAULT` in `scripts/fetch-runtimes.sh`.
 pub const PINNED_VERSION: &str = "1.13.8";
-const IDLE_UNLOAD: Duration = Duration::from_secs(30 * 60);
+// Loading again takes 6 s or more, so keep it through a normal break.
+const IDLE_UNLOAD: Duration = Duration::from_secs(2 * 60 * 60);
 
 #[cfg(windows)]
 pub(crate) const LIB_NAME: &str = "sherpa-onnx-c-api.dll";
@@ -191,8 +192,14 @@ fn slot() -> &'static Mutex<Slot> {
     })
 }
 
+/// Real cores only, at most 4. Measured on 4 cores, 8 threads took about three times as long as 4.
 fn threads() -> i32 {
-    std::thread::available_parallelism().map(|n| n.get().clamp(2, 8) as i32).unwrap_or(4)
+    num_cpus::get_physical().clamp(2, 4) as i32
+}
+
+/// Whether `model_dir` is in memory. False while it is still loading.
+pub fn is_loaded(model_dir: &Path) -> bool {
+    slot().try_lock().is_ok_and(|s| s.recognizer.as_ref().is_some_and(|r| r.model_dir == model_dir))
 }
 
 /// Returns the loaded recognizer for `model_dir`, loading it on first use.
@@ -260,6 +267,32 @@ mod tests {
             let text = r.transcribe(&wav).unwrap();
             eprintln!("decode {} ms: {text}", t.elapsed().as_millis());
             assert!(!text.is_empty());
+        }
+    }
+
+    /// Times a phrase alone, and while background speech is being checked for the wake name.
+    #[test]
+    #[ignore]
+    fn times_a_phrase_with_background_speech() {
+        let runtime = PathBuf::from(std::env::var("SHERPA_TEST_RUNTIME").unwrap());
+        let model = PathBuf::from(std::env::var("SHERPA_TEST_MODEL").unwrap());
+        let wav = hound_like_read(&model.join("test_wavs/0.wav"));
+        let clip = |secs: usize| -> Vec<f32> { wav.iter().copied().cycle().take(secs * 16_000).collect() };
+        for threads in [2, 4, 8] {
+            let r = Arc::new(Recognizer::load(&runtime, &model, threads).unwrap());
+            let _ = r.transcribe(&clip(3));
+            let time = |secs: usize| {
+                let mut ms: Vec<u128> = (0..5).map(|_| { let t = Instant::now(); r.transcribe(&clip(secs)).unwrap(); t.elapsed().as_millis() }).collect();
+                ms.sort();
+                ms[2]
+            };
+            eprintln!("{threads} threads alone: 2 s {} ms, 4 s {} ms, 12 s {} ms", time(2), time(4), time(12));
+            let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let (flag, other, busy) = (on.clone(), r.clone(), clip(12));
+            let noise = std::thread::spawn(move || while flag.load(std::sync::atomic::Ordering::Relaxed) { let _ = other.transcribe(&busy); });
+            eprintln!("{threads} threads with background: 4 s {} ms", time(4));
+            on.store(false, std::sync::atomic::Ordering::Relaxed);
+            noise.join().unwrap();
         }
     }
 
