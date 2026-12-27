@@ -1,0 +1,119 @@
+/* Homepage. The sky from the share image runs behind the header and ends in clouds the colour of the page. */
+body:has(.skyHero)::before{display:none}
+.skyHero{position:relative;isolation:isolate;min-height:min(900px,100svh);margin-top:calc(var(--header)*-1);padding:calc(var(--header) + clamp(40px,9vh,96px)) 0 clamp(190px,27vh,260px);
+  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);align-items:center;color:#fff}
+main:has(.skyHero)>header{position:relative;z-index:4}
+.skyHero::before,.skyHero::after{content:"";position:absolute;left:calc(50% - 50vw);right:calc(50% - 50vw);z-index:-1}
+.skyHero::before{inset-block:0;background:linear-gradient(178deg,#173f99 0%,#1b4fb0 38%,#1c69b0 66%,#3f95c4 86%,#7ebedc 100%)}
+.skyHero::after{bottom:-1px;height:240px;background:url(/clouds.png) center bottom/1280px 240px repeat-x;image-rendering:pixelated}
+.skyText{position:relative;z-index:1}
+.skyHero h1{font-size:clamp(58px,min(9.4vw,15.5vh),136px);font-weight:520;line-height:.95;letter-spacing:-.062em;margin:0 0 28px -.05em}
+.skyHero p{color:#fff;max-width:33ch;font-size:clamp(18px,1.6vw,22px);line-height:1.45;letter-spacing:-.012em;text-wrap:pretty}
+.skyHero .links{margin-top:30px;gap:12px}
+.skyHero .primary{background:#ff6a2b;color:#160a04;box-shadow:0 10px 26px #0b2a5547}
+.skyHero .primary:hover{background:#ff8450;color:#160a04}
+.ghost{border:1px solid #ffffff80;border-radius:11px;padding:14px 20px;color:#fff}
+.ghost:hover{background:#ffffff24;color:#fff}
+.skyHero a:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.skyHero .skyNote{font-size:14px;max-width:46ch;margin-top:18px}
+.chute{width:min(440px,100%);justify-self:end;overflow:visible;filter:drop-shadow(0 14px 18px #0b2a5540)}
+.chuteSway{transform-origin:200px 40px;transform:rotate(5deg)}
+
+.stage{padding:clamp(24px,4vw,56px) 0 clamp(70px,9vw,120px)}
+.stage h2,.how h2,.split h2,.levels h2,.routine h2,.free h2,.land h2{font-size:clamp(34px,4.4vw,60px);font-weight:500;line-height:1.04;letter-spacing:-.052em;margin:0;text-wrap:balance}
+.stage h2{text-align:center;margin-bottom:26px}
+.stage .demo{max-width:1000px;margin:auto;gap:20px}
+.stage .demoTabs{flex-wrap:wrap;background:none;border:0;padding:0;gap:8px;max-width:820px}
+.stage .demoTabs button{font-size:14px;padding:10px 16px;background:#fff;border-radius:14px 14px 14px 4px;color:#28313a;line-height:1.3}
+.stage .demoTabs button[aria-pressed=true]{background:#1b4fb0;color:#fff}
+.stage .demoTabs button:focus-visible{outline:2px solid #1b4fb0;outline-offset:2px}
+.stage .demoScreen{border-radius:24px;background:linear-gradient(180deg,#1b4fb0,#3f95c4 62%,#b9dbe8);border:0}
+@media(min-width:900px){.stage .demoScreen{aspect-ratio:16/9.4;zoom:1.42;border-radius:17px}.stage .demoSteps li{font-size:14px}}
+
+.how#features{border-top:0;padding:0 0 clamp(80px,10vw,130px)}
+.how ol,.levels ol,.split ul{list-style:none;margin:0;padding:0}
+.how ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,56px);margin-top:44px}
+.how h3{font-size:25px;font-weight:550;letter-spacing:-.04em;margin:24px 0 8px}
+.how p,.levels p,.routine p,.free p{font-size:17px;line-height:1.55;text-wrap:pretty}
+.art{height:190px;border-radius:22px;display:flex;align-items:center;justify-content:center;gap:10px;background:#dfe8f1}
+.art kbd{display:grid;place-items:center;height:64px;padding:0 20px;border-radius:14px;background:#11161b;color:#fff;font-size:17px;font-weight:550;box-shadow:0 6px 0 #00000038}
+.art .space{padding:0 58px;background:#ff6a2b;color:#160a04;box-shadow:0 6px 0 #a63a0c}
+.artClick{background:#1b4fb0;position:relative}
+.artClick span{padding:15px 34px;border-radius:14px;background:#fff;color:#11161b;font-weight:600;font-size:18px}
+.artClick svg{width:44px;fill:#ff6a2b;stroke:#fff;stroke-width:1.4;stroke-linejoin:round;margin:44px 0 0 -44px;filter:drop-shadow(0 3px 5px #0004)}
+.artAsk{background:#ffd9c4}
+.artAsk span,.artAsk b{padding:13px 18px;border-radius:999px;font-size:15px;font-weight:550}
+.artAsk{gap:0}
+.artAsk span{background:#11161b;color:#fff;padding-right:112px;height:56px;display:flex;align-items:center;padding-left:24px}
+.artAsk b{background:#ff6a2b;color:#160a04;margin-left:-104px}
+
+.split{position:relative;isolation:isolate;color:#fff;padding:clamp(70px,8vw,110px) 0}
+.split::before{content:"";position:absolute;inset:0 calc(50% - 50vw);background:#143f97;z-index:-1}
+.splitCols{display:grid;grid-template-columns:1fr 1fr;margin-top:48px;gap:clamp(30px,7vw,100px)}
+.split h3{font-size:25px;font-weight:550;letter-spacing:-.04em;margin:0 0 10px;padding-bottom:18px;border-bottom:3px solid #fff}
+.split .goes h3{border-color:#ff7d45}
+.split li{font-size:18px;line-height:1.45;letter-spacing:-.012em;padding:15px 0;border-bottom:1px solid #ffffff33}
+.split p{color:#dbe7fb;font-size:16px;margin-top:18px;max-width:60ch}
+.split a:hover{color:#fff}
+.splitMore{padding-top:20px}
+
+.levels{padding:clamp(80px,10vw,130px) 0;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(30px,6vw,90px)}
+.levels>div p{margin-top:20px;max-width:34ch}
+.levels li{position:relative;padding:0 0 30px 46px}
+.levels li:last-child{padding-bottom:0}
+.levels li::before{content:"";position:absolute;left:0;top:3px;width:22px;height:22px;border-radius:50%;border:2px solid #1b4fb0;background:linear-gradient(0deg,#1b4fb0 var(--fill,0%),#f2f1ed var(--fill,0%))}
+.levels li:nth-child(2){--fill:34%}.levels li:nth-child(3){--fill:66%}.levels li:nth-child(4){--fill:100%}
+.levels li:not(:last-child)::after{content:"";position:absolute;left:10px;top:29px;bottom:1px;width:2px;background:#b9c9e2}
+.levels h3{font-size:22px;font-weight:550;letter-spacing:-.035em;margin:0 0 4px}
+
+.routine{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(30px,6vw,90px);align-items:center;background:#ff6a2b;border-radius:32px;padding:clamp(28px,5.5vw,76px)}
+.routine p{color:#2a1206}
+.routine h2{color:#160a04}
+.routine>div>p{margin-top:20px;max-width:38ch}
+.routine .routineNew{font-weight:600}
+.talk{display:flex;flex-direction:column;gap:10px}
+.routine .talk p{margin:0;max-width:88%}
+.talk .said{align-self:flex-end;background:#11161b;color:#fff;border-radius:20px 20px 5px 20px;padding:14px 20px}
+.talk .reply{align-self:flex-start;background:#fff;color:#11161b;border-radius:20px 20px 20px 5px;padding:14px 20px}
+.talk .opened{display:flex;gap:8px;flex-wrap:wrap}
+.talk .opened span{background:#fff;color:#11161b;border-radius:14px;padding:14px 18px;font-weight:550}
+.talk .opened span::before{content:"✓";color:#0c7a4e;font-weight:700;margin-right:9px}
+
+.free{padding:clamp(80px,10vw,130px) 0;text-align:center}
+.free p{max-width:60ch;margin:20px auto 0}
+.free .links{justify-content:center;gap:10px;margin-top:30px}
+.free .links a{background:#fff;border-radius:14px;padding:15px 22px;font-size:17px;letter-spacing:-.02em}
+.free .links a:hover{background:#1b4fb0;color:#fff}
+
+#install.land{display:block;border-top:0;text-align:center;padding:clamp(40px,6vw,80px) 0 clamp(80px,10vw,130px)}
+.land h2{font-size:clamp(44px,7vw,96px)}
+#install.land .links{justify-content:center;gap:12px;margin-top:32px}
+.land .skyNote{margin:18px auto 0;font-size:14px}
+.land details{max-width:680px;margin:30px auto 0}
+.land summary{cursor:pointer;color:#104999;font-weight:550;width:fit-content;margin:auto}
+.land details p{margin-top:16px}
+.land .cmdNote{margin:0}
+
+@media(max-width:940px){
+  .skyHero{grid-template-columns:1fr;min-height:0;padding-bottom:210px;row-gap:24px}
+  .skyHero .links{justify-content:flex-start}
+  .chute{width:min(300px,72vw);justify-self:center}
+  .how ol,.levels,.routine,.splitCols{grid-template-columns:1fr}
+  .how ol{gap:40px}
+  .stage .demoTabs{justify-content:flex-start}
+}
+@media(max-width:640px){
+  .stage .demoTabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;width:auto;margin-inline:-5vw;padding:2px 5vw 8px;scrollbar-width:none}
+  .stage .demoTabs button{flex:none}
+  .stage .demoScreen{aspect-ratio:4/4.2}
+  .routine{border-radius:24px;margin-inline:-2vw}
+  .skyHero::after{height:180px;background-size:960px 180px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .chuteSway{animation:sway 6s ease-in-out infinite alternate}
+  @keyframes sway{from{transform:rotate(7deg)}to{transform:rotate(-4deg)}}
+  @media(min-width:941px){@supports(animation-timeline:scroll()){
+    .chute{animation:descend linear both;animation-timeline:scroll();animation-range:0 90vh}
+    @keyframes descend{to{transform:translateY(34vh) scale(.8)}}
+  }}
+}
