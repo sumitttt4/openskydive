@@ -56,7 +56,12 @@ assert(site("download.html").includes('href="/privacy"'));
 assert(site("download.html").includes('href="/terms"'));
 assert(site("terms.html").includes("Apache License, Version 2.0"));
 assert(site("_headers").includes("microphone=()"));
-assert(site("index.html").includes('href="/windows-04"'));
+for(const page of ["index.html","download.html","docs.html"]) {
+  assert(site(page).includes('href="/windows-062"'),page+" missing 0.6.2 notes");
+}
+assert(site("windows-062.html").includes("Continue task"));
+assert(site("privacy.html").includes("Hands-free listening and recovery"));
+assert(site("docs.html").includes('href="/windows-04"'));
 assert(site("windows-04.html").includes("Natural talk-back voices"));
 assert(site("windows-03.html").includes("Windows Hello"));
 assert(privacy.includes("Assistant data in 0.3"));

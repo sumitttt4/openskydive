@@ -123,3 +123,9 @@ main:has(.skyHero)>header{position:relative;z-index:4}
     @keyframes descend{to{transform:translateY(34vh) scale(.8)}}
   }}
 }
+
+.skyRelease{margin-bottom:22px;gap:10px;font-size:13px;color:#fff;line-height:1.5}
+.skyRelease span{font-weight:450;border-left:1px solid #ffffff66;padding-left:10px;color:#e2edff}
+.skyRelease:hover,.skyRelease:hover span{color:#fff;text-decoration:underline;text-underline-offset:4px}
+.midway a.routineNew{margin-bottom:16px}
+.midway a.routineNew:hover{color:#ffac84}

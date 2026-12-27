@@ -20,24 +20,25 @@ export default function Home() {
   const release = useRelease();
   const { beta, installer, exe, loaded, available, android, version } = release;
   const ready = loaded && available && !!exe;
-  // Routines and hidden secrets arrived in 0.5. Say so honestly while an older build is still being offered.
-  const has05 = ready && !version.startsWith("0.4");
-  const has06 = has05 && !version.startsWith("0.5");
+  const build = version.replace(/ Preview$/, "").replace(/^v/, "");
   const windows = (
     <a className="primary" href={ready ? installer : "/download"} download={ready ? exe?.name || true : undefined}>
-      <Download size={18} />{ready || !loaded ? "Download for Windows" : "Windows download"}
+      <Download size={18} />{ready && beta ? "Download Windows preview" : "Download for Windows"}
     </a>
   );
   const note = beta
-    ? `Free and open source. Version ${version.replace(" Preview", "")} is an unsigned preview, so Windows may warn you.`
-    : "Free and open source, for Windows 10 and 11.";
+    ? "Windows 10/11 · x64 · Unsigned preview " + build + " for isolated testing."
+    : "Free and open source for Windows 10 and 11.";
 
   return (
     <>
       <section className="skyHero">
         <div className="skyText">
+          <a href="/windows-062" className="skyRelease">
+            <i aria-hidden="true"/> Windows 0.6.2 <span>What’s new →</span>
+          </a>
           <h1>Let go of<br />the mouse.</h1>
-          <p>Say what you need done. OpenSkydive clicks and types for you in your Windows apps, using the AI you choose.</p>
+          <p>Ask OpenSkydive to click and type across your Windows apps. Change the plan by voice, even while it works.</p>
           <div className="links">
             {windows}
             {android
@@ -60,13 +61,13 @@ export default function Home() {
           <li>
             <div className="art" aria-hidden><kbd>Alt</kbd><kbd className="space">Space</kbd></div>
             <h3>Say it</h3>
-            <p>Hold two keys, or say “Hey Skydive”. Use your own words, or type if you’d rather.</p>
+            <p>Hold Alt + Space, type a task, or turn on Keep listening and say “Hey Skydive”.</p>
           </li>
           <li>
             <div className="art artClick" aria-hidden><span>Reply</span>
               <svg viewBox="0 0 24 24"><path d="M4 2 20 11.5 12.6 13.4 8.7 20.6Z" /></svg></div>
             <h3>Watch it work</h3>
-            <p>It finds the right app, looks at the screen, then clicks and types like you would.</p>
+            <p>With fast local speech recognition, a known app can start opening while you finish your sentence.</p>
           </li>
           <li>
             <div className="art artAsk" aria-hidden><span>Send this email?</span><b>Approve</b></div>
@@ -83,7 +84,7 @@ export default function Home() {
             <h3>Stays on your PC</h3>
             <ul>
               <li>Your voice. A speech model on your PC turns it into text.</li>
-              <li>Anything said before “Hey Skydive”.</li>
+              <li>Wake phrase detection, even while the dashboard is in the tray.</li>
               <li>Simple jobs, like opening an app or a website.</li>
               <li>Your settings, with your AI keys encrypted.</li>
             </ul>
@@ -95,7 +96,7 @@ export default function Home() {
               <li>A picture of the screen or window it’s working in.</li>
               <li>The buttons and text it can see there.</li>
             </ul>
-            <p>{has05 ? "Passwords, keys and card numbers it recognizes are hidden first." : "From version 0.5, passwords, keys and card numbers it recognizes are hidden first."} Run a model on your own PC and this stays with you too.</p>
+            <p>OpenSkydive masks recognized passwords, keys and card numbers. Close private windows before starting a task.</p>
           </div>
         </div>
         <p className="splitMore">This is the standard setup. If you add an online speech service, it receives your voice. <a href="/privacy">Read the full privacy page</a></p>
@@ -109,18 +110,18 @@ export default function Home() {
         <ol>{LEVELS.map(([name, text]) => <li key={name}><h3>{name}</h3><p>{text}</p></li>)}</ol>
       </section>
 
-      <section className="routine midway">
+      <section className="routine midway" id="keep-listening">
         <div>
-          <h2>Change your mind halfway through</h2>
-          <p>Known apps and websites start opening while you’re still talking. If you want something different, press the shortcut and say so. The task waits, then carries on with the change.</p>
-          <p>Works when you let it control the desktop.</p>
-          <p className="routineNew">{has06 ? "New in version 0.6" : "Coming in version 0.6"}</p>
+          <a href="/windows-062" className="routineNew">Windows 0.6.2 · Release notes →</a>
+          <h2>Pick up where you left off.</h2>
+          <p>Turn on Keep listening and close the dashboard to the tray. Your wake phrase still works in other apps. Say it again to change a running task.</p>
+          <p>If a task stops, say “Hey Skydive, continue” or choose Continue task in Run History. For supported tasks, OpenSkydive restores your goal and checks the screen again.</p>
         </div>
-        <div className="talk">
-          <p className="said">Open YouTube and search for lo-fi</p>
-          <p className="opened"><span>YouTube</span></p>
-          <p className="said">Actually, make it jazz</p>
-          <p className="reply">Searching for jazz instead.</p>
+        <div className="talk" aria-label="Example voice commands">
+          <p className="said">Hey Skydive, open Notepad and draft a packing list.</p>
+          <p className="opened"><span>Notepad</span></p>
+          <p className="said">Hey Skydive, instead make it a weekend trip.</p>
+          <p className="reply">Updating the packing list for two days.</p>
         </div>
       </section>
 
@@ -128,7 +129,6 @@ export default function Home() {
         <div>
           <h2>Two words can start your whole morning</h2>
           <p>Teach it once by saying it. Apps and websites open straight away, without using your AI.</p>
-          {!has05 && <p className="routineNew">Coming in version 0.5</p>}
         </div>
         <div className="talk">
           <p className="said">When I say good morning, open Outlook, then Google Calendar</p>
@@ -152,9 +152,8 @@ export default function Home() {
 
       <section className="land" id="install">
         <h2>Ready to let go?</h2>
-        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a>{has06
-          ? <a className="secondaryBtn" href={repo + "/blob/main/CHANGELOG.md"}>What’s new in 0.6</a>
-          : <a className="secondaryBtn" href="/windows-04">What’s new in 0.4</a>}</div>
+        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a>
+          <a className="secondaryBtn" href="/windows-062">What’s new in 0.6.2</a></div>
         <p className="skyNote">{note}</p>
         <details>
           <summary>Install from the command line</summary>
