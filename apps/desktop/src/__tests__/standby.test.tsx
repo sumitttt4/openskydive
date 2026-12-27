@@ -3,7 +3,11 @@ import {afterEach,expect,it,vi} from "vitest"
 import {invoke} from "@tauri-apps/api/core"
 import {Standby,wakeDraft} from "../components/Standby"
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}))
-vi.mock("../tauriApi",()=>({isTauriRuntime:()=>true,listenEvent:async()=>()=>{}}))
+const events=vi.hoisted(()=>new Map<string,()=>void>())
+vi.mock("../tauriApi",()=>({isTauriRuntime:()=>true,listenEvent:async(key:string,handler:()=>void)=>{
+  events.set(key,handler)
+  return ()=>{if(events.get(key)===handler)events.delete(key)}
+}}))
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.mocked(invoke).mockReset()})
 
 it("allows split wake words without accepting unrelated phrases",()=>{
@@ -229,5 +233,37 @@ it("discards a delayed change when the run ends and a late preview after Stop",a
   fireEvent.click(screen.getByText("Stop standby mic"))
   await act(async()=>finish("Hey Skydive, open Chrome and search"))
   expect(vi.mocked(invoke).mock.calls.map(([key])=>key)).toEqual(["standby_transcribe","standby_transcribe"])
+  expect(draft).not.toHaveBeenCalled()
+})
+
+it("keeps the wake mic through a tray hide until tray Stop, which also disables auto-start",async()=>{
+  const {phrase,view,draft,stop}=await setup(true)
+  const halt=vi.fn()
+  view.rerender(<Standby available keepOn draft={draft} onHalt={halt}/>)
+  act(()=>events.get("standby://hidden")?.())
+  expect(stop).not.toHaveBeenCalled()
+  vi.mocked(invoke).mockResolvedValue("Hey Skydive, open Calendar")
+  phrase();await act(async()=>{})
+  expect(draft).toHaveBeenCalledWith("open Calendar")
+  act(()=>events.get("standby://stop")?.())
+  expect(stop).toHaveBeenCalledOnce()
+  expect(halt).toHaveBeenCalledOnce()
+  expect(screen.queryByText("Stop standby mic")).toBeNull()
+})
+
+it("closes a one-time draft mic when hiding to tray",async()=>{
+  const {stop}=await setup()
+  act(()=>events.get("standby://hidden")?.())
+  expect(stop).toHaveBeenCalledOnce()
+})
+
+it("keeps listening after cancelling a command and only stops when addressed",async()=>{
+  const {phrase,stop,draft}=await setup(true)
+  vi.mocked(invoke).mockResolvedValueOnce("stop listening").mockResolvedValueOnce("Hey Skydive cancel")
+    .mockResolvedValueOnce("Hey Skydive stop listening")
+  for(let i=0;i<2;i++){phrase();await act(async()=>{})}
+  expect(stop).not.toHaveBeenCalled()
+  phrase();await act(async()=>{})
+  expect(stop).toHaveBeenCalledOnce()
   expect(draft).not.toHaveBeenCalled()
 })

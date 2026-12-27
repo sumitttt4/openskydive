@@ -57,3 +57,28 @@ it("puts a failed step first, replaces its pending row, and clears it on the nex
   emit("agent://status",{runId:"b",phase:"planning",elapsedMs:0,message:"Planning"})
   expect(screen.queryByText("Click search")).toBeNull()
 })
+
+const savedRun={id:"partial",createdAt:"2026-12-27",task:"Organize the draft",mode:"drive" as const,
+  modelSpec:"openai:gpt-4.1-mini",status:"interrupted",summary:"Interrupted",stepsCount:4,durationMs:300,appExe:"notepad.exe",resumable:true}
+
+it("offers a saved task after restart without running until explicitly continued",async()=>{
+  const settings=await runtime.api.getSettings()
+  vi.spyOn(runtime.api,"getSettings").mockResolvedValue({...settings,agent:{...settings.agent,mode:"drive",modelSpec:savedRun.modelSpec}})
+  vi.spyOn(runtime.api,"agentListRuns").mockResolvedValue([savedRun])
+  const start=vi.spyOn(runtime.api,"agentStartRun").mockResolvedValue("next")
+  await dashboard()
+  const resume=await screen.findByRole("button",{name:"Continue task"})
+  expect(start).not.toHaveBeenCalled()
+  await act(async()=>fireEvent.click(resume))
+  expect(start).toHaveBeenCalledOnce()
+  expect(start.mock.calls[0][0]).toMatchObject({task:savedRun.task,resumeId:"partial",mode:"drive",targetHwnd:null})
+})
+
+it("does not forward a saved task to a different provider",async()=>{
+  vi.spyOn(runtime.api,"agentListRuns").mockResolvedValue([savedRun])
+  const start=vi.spyOn(runtime.api,"agentStartRun").mockResolvedValue("next")
+  await dashboard()
+  fireEvent.click(await screen.findByRole("button",{name:"Continue task"}))
+  expect(screen.getByText(/Choose Do it for me and the original provider/)).toBeTruthy()
+  expect(start).not.toHaveBeenCalled()
+})

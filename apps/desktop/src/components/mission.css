@@ -61,3 +61,7 @@
 .wakeSwitch {display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:550;font-size:13px}
 .wakeSwitch small,.standbyPanel small,.standbyPanel p {display:block;font-size:11px;line-height:1.4;color:var(--color-muted);font-weight:400;overflow-wrap:anywhere}
 .standbyPanel p {font-size:12px;margin:5px 0;color:var(--color-ink-soft)}
+.resumeTask {display:flex;align-items:center;gap:14px;justify-content:space-between;font-size:13px;padding:12px 0;overflow-wrap:anywhere}
+.resumeTask button {flex:none}
+.resumeTask small {display:block;color:var(--color-muted);margin-top:4px;font-size:12px}
+.osDesktop aside {overflow-y:auto;scrollbar-width:thin}

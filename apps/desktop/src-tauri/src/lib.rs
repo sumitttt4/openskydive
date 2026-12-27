@@ -1107,6 +1107,7 @@ async fn finish_voice(app: AppHandle, tail: bool) {
             },
         );
         let req = AgentRunRequest {
+            resume_id: None,
             background: None,
             task: task_text,
             mode: settings.agent.mode,
@@ -2776,6 +2777,7 @@ mod tests {
     #[test]
     fn validates_agent_ipc_boundaries() {
         let mut req = AgentRunRequest {
+            resume_id: None,
             background: None,
             task: "Open Chrome".into(),
             mode: agent::executor::AgentMode::DryRun,

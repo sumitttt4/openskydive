@@ -122,7 +122,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
       clearTimeout(followup)
       followup=setTimeout(()=>{
         if(closed||working||gate.voiced>=4)return
-        awake=false;setHint(keepOn?`Listening for “Hey ${wakeName()}”`:`Listening for “Hey ${wakeName()}” again.`)
+        awake=false;setHint(keepOn?idle():`Listening for “Hey ${wakeName()}” again.`)
       },ms)
     }
     const idle=()=>context.current.activeRun
@@ -191,7 +191,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
           if(stale())return
           if(Date.now()>=until){end();return}
         }
-        if(/^stop listening[.!?]*$/i.test(text)){halt();return}
+        if(!keepOn&&/^stop listening[.!?]*$/i.test(text)){halt();return}
         const request=wakeDraft(text)
         const task=request??(awake?text:"")
         if(/^stop listening[.!?]*$/i.test(task)){halt();return}
@@ -201,7 +201,11 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
           if(!stale())setHint(applied?"Heard you · "+idle():"No change made. Say “Hey "+wakeName()+", instead…” or “stop task”.")
           return
         }
-        if(/^(stop|cancel)[.!?]*$/i.test(task)){halt();return}
+        if(/^(stop|cancel|stop task|cancel task|never mind)[.!?]*$/i.test(task)){
+          if(keepOn)sync()
+          else halt()
+          return
+        }
         if(task){
           if(launch)await launch
           if(stale())return
@@ -218,7 +222,7 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
           awake=false
           clearTimeout(followup)
           // Kept on, other people talking is normal and not worth a message.
-          setHint(keepOn?`Listening for “Hey ${wakeName()}”`:text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
+          setHint(keepOn?idle():text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
         }
       }catch{
         if(!stale())end("Couldn’t transcribe. Test your local speech model in Diagnostics.")
@@ -304,6 +308,6 @@ export function Standby({available,draft,device="default",onActive,onPartial,kee
     <button type="button" className="osLink" disabled={!on&&!available&&!retry} aria-pressed={on} title={`Say Hey ${wakeName()}, then your task.${keepOn?"":" Opens a draft only."}`} onClick={()=>{
       if(on||retry){halt()}else{halted.current=false;failures.current=0;void start()}}}>{on?"Stop standby mic":retry?"Stop retrying":`Hey ${wakeName()} · standby`}</button>
     {hint&&<p role="status">{hint}</p>}
-    {on&&(keepOn?<small>On device · wake phrase runs tasks.</small>:<small>Local speech · draft only · 15 min max</small>)}
+    {on&&(keepOn?<small>Say “Hey {wakeName()}, stop listening” to turn off.</small>:<small>Local speech · draft only · 15 min max</small>)}
   </div>
 }

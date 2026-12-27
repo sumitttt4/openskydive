@@ -104,6 +104,7 @@ export interface SafetyConfig {
 }
 
 export interface AgentRunRequest {
+  resumeId?: string;
   background?: WindowTargetInfo;
   task: string;
   mode: AgentMode;
@@ -245,6 +246,7 @@ export interface PerformanceMetrics {
 }
 
 export interface AgentRunRecord {
+  resumable?: boolean;
   id: string;
   createdAt: string;
   task: string;

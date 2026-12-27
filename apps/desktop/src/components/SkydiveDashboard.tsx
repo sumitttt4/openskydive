@@ -448,6 +448,34 @@ export function SkydiveDashboard({
     } finally { setStarting(false); }
   };
 
+  // Only a deliberate continuation may load private history. The native runner
+  // rechecks task, model and endpoint and always starts with a new observation.
+  const lastRun=status?runs.find(run=>run.id===status.runId):runs[0];
+  const resumeBusy=starting||isRunning||liveActive||openingMic||listening||transcribing||planning;
+  async function continueRun(run?:AgentRunRecord){
+    if(resumeBusy)return;
+    if(!run?.resumable){
+      setErrorBanner("No interrupted task to continue. Check Run History.");return;
+    }
+    const agent=settings.agent;
+    if(agent.mode!=="drive"||run.mode!=="drive"||agent.modelSpec!==run.modelSpec){
+      setErrorBanner("Choose Do it for me and the original provider to continue.");return;
+    }
+    setStarting(true);setErrorBanner(null);
+    try{
+      const id=await api.agentStartRun({
+        resumeId:run.id,task:run.task,mode:"drive",targetHwnd:null,
+        provider:{modelSpec:agent.modelSpec,apiKey:agent.apiKey,baseUrl:agent.baseUrl},
+        maxTurns:agent.maxTurns,safety:{confirmThreshold:agent.confirmThreshold,sensitiveApps:agent.sensitiveApps}
+      });
+      setSteps(old=>old.filter(step=>step.runId===id));
+      setTeam(false);setFollowUp("");share(false);setAttach(false);setIncludeNote(false);setIncludeContext(false);
+      if(draftRef.current!==run.task)receiveVoice(run.task);
+      setRevisit(false);setTab("console");
+    }catch(err){setErrorBanner(String(err))}
+    finally{setStarting(false)}
+  }
+
   // "Hey Skydive" kept on runs what you said; approvals still apply.
   // State, not a ref, so it always changes together with the task text it is compared to.
   const [spoken,setSpoken]=useState("");
@@ -621,6 +649,9 @@ export function SkydiveDashboard({
           available={(settings.wakeWord||(!setup&&tab!=="diagnostics"&&tab!=="voice"))&&!testingMic&&!testingModelId&&!!ready&&!settings.byok.enabled&&
             (settings.wakeWord||(!isRunning&&!starting&&!planning&&!replies.talking))&&!liveActive&&!openingMic&&!listening&&!transcribing}
           draft={text=>{
+            if(settings.wakeWord&&/^(continue|resume|keep going|continue (the |my )?(last )?task|pick up where you left off)[.!?]*$/i.test(text.trim())){
+              void continueRun(lastRun);return;
+            }
             setRevisit(false);setTab("console");
             receiveVoice(text);
             if(settings.wakeWord)setSpoken(text.trim());
@@ -999,7 +1030,13 @@ export function SkydiveDashboard({
                   </div>
                 )}
 
-                {steps.length ? <ActionSteps steps={steps}/> : !status &&
+                {!isRunning&&lastRun?.resumable&&<div className="resumeTask">
+                  <span><strong>Progress saved</strong> · {lastRun.task}
+                    <small>Check the current window. Say “Hey {calledName}, continue” with Keep listening on.</small>
+                  </span>
+                  <button className="osAction" disabled={resumeBusy} onClick={()=>void continueRun(lastRun)}>Continue task</button>
+                </div>}
+                {steps.length ? <ActionSteps steps={steps}/> : !status && !lastRun?.resumable &&
                   <div className="emptyTimeline">Your actions will appear here, newest first.</div>}
 
               </div>
@@ -1489,13 +1526,13 @@ export function SkydiveDashboard({
             <div className="flex items-center justify-between">
               <div>
                 <h1>Run History</h1>
-                <p>Tasks and screenshots saved on this PC.</p>
+                <p>Tasks and screenshots saved on this PC. Clearing history also removes saved progress.</p>
               </div>
               {(runs.length > 0 || snapshots.length > 0) && (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!window.confirm("Delete all run history and saved screenshots?")) return;
+                    if (!window.confirm("Delete all run history, saved progress and screenshots?")) return;
                     storeSnapshots([]);
                     assistant.set(b=>({...b,log:[]}));
                     await api.agentClearRuns();
@@ -1515,7 +1552,7 @@ export function SkydiveDashboard({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {runs.map((r) => (
+                {runs.filter(r=>!isRunning||r.id!==status?.runId).map((r) => (
                   <div
                     key={r.id}
                     className="runCard"
@@ -1527,6 +1564,8 @@ export function SkydiveDashboard({
                         <span className="runTag" data-status={r.status}>{r.status.replace(/_/g," ")}</span>
                       </div>
                       <p className="runSummary">{r.summary}</p>
+                      {r.resumable&&<button className="textBtn followUp" disabled={resumeBusy}
+                        onClick={()=>void continueRun(r)}>Continue task →</button>}
                       {r.summary && <button className="textBtn followUp" disabled={isRunning||starting} onClick={()=>{
                         setTaskInput("");setFollowUp(r.summary.slice(0,800));share(false);
                         setAttach(false);setIncludeContext(false);setIncludeNote(false);setRevisit(false);setTab("console");
