@@ -1,3 +1,4 @@
+import { ProgressBar, useTaskProgress, type TaskProgress } from "./TaskProgress";
 import {useBuddy} from "./Buddy"
 import "./taskPill.css"
 import { useEffect, useState, type CSSProperties } from "react";
@@ -69,6 +70,7 @@ export function Capsule() {
   const [shortcut, setShortcut] = useState("Alt+Space");
   const [showPartials, setShowPartials] = useState(true);
   const [agent, setAgent] = useState<AgentStatusEvent | null>(null);
+  const progress = useTaskProgress(agent);
   const [stopError, setStopError] = useState(false);
   const [opacity, setOpacity] = useState(100);
 
@@ -123,7 +125,7 @@ export function Capsule() {
       style={{ opacity: Math.min(100, Math.max(30, opacity)) / 100 }}
     >
       {agent && agent.phase !== "idle" && status.phase !== "listening" && status.phase !== "transcribing" ? (
-        <AgentPill agent={agent} dark={look.theme === "dark"} stopError={stopError}
+        <AgentPill agent={agent} progress={progress} dark={look.theme === "dark"} stopError={stopError}
           onStop={() => void api.agentStopRun().catch(() => setStopError(true))}
           onResume={() => void api.agentResumeRun().catch(() => setStopError(true))}
           onAnswer={approved => {
@@ -140,6 +142,7 @@ export function Capsule() {
         seconds={(elapsedMs / 1000).toFixed(1)}
         shortcut={formatShortcut(shortcut)}
         dragRegion
+        onStop={() => void api.cancelVoice().catch(() => undefined)}
       />}
     </div>
   );
@@ -168,6 +171,7 @@ export function taskLabel(task: string): string {
 
 interface AgentPillProps {
   agent: AgentStatusEvent;
+  progress?: TaskProgress | null;
   dark: boolean;
   stopError: boolean;
   onStop: () => void;
@@ -181,16 +185,18 @@ interface AgentPillProps {
  * itself, and one control. Paused runs resume from here, without switching
  * windows, because this overlay never takes focus.
  */
-export function AgentPill({ agent, dark, stopError, onStop, onResume, onAnswer }: AgentPillProps) {
+export function AgentPill({ agent, progress, dark, stopError, onStop, onResume, onAnswer }: AgentPillProps) {
   const finished = ["completed", "killed", "error"].includes(agent.phase);
   const paused = agent.phase === "paused";
   // Windows Hello approvals must happen in the dashboard.
   const asking = agent.phase === "awaiting_confirm" && !!agent.confirm && !!onAnswer
     && localStorage.getItem("hello-confirm") !== "1";
-  const label = asking ? agent.confirm!.commandLabel : taskLabel(agent.task) || PHASE_LABEL[agent.phase];
+  const counting = progress && !finished && !asking;
+  const label = asking ? agent.confirm!.commandLabel : (counting && taskLabel(progress.part)) || taskLabel(agent.task) || PHASE_LABEL[agent.phase];
   const phase = agent.mode === "dry_run" && agent.phase === "acting" ? "Previewing"
     : agent.mode === "dry_run" && agent.phase === "completed" ? "Preview done"
     : asking ? "Approve this step?"
+    : counting && !paused ? `${progress.done}/${progress.total} done`
     : PHASE_LABEL[agent.phase];
   return (
     <div role="status" aria-label={`${phase}: ${label}`} data-phase={agent.phase}
@@ -201,6 +207,7 @@ export function AgentPill({ agent, dark, stopError, onStop, onResume, onAnswer }
       <span className="taskText">
         <small>{phase}</small>
         <strong title={agent.task}>{label}</strong>
+        {counting && <ProgressBar {...progress} />}
       </span>
       {paused && <button type="button" className="taskResume" onClick={onResume}>Resume</button>}
       {asking && <>
@@ -247,6 +254,8 @@ export interface OverlayPillProps {
   appExe?: string | null;
   message?: string | null;
   dragRegion?: boolean;
+  /** Throws away what was said, while it is being worked out. */
+  onStop?: () => void;
 }
 
 /** Keeps the end of a live transcript, where the newest words are. */
@@ -259,7 +268,7 @@ export function latestWords(text?: string, max = 34): string {
   return "…" + (cutMidWord ? tail.slice(tail.indexOf(" ") + 1) : tail);
 }
 
-export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, appExe, message, dragRegion }: OverlayPillProps) {
+export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, appExe, message, dragRegion, onStop }: OverlayPillProps) {
   const dark = look.theme === "dark";
   const notch = look.style === "notch";
   const app = formatApp(appExe);
@@ -313,6 +322,11 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
         <strong title={phase === "error" ? message ?? "" : undefined}>{main}</strong>
       </span>
       {phase === "idle" && <span className="taskKeys">{shortcut}</span>}
+      {phase === "transcribing" && onStop && (
+        <button type="button" className="taskStop" onClick={onStop} title="Stop (or press Esc)" aria-label="Stop">
+          <span className="taskStopIcon" />
+        </button>
+      )}
     </div>
   );
 }

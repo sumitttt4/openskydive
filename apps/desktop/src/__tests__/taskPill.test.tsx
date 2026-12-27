@@ -18,6 +18,18 @@ describe("task pill", () => {
     expect(screen.getByRole("status").textContent).toContain("Working");
   });
 
+  it("counts the finished parts and names the one it works on", () => {
+    const pill = (phase: AgentStatusEvent["phase"], done: number) => <AgentPill agent={event(phase, "add 8 items to my cart")}
+      progress={{ runId: "r", done, total: 8, part: "add eggs" }} dark stopError={false} onStop={() => {}} onResume={() => {}} />;
+    const { rerender } = render(pill("acting", 2));
+    expect(screen.getByRole("status").textContent).toContain("2/8 done");
+    expect(screen.getByRole("status").textContent).toContain("Add eggs");
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuetext")).toBe("2 of 8 done. Now: add eggs");
+    rerender(pill("completed", 8));
+    expect(screen.getByRole("status").textContent).toContain("Add 8 items to my cart");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
   it("asks what to change while a task is on hold, and never says it is transcribing", () => {
     const look = { style: "capsule", theme: "dark", accent: "#10B981", pet: "" } as const;
     const pill = { look, bars: [0], seconds: "1.0", shortcut: "Alt+Space" };
@@ -26,6 +38,10 @@ describe("task pill", () => {
     rerender(<OverlayPill {...pill} phase="transcribing" partial="make it red" />);
     expect(container.textContent).toContain("make it red");
     expect(container.textContent).not.toMatch(/transcrib/i);
+    const onStop = vi.fn();
+    rerender(<OverlayPill {...pill} phase="transcribing" onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledOnce();
   });
 
   it("approves or skips a step from the pill, but not with Windows Hello on", () => {

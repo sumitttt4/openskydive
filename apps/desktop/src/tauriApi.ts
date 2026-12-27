@@ -270,6 +270,11 @@ export const api = {
     if (isTauriRuntime()) return tauriInvoke("start_manual_recording");
   },
 
+  /** Throws away the recording, or the words being worked out. */
+  async cancelVoice(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("cancel_voice");
+  },
+
   async stopManualRecording(): Promise<void> {
     if (isTauriRuntime()) return tauriInvoke("stop_manual_recording");
   },

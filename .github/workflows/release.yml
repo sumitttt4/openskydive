@@ -51,6 +51,7 @@ jobs:
           test -f sherpa-onnx/espeak-ng-data/phontab
           test -f whisper/whisper-cli.exe
           test -f whisper/whisper-server.exe
+          test -f quick-english/encode.int8.onnx
 
       - name: Check desktop and native code
         working-directory: apps/desktop

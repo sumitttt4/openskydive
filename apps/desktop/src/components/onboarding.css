@@ -1,98 +1,93 @@
-/* First-run setup. Uses the app theme tokens so it follows light and dark mode. */
-.onboarding{--ob-accent:#ff7a3d;max-width:760px;margin:0 auto;padding:8px 4px 40px;color:var(--color-ink)}
-.onboarding h1{font-family:var(--font-heading);font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.01em}
-.obLead{margin-top:8px;color:var(--color-muted);font-size:14px;max-width:560px}
+/* The start screen: the sky, parachute and clouds of the website. It looks the same in light and dark mode. */
+.onboarding{font-family:"Geist",var(--font-sans)}
+.onboarding h1{font-family:inherit;font-weight:520;letter-spacing:-.06em}
+.onboarding button:focus-visible,.obStartup input:focus-visible{outline:2px solid #fff;outline-offset:3px}
 
-.obTop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;margin-bottom:clamp(28px,7vh,64px)}
-.obTop .obBack{justify-self:start}.obTop .obSkip{justify-self:end}
-.obBack,.obSkip{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--color-muted);padding:6px 8px;border-radius:8px}
-.obBack:hover,.obSkip:hover{color:var(--color-ink);background:var(--color-subtle)}
-.obBrand{display:inline-flex;align-items:center;gap:8px;margin:0 auto;font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--color-ink)}
-.obBrand img{width:18px;height:18px}
-.obProgress{display:flex;align-items:center;gap:12px;margin-bottom:20px}
-.obProgress ol{display:flex;gap:6px;list-style:none;margin:0;padding:0}
-.obProgress li{width:22px;height:4px;border-radius:2px;background:var(--color-line);transition:background-color .2s var(--ease-out)}
-.obProgress li[data-state=done]{background:color-mix(in srgb,var(--ob-accent) 45%,transparent)}
-.obProgress li[data-state=current]{background:var(--ob-accent)}
-.obProgress span{font-size:12px;font-weight:500;color:var(--color-muted);font-variant-numeric:tabular-nums}
+/* Full screen: no sidebar, window toolbar or padding while it is open. */
+.osDesktop[data-welcome] aside,.osDesktop[data-welcome] .deskTools{display:none}
+.osDesktop[data-welcome]:has(.deskWindow){padding:0;background:var(--color-canvas)}
+.osDesktop[data-welcome] .deskWindow{border:0;margin:0;border-radius:0;box-shadow:none}
+.osDesktop[data-welcome] main:has(.onboarding){display:flex;flex-direction:column;padding:0}
+.osDesktop[data-welcome] .deskWindow main>.onboarding{width:100%;max-width:none;margin:0}
+.osDesktop[data-welcome] main:has(.onboarding)>[role=alert],.osDesktop[data-welcome] main:has(.onboarding)>.mb-4{margin:16px}
 
-.obHero{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:740px;margin:clamp(0px,3vh,40px) auto 0}
-.obHero>p{margin-top:10px;color:var(--color-muted);font-size:15px}
-.obSunrise{position:relative;display:grid;place-items:center;width:100%;height:clamp(84px,16vh,150px);overflow:hidden;margin-bottom:8px}
-.obSunrise:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 61% 125% at 50% 176%,var(--color-canvas) 64%,#ff641922 69%,#ffbb72 70%,#ff6324 70.5%,#ff521644 73%,transparent 96%);mask-image:linear-gradient(90deg,transparent,#000 32%,#000 68%,transparent)}
-.obSunrise img{position:relative;z-index:1;width:clamp(52px,8vh,78px);transform:translateY(-22%)}
-.onboarding .obHero h1{font-size:clamp(28px,3.2vw,40px);letter-spacing:-.045em}
-.obRows{width:100%;margin-top:32px;border-block:1px solid var(--color-line);text-align:left}
-.obRows button{display:flex;align-items:center;gap:18px;width:100%;padding:19px 16px;text-align:left}
-.obRows button+button{border-top:1px solid var(--color-line)}
-.obRows button:hover{background:var(--color-surface)}
-.obRows svg{width:21px;flex:none;stroke-width:1.65}
-.obRows span{flex:1;min-width:0}
-.obRows strong,.obTry strong{display:block;font:680 16px var(--font-heading);letter-spacing:-.02em}
-.obRows small{display:block;margin-top:4px;font-size:13px;line-height:1.55;color:var(--color-muted)}
-.obRows b{margin-left:auto;font-size:13px;font-weight:600;color:var(--ob-accent);white-space:nowrap}
-.obTry{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;margin-top:24px;padding:22px 26px;text-align:left;border:1px solid var(--color-line);border-radius:16px;background:var(--color-surface)}
-.obTry p{margin-top:4px;font-size:13.5px;color:var(--color-muted)}
-.obTry .obPrimary{flex:none}
-.obSkipLink{margin-top:28px;font-size:13.5px;color:var(--color-muted);padding:6px 10px;border-radius:8px}
-.obSkipLink:hover{color:var(--color-ink)}
-.obKeys{display:inline-flex;gap:4px;vertical-align:middle}
-.onboarding kbd{font-family:var(--font-mono);font-size:11.5px;padding:2px 7px;border-radius:6px;border:1px solid var(--color-line-strong);border-bottom-width:2px;background:var(--color-surface);color:var(--color-ink)}
+.obSky{position:relative;isolation:isolate;flex:1 0 auto;display:flex;flex-direction:column;overflow:hidden;color:#fff;
+  padding:0 clamp(32px,6.5vw,128px);background:linear-gradient(178deg,#173f99 0%,#1b4fb0 38%,#1c69b0 62%,#3f95c4 84%,#7ebedc 100%)}
+.obSky::after{content:"";position:absolute;inset:auto 0 0;height:clamp(140px,23vh,240px);-webkit-mask:linear-gradient(transparent,#000 45%);mask:linear-gradient(transparent,#000 45%);z-index:-1;background:url(../assets/clouds.png) center bottom/1280px 240px repeat-x;image-rendering:pixelated}
 
-.obActions{display:flex;align-items:center;gap:10px;margin-top:28px;flex-wrap:wrap}
-.obHero .obActions{justify-content:center}
-.obPrimary{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:12px;background:var(--color-ink);color:var(--color-canvas);font-size:14px;font-weight:600}
-.obGhost{display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 16px;border-radius:12px;border:1px solid var(--color-line);color:var(--color-ink);font-size:13.5px;font-weight:500;background:var(--color-surface)}
-.obPrimary:hover{filter:brightness(1.1)}
-.obGhost:hover{background:var(--color-subtle)}
-.obPrimary:disabled,.obGhost:disabled,.obChoice:disabled{opacity:.5;cursor:not-allowed}
-.obStartup{display:inline-flex;align-items:center;gap:8px;margin-top:14px;font-size:12.5px;color:var(--color-muted);cursor:pointer}
+.obTop{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:clamp(16px,3vh,32px)}
+.obBrand{display:inline-flex;align-items:center;gap:10px;font-size:18px;font-weight:600;letter-spacing:-.035em}
+.obBrand img{width:30px;height:30px}
+.obLink{display:inline-flex;align-items:center;gap:7px;padding:9px 12px;margin-inline:-12px;border-radius:10px;font-size:14px;font-weight:500;color:#fff}
+.obLink:hover{background:#ffffff24}
 
-.obBody{max-width:600px;margin:0 auto;padding-top:4px}
-.obChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:24px}
-.obChoice{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:18px;border-radius:14px;border:1.5px solid var(--color-line);background:var(--color-surface)}
-.obChoice strong{font-size:15px;font-weight:600}
-.obChoice span{font-size:13px;color:var(--color-muted);line-height:1.45}
-.obChoice svg{color:var(--ob-accent)}
-.obChoice:not(:disabled):hover{border-color:var(--color-line-strong)}
-.obChoice[data-selected=true]{border-color:var(--ob-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ob-accent) 18%,transparent)}
-.obTick{position:absolute;top:16px;right:16px;color:var(--ob-accent)}
-.obProviders{margin-top:20px}
-.obProviders .providerPage>.pLine:first-child h1{font-size:18px}
+.obScene{flex:1;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr);align-items:center;gap:clamp(24px,4vw,80px);padding:clamp(16px,3vh,40px) 0}
+.osDesktop[data-welcome] .deskWindow main .obText h1{font:520 clamp(52px,min(8.4vw,14.5vh),148px)/.95 "Geist",var(--font-sans);letter-spacing:-.06em;margin:0 0 0 -.05em}
+.osDesktop[data-welcome] .deskWindow main .obLead{color:#fff;margin-top:clamp(16px,3vh,30px);max-width:34ch;font-size:clamp(17px,min(1.7vw,2.8vh),25px);line-height:1.55;letter-spacing:-.015em;text-wrap:pretty}
+.obKeys{display:inline-flex;gap:5px;margin:0 3px;vertical-align:middle}
+.onboarding kbd{font-family:inherit;font-weight:600;border-radius:8px;background:#fff;color:#11161b}
+.obKeys kbd{padding:.16em .62em .2em;font-size:.86em;box-shadow:0 3px 0 #a9c4e4}
 
-.obCard{display:flex;align-items:center;gap:14px;margin-top:24px;padding:18px;border:1px solid var(--color-line);border-radius:14px;background:var(--color-surface)}
-.obCard>div{flex:1}
-.obCard strong{font-size:15px}
-.obCard p{margin-top:4px;font-size:13px;color:var(--color-muted)}
-.obStatus{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--color-subtle);color:var(--color-muted);flex:none}
-.obStatus-ok{background:color-mix(in srgb,var(--color-live) 18%,transparent);color:var(--color-live)}
+.obButton{display:inline-flex;align-items:center;justify-content:center;gap:9px;flex:none;border-radius:12px;padding:11px 17px;font-size:14px;font-weight:600;transition:background-color .15s,transform .15s var(--ease-out)}
+.obButton:active{transform:translateY(1px)}
+.obButton:disabled,.obLink:disabled{opacity:.55;cursor:not-allowed}
+.obStart{padding:16px 24px;font-size:16px;background:#ff6a2b;color:#160a04;box-shadow:0 10px 26px #0b2a5547}
+.obStart:not(:disabled):hover{background:#ff8450}
+.obWhite{background:#fff;color:#11161b}
+.obWhite:not(:disabled):hover{background:#e4eefb}
+.obClear{border:1px solid #ffffff80;color:#fff}
+.obClear:not(:disabled):hover{background:#ffffff24}
+.obActions .obClear{padding:15px 20px;font-size:15px}
+.obActions{display:flex;flex-wrap:wrap;gap:12px;margin-top:clamp(18px,3.6vh,38px)}
+.obNote .aiLogo{margin-right:7px;vertical-align:-3px}
+.obNote{margin-top:14px;max-width:52ch;font-size:14px;line-height:1.5;color:#fff}
 
-.obRules{list-style:none;padding:0;margin:24px 0 0;display:grid;gap:10px}
-.obRules li{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--color-ink-soft)}
-.obRules li svg{color:var(--color-muted);flex:none}
-.obRules li span{flex:1}
+.obSteps{list-style:none;max-width:560px;margin:clamp(12px,2.4vh,26px) 0 0;padding:0}
+.obSteps li{display:flex;align-items:center;gap:15px;padding:clamp(10px,1.7vh,17px) 0}
+.obSteps li+li{border-top:1px solid #ffffff3d}
+.obStatus{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:#ffffff2b}
+.obSteps li[data-done=true] .obStatus{background:#fff;color:#1b4fb0}
+.obItem{flex:1;min-width:0}
+.obItem strong{display:block;font-size:17px;font-weight:600;letter-spacing:-.025em}
+.obItem small{display:block;margin-top:2px;font-size:14px;line-height:1.45;color:#fff}
+.obBar{display:block;height:5px;margin-top:9px;border-radius:3px;background:#ffffff3d;overflow:hidden}
+.obBar i{display:block;height:100%;background:#ff6a2b;transition:width .3s var(--ease-out)}
 
-@media(max-width:810px){.obTry{flex-direction:column;align-items:flex-start}.obRows button{padding-inline:4px;gap:12px}}
-@media(max-width:760px){.obChoices{grid-template-columns:1fr}.obBrand{display:none}}
+.chute{width:min(100%,58vh,520px);justify-self:end;overflow:visible;filter:drop-shadow(0 14px 18px #0b2a5540)}
+.chuteSway{transform-origin:200px 40px;transform:rotate(5deg)}
+@media(prefers-reduced-motion:no-preference){.chuteSway{animation:obSway 7s ease-in-out infinite alternate}}
+@keyframes obSway{from{transform:rotate(5deg)}to{transform:rotate(-4deg)}}
+
+/* The safety rules stand on the clouds. */
+.obGround{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 28px;min-height:84px;padding:18px 0 16px;margin-top:clamp(20px,6vh,72px);font-size:14px;font-weight:500;color:#11161b}
+.obGround ul{display:flex;flex-wrap:wrap;gap:6px 28px;list-style:none;margin:0;padding:0}
+.obGround kbd{padding:2px 7px;font-size:12px;box-shadow:0 0 0 1px #11161b33}
+.obStartup{display:inline-flex;align-items:center;gap:9px;cursor:pointer}
+.obStartup input{width:16px;height:16px;accent-color:#1b4fb0}
+.onboarding .obStartup input:focus-visible{outline-color:#1b4fb0}
+
+/* Choosing the AI: a strip of the same sky, then the provider list in the app's own theme. */
+.obWidth{width:100%;max-width:680px;margin-inline:auto}
+.obChoose>header{padding:0 clamp(24px,5vw,72px) clamp(26px,5vh,48px);color:#fff;background:linear-gradient(178deg,#173f99,#1b4fb0 55%,#1c69b0)}
+.obChoose .obWidth{margin-top:clamp(18px,4vh,40px)}
+.osDesktop[data-welcome] .deskWindow main .obChoose h1{font:520 clamp(38px,5vw,60px)/1 "Geist",var(--font-sans);letter-spacing:-.055em;margin:0}
+.osDesktop[data-welcome] .deskWindow main .obChoose header p{color:#fff;margin-top:14px;max-width:54ch;font-size:16px;line-height:1.5}
+.obProviders{padding:0 24px 40px}
 .obProviders .providerPage>.pLine:first-child{display:none}
 .osDesktop .obProviders .providerPage{padding:0;max-width:none;margin:0}
 .moreProviders{width:100%;margin-top:14px;justify-content:flex-start}
 .moreProviders span{font-weight:400;color:var(--color-muted);flex:1;text-align:left}
-/* Setup is full screen: no sidebar or window toolbar while it is open. */
-.osDesktop[data-welcome] aside,.osDesktop[data-welcome] .deskTools{display:none}
-.osDesktop[data-welcome]:has(.deskWindow){padding:0;background:var(--color-canvas)}
-.osDesktop[data-welcome] .deskWindow{border:0;margin:0;border-radius:0;box-shadow:none}
 
-/* One-screen setup checklist */
-.obChecklist{list-style:none;width:100%;margin:32px 0 0;padding:0;border-block:1px solid var(--color-line);text-align:left}
-.obChecklist li{display:flex;align-items:center;gap:16px;padding:18px 12px}
-.obChecklist li+li{border-top:1px solid var(--color-line)}
-.obChecklist li[data-done=true] .obStatus{background:color-mix(in srgb,var(--color-live) 18%,transparent);color:var(--color-live)}
-.obItem{flex:1;min-width:0}
-.obItem strong{display:block;font:680 16px var(--font-heading);letter-spacing:-.02em}
-.obItem small{display:block;margin-top:4px;font-size:13px;line-height:1.55;color:var(--color-muted)}
-.obBar{display:block;height:4px;margin-top:10px;border-radius:2px;background:var(--color-line);overflow:hidden}
-.obBar i{display:block;height:100%;background:var(--ob-accent);transition:width .3s var(--ease-out)}
-.obSmall{height:34px;padding:0 14px;font-size:13px;flex:none}
-.obHero .obRules{width:100%;margin-top:20px;text-align:left;padding-inline:12px}
-.obNote{margin-top:12px;font-size:12.5px;color:var(--color-muted)}
+/* Setup rows need the room. */
+.osDesktop[data-welcome] .deskWindow main .obScene:has(.obSteps) h1{font-size:clamp(46px,min(6.4vw,9.4vh),104px)}
+.obScene:has(.obSteps)+.obGround{margin-top:clamp(14px,2.6vh,40px)}
+@media(max-height:680px){
+  .obLead{margin-top:10px}
+  .obScene{padding:6px 0}
+  .obSteps li{padding:8px 0}
+  .obActions{margin-top:12px}
+  .obActions .obButton{padding-block:11px}
+  .obScene:has(.obSteps) .obNote{display:none}
+  .obGround{margin-top:14px;padding:14px 0 10px;min-height:0}
+}
+@media(max-width:760px){.obScene{grid-template-columns:1fr}.chute{display:none}}

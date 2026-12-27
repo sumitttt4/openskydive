@@ -383,6 +383,7 @@ pub async fn standby_transcribe(window:tauri::WebviewWindow,app:AppHandle,pcm:St
     }
     let samples=decode_audio(&pcm)?;
     let lang = if settings.language.trim().is_empty() { "en" } else { settings.language.as_str() };
-    let out=build_engine(&state,&settings).transcribe(&samples, lang).await.map_err(|e|e.to_string())?;
+    let (engine,backup)=crate::voice_engines(&state,&settings,lang);
+    let out=crate::hear(engine.as_ref(),backup.as_deref(),None,&samples,lang).await.map_err(|e|e.to_string())?;
     Ok(out.text)
 }

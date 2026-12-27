@@ -57,8 +57,8 @@ use sounds::Cue;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use transcribe::{
     delete_model_files, download_model_file, find_runtime, list_model_catalog, runtime_kind_for,
-    self_test_engine, ByokHttpEngine, ModelDescriptor, ParakeetEngine, TranscriptionEngine,
-    WhisperEngine,
+    is_slow, self_test_engine, ByokHttpEngine, ModelDescriptor, ParakeetEngine, QuickEngine, TranscriptionEngine,
+    TranscriptionOutput, WhisperEngine, QUICK_ID,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +108,11 @@ pub struct AppState {
     pub shortcuts_paused: AtomicBool,
     pub is_listening: AtomicBool,
     finishing_voice: AtomicBool,
+    /// When the recording ended, and the signal that throws away what is being worked out.
+    finishing_since: Mutex<Option<std::time::Instant>>,
+    stop_voice: tokio::sync::Notify,
+    /// How long the last few phrases took, for Diagnostics. Never what was said.
+    voice_timings: Mutex<std::collections::VecDeque<String>>,
     /// The recording is a change to the task that is running.
     changing_task: AtomicBool,
     /// Last text we pasted, for the "paste last dictation" shortcut.
@@ -148,6 +153,9 @@ impl AppState {
             shortcuts_paused: AtomicBool::new(false),
             is_listening: AtomicBool::new(false),
             finishing_voice: AtomicBool::new(false),
+            finishing_since: Mutex::new(None),
+            stop_voice: tokio::sync::Notify::new(),
+            voice_timings: Mutex::default(),
             changing_task: AtomicBool::new(false),
             last_text: Mutex::new(None),
             last_injected: Mutex::new(None),
@@ -303,6 +311,7 @@ fn build_engine(state: &AppState, settings: &AppSettings) -> Box<dyn Transcripti
                 state.models_dir.join("parakeet-tdt-v3"),
                 runner,
             )),
+            QUICK_ID if quick_engine(state).is_some() => Box::new(quick_engine(state).unwrap()),
             "whisper-small-en" => Box::new(WhisperEngine::new(
                 id,
                 state.models_dir.join("whisper-small-en.bin"),
@@ -326,7 +335,7 @@ fn build_engine(state: &AppState, settings: &AppSettings) -> Box<dyn Transcripti
     if selected_ready {
         return build_local(&settings.active_model_id);
     }
-    if let Some(fallback) = catalog.iter().find(|m| m.installed && m.runtime_ready) {
+    if let Some(fallback) = catalog.iter().find(|m| m.installed && m.runtime_ready && (m.id != QUICK_ID || settings.language.starts_with("en"))) {
         log::info!(
             "Selected speech model '{}' not ready; using installed local fallback '{}'",
             settings.active_model_id,
@@ -337,10 +346,101 @@ fn build_engine(state: &AppState, settings: &AppSettings) -> Box<dyn Transcripti
     build_local(&settings.active_model_id)
 }
 
+fn quick_engine(state: &AppState) -> Option<QuickEngine> {
+    QuickEngine::find(locate_runtime(state, QUICK_ID), state.runtimes_dir.get().map(|p| p.as_path()), &state.models_dir)
+}
+
+/// The engine for a phrase, and the one to turn to when it does not answer in time.
+/// English goes to the small bundled model while the chosen one is slow or still loading.
+fn voice_engines(
+    state: &AppState, settings: &AppSettings, language: &str,
+) -> (Box<dyn TranscriptionEngine>, Option<Box<dyn TranscriptionEngine>>) {
+    let chosen = build_engine(state, settings);
+    if settings.byok.enabled || settings.translate_to_english || !language.starts_with("en") || chosen.id() == QUICK_ID {
+        return (chosen, None);
+    }
+    match quick_engine(state) {
+        None => (chosen, None),
+        Some(quick) if is_slow(chosen.id()) || !chosen.is_loaded() => (Box::new(quick), Some(chosen)),
+        Some(quick) => (chosen, Some(Box::new(quick))),
+    }
+}
+
+/// Loads what the next phrase needs. A chosen model that is slow here stays out of memory.
+fn warm_voice(state: &AppState, settings: &AppSettings, language: &str) {
+    let (first, second) = voice_engines(state, settings, language);
+    first.prewarm();
+    if let Some(second) = second.filter(|e| e.id() != QUICK_ID && !is_slow(e.id())) {
+        second.prewarm();
+    }
+}
+
+/// At start: loads the small model first, so voice works at once. Then loads the chosen
+/// model, times it on this PC, and keeps whichever will answer in memory.
+fn warm_voice_at_start(app: AppHandle, settings: AppSettings) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let (first, second) = voice_engines(&state, &settings, &settings.language);
+        let Some(second) = second else { return first.prewarm() };
+        let (quick, chosen) = if first.id() == QUICK_ID { (first, second) } else { (second, first) };
+        // Quiet noise, two seconds long.
+        let noise: Vec<f32> = (0..32_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 16) as f32 / 65_536.0 * 0.004 - 0.002).collect();
+        if quick.transcribe(&noise, "en").await.is_err() || is_slow(chosen.id()) {
+            return;
+        }
+        // The first run loads it, the next two are timed.
+        for _ in 0..3 {
+            if chosen.transcribe(&noise, "en").await.is_err() || is_slow(chosen.id()) {
+                break;
+            }
+        }
+        if is_slow(chosen.id()) {
+            log::info!("{} is slow on this PC, so English uses {QUICK_ID}", chosen.id());
+            chosen.release();
+        } else if chosen.is_loaded() {
+            quick.release();
+        }
+    });
+}
+
+/// Turns the recording into text. When the first engine is late or fails, the other takes over.
+async fn hear(
+    first: &dyn TranscriptionEngine, backup: Option<&dyn TranscriptionEngine>,
+    early: Option<&early::Early>, samples: &[f32], language: &str,
+) -> anyhow::Result<TranscriptionOutput> {
+    // Without another engine, a first load from a slow disk may need all of this.
+    let limit = if backup.is_some() && first.id() != QUICK_ID { 4 } else { 30 };
+    let answer = async {
+        match early {
+            Some(e) => e.finish(first, samples, language).await,
+            None => first.transcribe(samples, language).await,
+        }
+    };
+    let problem = match tokio::time::timeout(std::time::Duration::from_secs(limit), answer).await {
+        Ok(Ok(out)) => return Ok(out),
+        Ok(Err(e)) => e,
+        Err(_) => {
+            transcribe::note_speed(first.id(), 60_000, 0);
+            anyhow::anyhow!("Speech took too long on this PC. Choose Parakeet or Quick English in Voice & Hotkey.")
+        }
+    };
+    let Some(backup) = backup else { return Err(problem) };
+    // It may still be busy with the phrase and would slow the other one down.
+    first.release();
+    log::warn!("{} did not answer ({problem:#}), so {} takes over", first.id(), backup.id());
+    match tokio::time::timeout(std::time::Duration::from_secs(20), backup.transcribe(samples, language)).await {
+        Ok(Ok(out)) => Ok(out),
+        _ => Err(problem),
+    }
+}
+
 fn catalog_with_runtimes(state: &AppState) -> Vec<ModelDescriptor> {
     let mut catalog = list_model_catalog(&state.models_dir);
     for m in &mut catalog {
         m.runtime_ready = locate_runtime(state, &m.id).is_some();
+        if m.id == QUICK_ID {
+            m.installed = quick_engine(state).is_some();
+        }
     }
     catalog
 }
@@ -391,6 +491,14 @@ fn diagnostics_report(state: State<'_, AppState>) -> String {
     }
     // Never serialize settings, account credentials, raw provider errors or task text.
     out.push_str(&format!("Speech API enabled: {}\n", settings.byok.enabled));
+    let (first, backup) = voice_engines(&state, &settings, &settings.language);
+    out.push_str(&format!("\nSpeech: chosen={} using={} loaded={} backup={} cores={}\n", settings.active_model_id,
+        first.id(), first.is_loaded(), backup.map_or("none".into(), |b| b.id().to_string()), num_cpus::get_physical()));
+    if let Ok(timings) = state.voice_timings.lock() {
+        for line in timings.iter() {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
     out
 }
 
@@ -499,7 +607,8 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
 
     show_capsule_no_focus(app, &settings);
     // Load the speech model while the user talks, so the phrase decodes right away.
-    build_engine(state, &settings).prewarm();
+    let language = settings.language_for(&fg_ctx.exe_name);
+    warm_voice(state, &settings, &language);
 
     // Auto-stop: adaptive ambient noise floor so quiet mics aren't missed and fan noise doesn't stall auto-stop.
     // For HoldToTalk via global shortcut, also watch for a missed key-up event (e.g. swallowed by an elevated window).
@@ -583,10 +692,12 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
                     found
                 }) as Box<dyn Fn(&str) -> agent::router::EarlyOpen + Send + Sync>
             });
-            let early = (!settings.byok.enabled).then(|| {
+            let (engine, _) = voice_engines(state, &settings, &language);
+            // A slow engine would still be busy with these when the recording ends.
+            let early = (!settings.byok.enabled && !is_slow(engine.id())).then(|| {
                 let (app, exe, style) = (app.clone(), fg_ctx.exe_name.clone(), fg_ctx.style);
                 early::Early::start(
-                    build_engine(state, &settings), handle.tap(), heard, settings.language_for(&fg_ctx.exe_name), opens,
+                    engine, handle.tap(), heard, language, opens,
                     move |partial_text| {
                         let state = app.state::<AppState>();
                         if state.is_listening.load(Ordering::SeqCst) && state.capture_seq.load(Ordering::SeqCst) == seq {
@@ -640,28 +751,36 @@ fn begin_capture(app: &AppHandle, state: &AppState, draft: bool) -> Result<(), S
     }
 }
 
-/// Throws the current recording away (Esc while recording).
+/// Forgets the recording and anything it started. Returns the microphone to close.
+fn discard_recording(state: &AppState) -> Option<AudioCaptureHandle> {
+    state.is_listening.store(false, Ordering::SeqCst);
+    if let Some(early) = state.early.lock().ok().and_then(|mut g| g.take()) {
+        early.close();
+    }
+    if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
+        opening.cancelled.store(true, Ordering::SeqCst);
+    }
+    if let Ok(mut g) = state.active_context.lock() {
+        *g = None;
+    }
+    state.recorder.lock().ok().and_then(|mut g| g.take())
+}
+
+/// Throws the current recording away: Esc or Stop, while recording or while it is worked out.
 fn cancel_capture(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        if state.finishing_voice.swap(true, Ordering::SeqCst) { return; }
+        if state.finishing_voice.swap(true, Ordering::SeqCst) {
+            state.stop_voice.notify_waiters();
+            return;
+        }
         let _finishing = FinishingVoice(&state.finishing_voice);
-        if !state.is_listening.swap(false, Ordering::SeqCst) {
+        if !state.is_listening.load(Ordering::SeqCst) {
             return;
         }
         let _resume = ChangingTask(state.inner());
         disarm_cancel_key(&app);
-        if let Some(early) = state.early.lock().ok().and_then(|mut g| g.take()) {
-            early.close();
-        }
-        if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
-            opening.cancelled.store(true, Ordering::SeqCst);
-        }
-        let handle = state.recorder.lock().ok().and_then(|mut g| g.take());
-        if let Ok(mut g) = state.active_context.lock() {
-            *g = None;
-        }
-        if let Some(h) = handle {
+        if let Some(h) = discard_recording(&state) {
             let _ = tokio::task::spawn_blocking(move || h.stop()).await;
         }
         let settings = state.storage.get_settings().unwrap_or_default();
@@ -727,354 +846,373 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
         let state = app.state::<AppState>();
         if state.finishing_voice.swap(true, Ordering::SeqCst) { return; }
         let _finishing = FinishingVoice(&state.finishing_voice);
-        if tail && state.is_listening.load(Ordering::SeqCst) {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        if let Ok(mut since) = state.finishing_since.lock() {
+            *since = Some(std::time::Instant::now());
         }
-        if !state.is_listening.swap(false, Ordering::SeqCst) {
+        // Esc stays armed until this ends, so there is always a way out.
+        tokio::select! {
+            biased;
+            _ = state.stop_voice.notified() => {
+                drop(ChangingTask(state.inner()));
+                if let Some(h) = discard_recording(&state) {
+                    let _ = tokio::task::spawn_blocking(move || h.stop()).await;
+                }
+                emit_status(&app, status("idle"));
+                hide_capsule_delayed(app.clone(), 150);
+            }
+            _ = finish_voice(app.clone(), tail) => {}
+        }
+        disarm_cancel_key(&app);
+    });
+}
+
+/// Every await in here can be the last: the caller drops this when the user presses Stop.
+async fn finish_voice(app: AppHandle, tail: bool) {
+    let state = app.state::<AppState>();
+    if tail && state.is_listening.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    if !state.is_listening.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let changing = state.changing_task.load(Ordering::SeqCst);
+    let _resume = ChangingTask(state.inner());
+    let ended = std::time::Instant::now();
+
+    let settings = state
+        .storage
+        .get_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+
+    // No new background decode from here on. One under way is still used below.
+    let early = state.early.lock().ok().and_then(|mut g| g.take());
+    if let Some(early) = &early {
+        early.close();
+    }
+    let handle = state
+        .recorder
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+
+    let (fg_ctx, draft) = state
+        .active_context
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+        .unwrap_or((ForegroundContext {
+            exe_name: "unknown.exe".into(),
+            style: AppToneStyle::Work,
+        }, true));
+    let behavior = settings.behavior_for(&fg_ctx.exe_name);
+
+    if settings.sound_cues && handle.is_some() {
+        sounds::play(Cue::Stop, settings.sound_volume);
+    }
+    emit_status(
+        &app,
+        DictationStatusPayload {
+            phase: "transcribing".into(),
+            partial_text: early.as_ref().map(|e| e.shown()).unwrap_or_default(),
+            message: None,
+            app_exe: Some(fg_ctx.exe_name.clone()),
+            style: Some(fg_ctx.style),
+        },
+    );
+
+    let captured = match handle {
+        Some(h) => match tokio::task::spawn_blocking(move || h.stop()).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(err)) => {
+                emit_status(&app, error_status(format!("Audio stop error: {err}")));
+                hide_capsule_delayed(app.clone(), 2000);
+                return;
+            }
+            Err(err) => {
+                emit_status(&app, error_status(format!("Audio stop error: {err}")));
+                hide_capsule_delayed(app.clone(), 2000);
+                return;
+            }
+        },
+        None => {
+            emit_status(&app,error_status("Recording did not start. Try the microphone again."));
+            hide_capsule_delayed(app.clone(), 1500);
             return;
         }
-        let changing = state.changing_task.load(Ordering::SeqCst);
-        let _resume = ChangingTask(state.inner());
-        disarm_cancel_key(&app);
+    };
 
-        let settings = state
-            .storage
-            .get_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+    // Ignore ultra-short accidental taps (< 180ms)
+    if captured.duration_ms < 180 || captured.samples_16k.len() < 1600 {
+        emit_status(&app, status("idle"));
+        hide_capsule_delayed(app.clone(), 150);
+        return;
+    }
 
-        // No new background decode from here on. One under way is still used below.
-        let early = state.early.lock().ok().and_then(|mut g| g.take());
-        if let Some(early) = &early {
-            early.close();
-        }
-        let handle = state
-            .recorder
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
+    let vocab = state.storage.list_vocabulary().unwrap_or_default();
 
-        let (fg_ctx, draft) = state
-            .active_context
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
-            .unwrap_or((ForegroundContext {
-                exe_name: "unknown.exe".into(),
-                style: AppToneStyle::Work,
-            }, true));
-        let behavior = settings.behavior_for(&fg_ctx.exe_name);
-
-        if settings.sound_cues && handle.is_some() {
-            sounds::play(Cue::Stop, settings.sound_volume);
-        }
+    // Dispatch to active local engine or BYOK fallback
+    let language = settings.language_for(&fg_ctx.exe_name);
+    let (engine, backup) = voice_engines(&state, &settings, &language);
+    if !engine.is_loaded() {
         emit_status(
             &app,
             DictationStatusPayload {
                 phase: "transcribing".into(),
                 partial_text: early.as_ref().map(|e| e.shown()).unwrap_or_default(),
-                message: None,
+                message: Some("Loading speech model".into()),
                 app_exe: Some(fg_ctx.exe_name.clone()),
                 style: Some(fg_ctx.style),
             },
         );
+    }
 
-        let captured = match handle {
-            Some(h) => match tokio::task::spawn_blocking(move || h.stop()).await {
-                Ok(Ok(c)) => c,
-                Ok(Err(err)) => {
-                    emit_status(&app, error_status(format!("Audio stop error: {err}")));
-                    hide_capsule_delayed(app.clone(), 2000);
-                    return;
-                }
-                Err(err) => {
-                    emit_status(&app, error_status(format!("Audio stop error: {err}")));
-                    hide_capsule_delayed(app.clone(), 2000);
-                    return;
-                }
-            },
-            None => {
-                emit_status(&app,error_status("Recording did not start. Try the microphone again."));
-                hide_capsule_delayed(app.clone(), 1500);
-                return;
-            }
-        };
+    let heard = hear(engine.as_ref(), backup.as_deref(), early.as_deref(), &captured.samples_16k, &language).await;
+    // The whole wait since the recording ended, not only the last decode.
+    let waited = ended.elapsed().as_millis() as u64;
+    let line = format!(
+        "{} ms of speech, text after {waited} ms, tried {}, answered by {}",
+        captured.duration_ms, engine.id(), heard.as_ref().map_or("none", |o| o.engine_used.as_str())
+    );
+    log::info!("{line}");
+    if let Ok(mut timings) = state.voice_timings.lock() {
+        timings.push_back(line);
+        if timings.len() > 10 {
+            timings.pop_front();
+        }
+    }
+    let raw_output = match heard {
+        Ok(out) => out,
+        Err(err) => {
+            emit_status(&app, error_status(err.to_string()));
+            hide_capsule_delayed(app.clone(), 3000);
+            return;
+        }
+    };
+    let _ = app.emit(
+        "dictation://timing",
+        serde_json::json!({"engine": raw_output.engine_used, "ms": waited}),
+    );
 
-        // Ignore ultra-short accidental taps (< 180ms)
-        if captured.duration_ms < 180 || captured.samples_16k.len() < 1600 {
+    if raw_output.text.trim().is_empty() {
+        emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
+        hide_capsule_delayed(app.clone(), 1800);
+        return;
+    }
+
+    if changing {
+        let said = raw_output.text.trim().to_string();
+        if is_stop_command(&said) {
+            state.agent_runtime.stop_active();
             emit_status(&app, status("idle"));
-            hide_capsule_delayed(app.clone(), 150);
+            hide_capsule_delayed(app.clone(), 1600);
             return;
         }
-
-        let vocab = state.storage.list_vocabulary().unwrap_or_default();
-
-        // Dispatch to active local engine or BYOK fallback
-        let engine = build_engine(&state, &settings);
-        if !engine.is_loaded() {
-            emit_status(
-                &app,
-                DictationStatusPayload {
-                    phase: "transcribing".into(),
-                    partial_text: early.as_ref().map(|e| e.shown()).unwrap_or_default(),
-                    message: Some("Loading speech model".into()),
-                    app_exe: Some(fg_ctx.exe_name.clone()),
-                    style: Some(fg_ctx.style),
-                },
-            );
-        }
-
-        let language = settings.language_for(&fg_ctx.exe_name);
-        let speech = async {
-            match &early {
-                Some(e) => e.finish(engine.as_ref(), &captured.samples_16k, &language).await,
-                None => engine.transcribe(&captured.samples_16k, &language).await,
-            }
-        };
-        // Never leave "Transcribing" on screen: every engine path has its own limit,
-        // this one covers anything else.
-        let raw_output = match tokio::time::timeout(std::time::Duration::from_secs(60), speech).await {
-            Ok(Ok(out)) => out,
-            Ok(Err(err)) => {
-                emit_status(&app, error_status(err.to_string()));
-                hide_capsule_delayed(app.clone(), 3000);
-                return;
-            }
-            Err(_) => {
-                emit_status(&app, error_status("Speech took over a minute. Choose Parakeet in Voice & Hotkey for the fastest English."));
-                hide_capsule_delayed(app.clone(), 4000);
-                return;
-            }
-        };
-        log::info!(
-            "Transcribed {} ms of audio with {} in {} ms",
-            captured.duration_ms, raw_output.engine_used, raw_output.latency_ms
-        );
-        let _ = app.emit(
-            "dictation://timing",
-            serde_json::json!({"engine": raw_output.engine_used, "ms": raw_output.latency_ms}),
-        );
-
-        if raw_output.text.trim().is_empty() {
-            emit_status(&app, error_status("No words detected. Check the microphone in Voice & Hotkey."));
-            hide_capsule_delayed(app.clone(), 1800);
+        // Back to the task's own pill. The run goes on when this function ends.
+        if is_continue_command(&said) || state.agent_runtime.change_task(&said) {
+            emit_status(&app, status("idle"));
             return;
         }
+        // The task ended meanwhile, so this is a request of its own.
+    }
 
-        if changing {
-            let said = raw_output.text.trim().to_string();
-            if is_stop_command(&said) {
-                state.agent_runtime.stop_active();
-                emit_status(&app, status("idle"));
-                hide_capsule_delayed(app.clone(), 1600);
-                return;
-            }
-            // Back to the task's own pill. The run goes on when this function ends.
-            if is_continue_command(&said) || state.agent_runtime.change_task(&said) {
-                emit_status(&app, status("idle"));
-                return;
-            }
-            // The task ended meanwhile, so this is a request of its own.
+    // Dashboard recordings are drafts. A global shortcut cannot identify the
+    // dashboard's selected window, so Target App also requires review.
+    // A mode tied to one selected window needs that window picked first, so
+    // its voice text waits for review. Otherwise a spoken task runs at once.
+    if (settings.agent.mode.needs_window() && (draft || settings.agent.voice_to_agent))
+        || (draft && !settings.agent.voice_to_agent) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.show();
+            let _ = main.set_focus();
         }
-
-        // Dashboard recordings are drafts. A global shortcut cannot identify the
-        // dashboard's selected window, so Target App also requires review.
-        // A mode tied to one selected window needs that window picked first, so
-        // its voice text waits for review. Otherwise a spoken task runs at once.
-        if (settings.agent.mode.needs_window() && (draft || settings.agent.voice_to_agent))
-            || (draft && !settings.agent.voice_to_agent) {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.show();
-                let _ = main.set_focus();
-            }
-            if app.emit_to("main", "dictation://draft", raw_output.text.trim()).is_err() {
-                emit_status(&app, error_status("Could not deliver voice draft."));
-            } else {
-                emit_status(&app, status("idle"));
-            }
-            hide_capsule_delayed(app.clone(), 200);
-            return;
+        if app.emit_to("main", "dictation://draft", raw_output.text.trim()).is_err() {
+            emit_status(&app, error_status("Could not deliver voice draft."));
+        } else {
+            emit_status(&app, status("idle"));
         }
+        hide_capsule_delayed(app.clone(), 200);
+        return;
+    }
 
-        // "Scratch that": remove the previous dictation instead of typing anything.
-        if is_scratch_command(&raw_output.text) {
-            let target = state.last_injected.lock().ok().and_then(|mut g| g.take());
-            let message = match target {
-                Some((text, exe, at))
-                    if exe == fg_ctx.exe_name && at.elapsed() < std::time::Duration::from_secs(120) =>
-                {
-                    let n = backspaces_for(&text);
-                    match tokio::task::spawn_blocking(move || delete_backwards(n)).await {
-                        Ok(Ok(())) => "Removed your last dictation".to_string(),
-                        _ => "Couldn't remove the last dictation".to_string(),
-                    }
+    // "Scratch that": remove the previous dictation instead of typing anything.
+    if is_scratch_command(&raw_output.text) {
+        let target = state.last_injected.lock().ok().and_then(|mut g| g.take());
+        let message = match target {
+            Some((text, exe, at))
+                if exe == fg_ctx.exe_name && at.elapsed() < std::time::Duration::from_secs(120) =>
+            {
+                let n = backspaces_for(&text);
+                match tokio::task::spawn_blocking(move || delete_backwards(n)).await {
+                    Ok(Ok(())) => "Removed your last dictation".to_string(),
+                    _ => "Couldn't remove the last dictation".to_string(),
                 }
-                Some(_) => "Nothing to scratch here: the last dictation went to another app or is too old".to_string(),
-                None => "Nothing to scratch yet".to_string(),
-            };
+            }
+            Some(_) => "Nothing to scratch here: the last dictation went to another app or is too old".to_string(),
+            None => "Nothing to scratch yet".to_string(),
+        };
+        emit_status(
+            &app,
+            DictationStatusPayload {
+                phase: "pasted".into(),
+                partial_text: String::new(),
+                message: Some(message),
+                app_exe: Some(fg_ctx.exe_name),
+                style: Some(fg_ctx.style),
+            },
+        );
+        hide_capsule_delayed(app.clone(), settings.overlay_hold_ms as u64);
+        return;
+    }
+
+    let cleanup_res = run_cleanup(
+        &raw_output.text,
+        settings.cleanup_mode,
+        fg_ctx.style,
+        &vocab,
+        &settings.ollama_url,
+        &settings.ollama_model,
+    )
+    .await;
+
+    let mut final_text = formatting::apply_formatting(
+        &cleanup_res.cleaned_text,
+        settings.numbers_as_digits,
+        settings.spoken_emoji,
+    );
+
+    // OpenSkydive Voice-to-Agent routing: when enabled, spoken commands launch the
+    // Windows screen agent directly instead of pasting text into the foreground app.
+    if settings.agent.voice_to_agent {
+        let task_text = final_text.trim().to_string();
+        let _ = app.emit_to("main", "dictation://draft", task_text.as_str());
+        emit_status(
+            &app,
+            DictationStatusPayload {
+                phase: "pasted".into(),
+                partial_text: task_text.clone(),
+                message: Some("Launching OpenSkydive task...".into()),
+                app_exe: Some(fg_ctx.exe_name.clone()),
+                style: Some(fg_ctx.style),
+            },
+        );
+        let req = AgentRunRequest {
+            background: None,
+            task: task_text,
+            mode: settings.agent.mode,
+            provider: ProviderConfig {
+                model_spec: settings.agent.model_spec.clone(),
+                api_key: settings.agent.api_key.clone(),
+                base_url: settings.agent.base_url.clone(),
+            },
+            target_hwnd: None,
+            max_turns: Some(settings.agent.max_turns),
+            safety: Some(SafetyConfig {
+                confirm_threshold: settings.agent.confirm_threshold,
+                sensitive_apps: settings.agent.sensitive_apps.clone(),
+            }),
+        };
+        // Let what is already opening come up, so the task sees it and does not open it twice.
+        if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
+            if tokio::time::timeout(std::time::Duration::from_secs(3), opening.task).await.is_err() {
+                opening.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+        if let Err(err) = spawn_agent_run(
+            app.clone(),
+            state.agent_runtime.clone(),
+            state.storage.clone(),
+            req,
+        ) {
+            emit_status(&app, error_status(err.to_string()));
+        }
+        let companion = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while companion.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            hide_capsule_delayed(companion, 1600);
+        });
+        return;
+    }
+
+    let word_count = count_words(&final_text);
+    let minutes = (captured.duration_ms as f64 / 60_000.0).max(0.01);
+    let wpm = ((word_count as f64 / minutes).round() as u32).clamp(1, 400);
+
+    if settings.save_history && !behavior.skip_history {
+        let record = TranscriptRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            created_at: Utc::now().to_rfc3339(),
+            raw_text: cleanup_res.raw_text.clone(),
+            cleaned_text: final_text.clone(),
+            app_exe: fg_ctx.exe_name.clone(),
+            style: fg_ctx.style,
+            model_id: raw_output.engine_used,
+            cleanup_mode: settings.cleanup_mode,
+            duration_ms: captured.duration_ms,
+            word_count,
+            words_cleaned: cleanup_res.words_removed,
+            wpm,
+        };
+        let _ = state.storage.insert_transcript(&record);
+        let _ = state.storage.prune_history(settings.history_retention_days);
+        let _ = app.emit("dictation://transcript-saved", &record);
+    }
+
+    if let Ok(mut last) = state.last_text.lock() {
+        *last = Some(final_text.clone());
+    }
+
+    if settings.add_trailing_space && !final_text.ends_with(char::is_whitespace) {
+        final_text.push(' ');
+    }
+
+    let injection_text = final_text.clone();
+    let sent_enter = behavior.press_enter;
+    let opts = InjectOptions {
+        restore_clipboard: settings.restore_clipboard,
+        type_text: behavior.type_text,
+        press_enter: behavior.press_enter,
+    };
+    let outcome = tokio::task::spawn_blocking(move || inject_text_with(&injection_text, opts))
+        .await
+        .unwrap_or(InjectionOutcome::CopiedFallback {
+            reason: "Paste task interrupted".into(),
+        });
+
+    match outcome {
+        InjectionOutcome::Pasted => {
+            if let Ok(mut g) = state.last_injected.lock() {
+                // After Enter the message is already sent; there's nothing safe to delete.
+                *g = (!sent_enter).then(|| (final_text.clone(), fg_ctx.exe_name.clone(), std::time::Instant::now()));
+            }
             emit_status(
                 &app,
                 DictationStatusPayload {
                     phase: "pasted".into(),
-                    partial_text: String::new(),
-                    message: Some(message),
+                    partial_text: final_text,
+                    message: None,
                     app_exe: Some(fg_ctx.exe_name),
                     style: Some(fg_ctx.style),
                 },
             );
             hide_capsule_delayed(app.clone(), settings.overlay_hold_ms as u64);
-            return;
         }
-
-        let cleanup_res = run_cleanup(
-            &raw_output.text,
-            settings.cleanup_mode,
-            fg_ctx.style,
-            &vocab,
-            &settings.ollama_url,
-            &settings.ollama_model,
-        )
-        .await;
-
-        let mut final_text = formatting::apply_formatting(
-            &cleanup_res.cleaned_text,
-            settings.numbers_as_digits,
-            settings.spoken_emoji,
-        );
-
-        // OpenSkydive Voice-to-Agent routing: when enabled, spoken commands launch the
-        // Windows screen agent directly instead of pasting text into the foreground app.
-        if settings.agent.voice_to_agent {
-            let task_text = final_text.trim().to_string();
-            let _ = app.emit_to("main", "dictation://draft", task_text.as_str());
+        InjectionOutcome::CopiedFallback { reason } => {
+            let _ = app.emit("dictation://copied-fallback", &reason);
             emit_status(
                 &app,
                 DictationStatusPayload {
-                    phase: "pasted".into(),
-                    partial_text: task_text.clone(),
-                    message: Some("Launching OpenSkydive task...".into()),
-                    app_exe: Some(fg_ctx.exe_name.clone()),
+                    phase: "copied".into(),
+                    partial_text: final_text,
+                    message: Some(reason),
+                    app_exe: Some(fg_ctx.exe_name),
                     style: Some(fg_ctx.style),
                 },
             );
-            let req = AgentRunRequest {
-                background: None,
-                task: task_text,
-                mode: settings.agent.mode,
-                provider: ProviderConfig {
-                    model_spec: settings.agent.model_spec.clone(),
-                    api_key: settings.agent.api_key.clone(),
-                    base_url: settings.agent.base_url.clone(),
-                },
-                target_hwnd: None,
-                max_turns: Some(settings.agent.max_turns),
-                safety: Some(SafetyConfig {
-                    confirm_threshold: settings.agent.confirm_threshold,
-                    sensitive_apps: settings.agent.sensitive_apps.clone(),
-                }),
-            };
-            // Let what is already opening come up, so the task sees it and does not open it twice.
-            if let Some(opening) = state.opening.lock().ok().and_then(|mut g| g.take()) {
-                if tokio::time::timeout(std::time::Duration::from_secs(3), opening.task).await.is_err() {
-                    opening.cancelled.store(true, Ordering::SeqCst);
-                }
-            }
-            if let Err(err) = spawn_agent_run(
-                app.clone(),
-                state.agent_runtime.clone(),
-                state.storage.clone(),
-                req,
-            ) {
-                emit_status(&app, error_status(err.to_string()));
-            }
-            let companion = app.clone();
-            tauri::async_runtime::spawn(async move {
-                while companion.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                }
-                hide_capsule_delayed(companion, 1600);
-            });
-            return;
+            hide_capsule_delayed(app.clone(), (settings.overlay_hold_ms as u64).max(2200));
         }
-
-        let word_count = count_words(&final_text);
-        let minutes = (captured.duration_ms as f64 / 60_000.0).max(0.01);
-        let wpm = ((word_count as f64 / minutes).round() as u32).clamp(1, 400);
-
-        if settings.save_history && !behavior.skip_history {
-            let record = TranscriptRecord {
-                id: uuid::Uuid::new_v4().to_string(),
-                created_at: Utc::now().to_rfc3339(),
-                raw_text: cleanup_res.raw_text.clone(),
-                cleaned_text: final_text.clone(),
-                app_exe: fg_ctx.exe_name.clone(),
-                style: fg_ctx.style,
-                model_id: raw_output.engine_used,
-                cleanup_mode: settings.cleanup_mode,
-                duration_ms: captured.duration_ms,
-                word_count,
-                words_cleaned: cleanup_res.words_removed,
-                wpm,
-            };
-            let _ = state.storage.insert_transcript(&record);
-            let _ = state.storage.prune_history(settings.history_retention_days);
-            let _ = app.emit("dictation://transcript-saved", &record);
-        }
-
-        if let Ok(mut last) = state.last_text.lock() {
-            *last = Some(final_text.clone());
-        }
-
-        if settings.add_trailing_space && !final_text.ends_with(char::is_whitespace) {
-            final_text.push(' ');
-        }
-
-        let injection_text = final_text.clone();
-        let sent_enter = behavior.press_enter;
-        let opts = InjectOptions {
-            restore_clipboard: settings.restore_clipboard,
-            type_text: behavior.type_text,
-            press_enter: behavior.press_enter,
-        };
-        let outcome = tokio::task::spawn_blocking(move || inject_text_with(&injection_text, opts))
-            .await
-            .unwrap_or(InjectionOutcome::CopiedFallback {
-                reason: "Paste task interrupted".into(),
-            });
-
-        match outcome {
-            InjectionOutcome::Pasted => {
-                if let Ok(mut g) = state.last_injected.lock() {
-                    // After Enter the message is already sent; there's nothing safe to delete.
-                    *g = (!sent_enter).then(|| (final_text.clone(), fg_ctx.exe_name.clone(), std::time::Instant::now()));
-                }
-                emit_status(
-                    &app,
-                    DictationStatusPayload {
-                        phase: "pasted".into(),
-                        partial_text: final_text,
-                        message: None,
-                        app_exe: Some(fg_ctx.exe_name),
-                        style: Some(fg_ctx.style),
-                    },
-                );
-                hide_capsule_delayed(app.clone(), settings.overlay_hold_ms as u64);
-            }
-            InjectionOutcome::CopiedFallback { reason } => {
-                let _ = app.emit("dictation://copied-fallback", &reason);
-                emit_status(
-                    &app,
-                    DictationStatusPayload {
-                        phase: "copied".into(),
-                        partial_text: final_text,
-                        message: Some(reason),
-                        app_exe: Some(fg_ctx.exe_name),
-                        style: Some(fg_ctx.style),
-                    },
-                );
-                hide_capsule_delayed(app.clone(), (settings.overlay_hold_ms as u64).max(2200));
-            }
-        }
-    });
+    }
 }
 
 /// Pastes the most recent dictation again (from this session, else the newest saved one).
@@ -1135,6 +1273,16 @@ fn register_shortcuts(app: &AppHandle, shortcut_str: &str, paste_last: &str) -> 
             .storage
             .get_settings()
             .unwrap_or_else(|_| AppSettings::default());
+
+        // Pressed again while the last phrase is worked out: stop that. A second tap right
+        // after an automatic finish was meant to finish, so it changes nothing.
+        if pressed && state.finishing_voice.load(Ordering::SeqCst) {
+            let long = state.finishing_since.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed().as_millis() > 1200);
+            if long {
+                cancel_capture(app_handle.clone());
+            }
+            return;
+        }
 
         match settings.trigger_mode {
             ShortcutTriggerMode::HoldToTalk => match event.state() {
@@ -1443,6 +1591,12 @@ fn start_manual_recording(app: AppHandle, state: State<'_, AppState>) -> Result<
 fn stop_manual_recording(app: AppHandle) -> Result<(), String> {
     finish_capture_and_transcribe(app);
     Ok(())
+}
+
+/// Stop, while recording or while the words are worked out.
+#[tauri::command]
+fn cancel_voice(app: AppHandle) {
+    cancel_capture(app);
 }
 
 #[tauri::command]
@@ -2233,6 +2387,56 @@ fn template_links_are_ids_only(){
     }
 }
 
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use transcribe::BoxFuture;
+
+    struct Fake(&'static str, u64, bool);
+    impl TranscriptionEngine for Fake {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn transcribe<'a>(&'a self, _: &'a [f32], _: &'a str) -> BoxFuture<'a, anyhow::Result<TranscriptionOutput>> {
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(self.1)).await;
+                if !self.2 {
+                    anyhow::bail!("broken");
+                }
+                Ok(TranscriptionOutput { text: "open chrome".into(), engine_used: self.0.into(), latency_ms: 0 })
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_or_broken_engine_is_replaced_and_remembered() {
+        let quick = Fake("t-quick", 0, true);
+        let begin = tokio::time::Instant::now();
+        let out = hear(&Fake("t-slow", 90, true), Some(&quick), None, &[0.0; 100], "en").await.unwrap();
+        assert_eq!((out.engine_used.as_str(), begin.elapsed().as_secs()), ("t-quick", 4));
+        assert!(is_slow("t-slow") && !is_slow("t-quick"));
+
+        let out = hear(&Fake("t-broken", 0, false), Some(&quick), None, &[0.0; 100], "en").await.unwrap();
+        assert_eq!(out.engine_used, "t-quick");
+        assert!(hear(&Fake("t-broken", 0, false), None, None, &[0.0; 100], "en").await.is_err());
+
+        // Nothing to turn to: it still ends, with a reason.
+        let begin = tokio::time::Instant::now();
+        let error = hear(&Fake("t-alone", 90, true), None, None, &[0.0; 100], "hi").await.unwrap_err();
+        assert!(error.to_string().contains("too long") && begin.elapsed().as_secs() == 30);
+    }
+
+    #[test]
+    fn whisper_large_counts_as_slow_until_measured_and_one_slow_moment_is_not_enough() {
+        assert!(is_slow("whisper-large-v3-turbo") && !is_slow("parakeet-tdt-v3"));
+        transcribe::note_speed("t-ok", 300, 32_000);
+        transcribe::note_speed("t-ok", 1_800, 32_000);
+        assert!(!is_slow("t-ok"));
+        transcribe::note_speed("t-ok", 2_500, 32_000);
+        assert!(is_slow("t-ok"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     queue_template(&std::env::args().collect::<Vec<_>>());
@@ -2288,7 +2492,7 @@ pub fn run() {
                 .unwrap_or_else(|_| AppSettings::default());
             // Load the local speech model now, so the first phrase does not wait for it
             // (a cold first load can take 10 s or more).
-            build_engine(&state, &settings).prewarm();
+            warm_voice_at_start(handle.clone(), settings.clone());
 
             // Overlay must never take focus, and must be excluded from AI screenshots.
             if let Some(overlay) = app.get_webview_window("capsule") {
@@ -2428,6 +2632,7 @@ pub fn run() {
             list_input_devices,
             start_manual_recording,
             stop_manual_recording,
+            cancel_voice,
             test_cleanup,
             list_meeting_notes,
             save_meeting_note,

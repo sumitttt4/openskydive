@@ -24,7 +24,18 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
   const native=isTauriRuntime()
   const [available,setAvailable]=useState(native)
   const nativeActive=useRef(false)
+  // While a reply is read out, the microphone would hear it as the next command.
+  const [talking,setTalking]=useState(false)
+  const quiet=useRef<ReturnType<typeof setTimeout>>(undefined)
+  function talk(text:string){
+    clearTimeout(quiet.current)
+    setTalking(true)
+    // Windows does not say when speech ends, so go by its length.
+    quiet.current=setTimeout(()=>setTalking(false),900+Math.min(500,text.length)*70)
+  }
   function stop(){
+    clearTimeout(quiet.current)
+    setTalking(false)
     synth?.cancel()
     if(nativeActive.current){
       nativeActive.current=false
@@ -54,7 +65,9 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     if(!voice){
       if(native){
         nativeActive.current=true
+        talk(message)
         void invoke("speak_local_reply",{text:message.slice(0,500),voice:natural}).catch(()=>{
+          setTalking(false)
           if(nativeActive.current)setError("Couldn’t play this reply. Check Windows speech voices and audio output.")
         })
       }
@@ -66,6 +79,8 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     line.onerror=e=>{
       if(e.error!=="canceled"&&e.error!=="interrupted")setError("Couldn’t play this reply. Check your Windows voice and audio output.")
     }
+    line.onend=()=>setTalking(false)
+    talk(message)
     synth.speak(line)
   }
   useEffect(()=>{
@@ -78,7 +93,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     last.current=id
     if(enabled)play()
   },[id,completed,enabled,available,busy,message])
-  return {enabled,available,play,error,busy,toggle:(value:boolean)=>{
+  return {enabled,available,talking,play,error,busy,toggle:(value:boolean)=>{
     if(!value)stop()
     setPreference(value?"yes":"no")
     localStorage.setItem("os.localReplies",value?"yes":"no")

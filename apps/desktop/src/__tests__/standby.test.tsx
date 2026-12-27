@@ -23,13 +23,13 @@ async function setup(keepOn=false){
   })
   vi.stubGlobal("AudioWorkletNode",class{port=port;connect(){}disconnect(){}})
   vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})}})
-  render(<Standby available keepOn={keepOn} draft={draft}/>)
+  const view=render(<Standby available keepOn={keepOn} draft={draft}/>)
   if(!keepOn)fireEvent.click(screen.getByText("Hey Skydive · standby"))
   await screen.findByText(/Listening for/,{},{timeout:2500})
   function phrase(loud=10){
     act(()=>{for(let i=0;i<loud+25;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<loud?.08:0)}})})
   }
-  return {phrase,stop,draft}
+  return {phrase,stop,draft,view}
 }
 it("keeps a task spoken during wake transcription and produces only a draft",async()=>{
   const {phrase,draft,stop}=await setup()
@@ -99,4 +99,35 @@ it("checks only the start of long background talk, and all of a long command",as
   const sizes=vi.mocked(invoke).mock.calls.filter(c=>c[0]==="standby_transcribe").map(c=>(c[1] as {pcm:string}).pcm.length)
   expect(sizes).toHaveLength(3)
   expect(sizes[2]).toBeGreaterThan(sizes[1])
+})
+
+it("after a task, takes the next one without the name, and goes back to the name after thanks",async()=>{
+  const {phrase,draft,view}=await setup(true)
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive open Chrome")
+  phrase()
+  await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
+  // The task runs, then ends.
+  view.rerender(<Standby available={false} keepOn draft={draft}/>)
+  view.rerender(<Standby available keepOn followUp="run-1" draft={draft}/>)
+  await screen.findByText(/What next/,{},{timeout:2500})
+  vi.mocked(invoke).mockResolvedValueOnce("Now open Gmail")
+  phrase()
+  await waitFor(()=>expect(draft).toHaveBeenCalledWith("Now open Gmail"))
+  view.rerender(<Standby available={false} keepOn followUp="run-1" draft={draft}/>)
+  view.rerender(<Standby available keepOn followUp="run-2" draft={draft}/>)
+  await screen.findByText(/What next/,{},{timeout:2500})
+  vi.mocked(invoke).mockResolvedValueOnce("Thank you.").mockResolvedValueOnce("Open mail")
+  phrase();await act(async()=>{})
+  phrase();await act(async()=>{})
+  expect(draft).toHaveBeenCalledTimes(2)
+  expect(screen.getByText(/Listening for/)).toBeTruthy()
+},10000)
+
+it("kept on, listens again after speech to text fails once",async()=>{
+  const {phrase,draft}=await setup(true)
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce("Hey Skydive open Chrome")
+  phrase();await act(async()=>{})
+  await screen.findByText(/Listening for/,{},{timeout:2500})
+  phrase()
+  await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
 })

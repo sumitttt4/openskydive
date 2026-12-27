@@ -130,7 +130,24 @@ else
   echo "warning: whisper-server.exe not in archive; Whisper will reload per phrase" >&2
 fi
 
+echo "==> Quick English speech model (Moonshine Base, MIT)"
+# Pinned by checksum. Lets voice work right after install, and steps in on slow PCs.
+QUICK_BASE="https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main"
+mkdir -p "$DEST/quick-english"
+while read -r sum file; do
+  download "$QUICK_BASE/$file" "$DEST/quick-english/$file"
+  echo "$sum  $DEST/quick-english/$file" | sha256sum -c -
+done <<'SUMS'
+ffa630d395c5ccf76f5d4954be5b882df76aaf6491519ec01fd82ea7a3819fb2 preprocess.onnx
+7e38770f776f2e5583a53b052936005df2ba5c833d7e09c2a5fd796b94bf73e2 encode.int8.onnx
+c01f4b35093bcac20d352d23a75a539e772964579f9d024a90e5e6f09cae9987 uncached_decode.int8.onnx
+2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03 cached_decode.int8.onnx
+1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea tokens.txt
+29f60769d1779eb7e196d96b8d2dd471d0263cf8200c79e55c0c00183971ee1b LICENSE
+SUMS
+
 {
+  echo "quick-english: $QUICK_BASE"
   echo "sherpa-onnx: ${SHERPA_URL:-$sherpa_archive}"
   echo "whisper.cpp: ${WHISPER_URL:-$whisper_archive}"
 } > "$DEST/SOURCES.txt"

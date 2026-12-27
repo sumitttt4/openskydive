@@ -83,6 +83,8 @@ pub trait TranscriptionEngine: Send + Sync {
     }
     /// Starts loading the model in the background, if the engine keeps one in memory.
     fn prewarm(&self) {}
+    /// Frees the model's memory, if the engine keeps one.
+    fn release(&self) {}
     /// Whether a phrase can be decoded now, without loading the model first.
     fn is_loaded(&self) -> bool {
         true
@@ -155,6 +157,80 @@ const LOADING_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 static FAST_PARAKEET_OFF: AtomicBool = AtomicBool::new(false);
 static FAST_WHISPER_OFF: AtomicBool = AtomicBool::new(false);
 
+pub const QUICK_ID: &str = "moonshine-base-en";
+pub const QUICK_DIR: &str = "quick-english";
+const LARGE_ID: &str = "whisper-large-v3-turbo";
+
+/// How slow each model is on this PC: 100 means as long as a command may take.
+static SLOWNESS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remembers how long a loaded model took for a clip. One slow moment alone counts half.
+pub fn note_speed(id: &str, took_ms: u64, samples: usize) {
+    let allowed = 1200 + samples as u64 / 16 / 10;
+    let now = (took_ms * 100 / allowed).min(1000);
+    if let Ok(mut all) = SLOWNESS.lock() {
+        match all.iter_mut().find(|(known, _)| known == id) {
+            Some((_, old)) => *old = (*old + now) / 2,
+            None => all.push((id.to_string(), now)),
+        }
+    }
+}
+
+/// Whether this model makes the user wait. Whisper Large does on any processor, so it counts
+/// as slow until measured.
+pub fn is_slow(id: &str) -> bool {
+    SLOWNESS.lock().ok()
+        .and_then(|all| all.iter().find(|(known, _)| known == id).map(|(_, s)| *s > 100))
+        .unwrap_or(id == LARGE_ID)
+}
+
+/// The small English model that ships with the app (Moonshine Base). It answers when the
+/// chosen model is slow on this PC or still loading.
+pub struct QuickEngine {
+    pub model_dir: PathBuf,
+    pub runtime_dir: PathBuf,
+}
+
+impl QuickEngine {
+    /// Finds the model that came with the installer, or one downloaded into the models folder.
+    pub fn find(runner: Option<PathBuf>, bundled_dir: Option<&Path>, models_dir: &Path) -> Option<Self> {
+        let runtime_dir = runner?.parent()?.to_path_buf();
+        let model_dir = [bundled_dir, Some(models_dir)].into_iter().flatten().map(|d| d.join(QUICK_DIR))
+            .find(|d| crate::sherpa_native::QUICK_FILES.iter().all(|f| valid_model_file(&d.join(f))))?;
+        Some(Self { model_dir, runtime_dir })
+    }
+}
+
+impl TranscriptionEngine for QuickEngine {
+    fn id(&self) -> &str {
+        QUICK_ID
+    }
+    fn is_loaded(&self) -> bool {
+        crate::sherpa_native::is_loaded(&self.model_dir)
+    }
+    fn release(&self) {
+        crate::sherpa_native::release(&self.model_dir);
+    }
+    fn prewarm(&self) {
+        crate::sherpa_native::prewarm(self.runtime_dir.clone(), self.model_dir.clone());
+    }
+    fn transcribe<'a>(&'a self, pcm: &'a [f32], _language: &'a str) -> BoxFuture<'a, Result<TranscriptionOutput>> {
+        Box::pin(async move {
+            let started = std::time::Instant::now();
+            let loaded = self.is_loaded();
+            let samples = pcm.len();
+            let (runtime, model, pcm) = (self.runtime_dir.clone(), self.model_dir.clone(), pcm.to_vec());
+            let task = tokio::task::spawn_blocking(move || crate::sherpa_native::get(&runtime, &model)?.transcribe(&pcm));
+            let text = tokio::time::timeout(FAST_PATH_LIMIT, task).await
+                .map_err(|_| anyhow!("Speech took too long. Close other heavy apps and try again."))???;
+            if loaded {
+                note_speed(QUICK_ID, started.elapsed().as_millis() as u64, samples);
+            }
+            Ok(TranscriptionOutput { text, engine_used: QUICK_ID.into(), latency_ms: started.elapsed().as_millis() as u64 })
+        })
+    }
+}
+
 pub struct ParakeetEngine {
     pub model_dir: PathBuf,
     pub runner: Option<PathBuf>,
@@ -183,6 +259,10 @@ impl TranscriptionEngine for ParakeetEngine {
 
     fn is_loaded(&self) -> bool {
         crate::sherpa_native::is_loaded(&self.model_dir)
+    }
+
+    fn release(&self) {
+        crate::sherpa_native::release(&self.model_dir);
     }
 
     fn prewarm(&self) {
@@ -231,11 +311,15 @@ impl TranscriptionEngine for ParakeetEngine {
                     Err(_) => {
                         // Too slow on this PC: use the runner for the rest of the session.
                         FAST_PARAKEET_OFF.store(loaded, Ordering::Relaxed);
+                        note_speed(self.id(), 60_000, 0);
                         Ok(Err(anyhow!("timed out after {} s", limit.as_secs())))
                     }
                 };
                 match native {
                     Ok(Ok(text)) => {
+                        if loaded {
+                            note_speed(self.id(), started.elapsed().as_millis() as u64, pcm_16k_mono.len());
+                        }
                         return Ok(TranscriptionOutput {
                             text,
                             engine_used: self.id().to_string(),
@@ -342,6 +426,10 @@ impl TranscriptionEngine for WhisperEngine {
         crate::whisper_server::is_loaded(&self.model_path)
     }
 
+    fn release(&self) {
+        crate::whisper_server::shutdown_sync();
+    }
+
     fn prewarm(&self) {
         if let (Some(exe), true) = (self.server_exe(), self.is_ready()) {
             crate::whisper_server::prewarm(exe, self.model_path.clone());
@@ -390,6 +478,9 @@ impl TranscriptionEngine for WhisperEngine {
                     })
                 {
                     Ok(text) => {
+                        if loaded {
+                            note_speed(self.id(), started.elapsed().as_millis() as u64, pcm_16k_mono.len());
+                        }
                         return Ok(TranscriptionOutput {
                             text,
                             engine_used: self.id().to_string(),
@@ -620,6 +711,23 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
             version: "small.en-q5_1".into(),
             expected_sha256: None,
         },
+        ModelDescriptor {
+            id: QUICK_ID.into(),
+            name: "Quick English".into(),
+            engine: "sherpa-onnx".into(),
+            description: "Comes with OpenSkydive. Small and fast, and steps in for English when your chosen model is slow on this PC.".into(),
+            disk_size_mb: 274,
+            ram_usage_mb: 410,
+            languages: "English".into(),
+            streaming_partials: true,
+            recommended: false,
+            download_url: format!("{QUICK_BASE}/encode.int8.onnx"),
+            file_name: format!("{QUICK_DIR}/encode.int8.onnx"),
+            installed: false,
+            runtime_ready: false,
+            version: "moonshine-base-en-int8".into(),
+            expected_sha256: None,
+        },
     ];
 
     for item in &mut catalog {
@@ -633,13 +741,15 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
 
 /// Runtime an engine/model needs.
 pub fn runtime_kind_for(model_id: &str) -> RuntimeKind {
-    if model_id == "parakeet-tdt-v3" {
+    if matches!(model_id, "parakeet-tdt-v3" | QUICK_ID) {
         RuntimeKind::Sherpa
     } else {
         RuntimeKind::Whisper
     }
 }
 
+const QUICK_BASE: &str =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/main";
 const PARAKEET_V3_BASE: &str =
     "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main";
 
@@ -653,6 +763,11 @@ pub fn model_artifacts(descriptor: &ModelDescriptor) -> Vec<(String, String)> {
         ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
             .iter()
             .map(|f| (format!("parakeet-tdt-v3/{f}"), format!("{PARAKEET_V3_BASE}/{f}")))
+            .collect()
+    } else if descriptor.id == QUICK_ID {
+        crate::sherpa_native::QUICK_FILES
+            .iter()
+            .map(|f| (format!("{QUICK_DIR}/{f}"), format!("{QUICK_BASE}/{f}")))
             .collect()
     } else {
         vec![(descriptor.file_name.clone(), descriptor.download_url.clone())]
