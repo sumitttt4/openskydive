@@ -31,9 +31,9 @@ interface Scenario {
 }
 
 const SCENARIOS: Scenario[] = [
-  { name: "Post", said: "Post this on X: OpenSkydive 0.4 is out. Faster typing and fewer approvals.",
+  { name: "Post", said: "Post this on X: Look, no mouse.",
     pill: "Post on X", app: "Browser", where: "x.com/compose/post", kind: "compose",
-    typed: "OpenSkydive 0.4 is out. Faster typing and fewer approvals.", action: "Post", doneLabel: "Posted", risky: false,
+    typed: "Look, no mouse.", action: "Post", doneLabel: "Posted", risky: false,
     noAsk: "You said post, no extra ask", done: "Posted. You already said post" },
   { name: "Email", said: "Write to Maya that the Windows build is ready to test.",
     pill: "Email Maya", app: "Mail", where: "To: Maya", kind: "mail",
@@ -149,7 +149,7 @@ export function DemoPlayer() {
       <div className="demoTabs" role="group" aria-label="Example tasks">
         {SCENARIOS.map((s, i) => (
           <button key={s.name} type="button" aria-pressed={i === index}
-            onClick={() => { setIndex(i); setT(0); }}>{s.name}</button>
+            onClick={() => { setIndex(i); setT(0); }}>{`“${s.said.replace(/\.$/, "")}”`}</button>
         ))}
       </div>
 

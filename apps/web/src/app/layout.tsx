@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
 import "./globals.css";
 import "./site.css";
+import "./home.css";
 import {Header, Footer} from "./Site";
 
 export const metadata: Metadata = {
