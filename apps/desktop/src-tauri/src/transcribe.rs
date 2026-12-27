@@ -83,6 +83,10 @@ pub trait TranscriptionEngine: Send + Sync {
     }
     /// Starts loading the model in the background, if the engine keeps one in memory.
     fn prewarm(&self) {}
+    /// Whether a phrase can be decoded now, without loading the model first.
+    fn is_loaded(&self) -> bool {
+        true
+    }
     fn transcribe<'a>(
         &'a self,
         pcm_16k_mono: &'a [f32],
@@ -142,9 +146,12 @@ fn runner_command(exe: &Path) -> tokio::process::Command {
     cmd
 }
 
-/// Longest a kept-loaded engine may take (first load included) before the app
-/// falls back to the one-shot runner and stops using that engine for the session.
+/// Longest a kept-loaded engine may take before the app falls back to the one-shot runner.
+/// A loaded engine that misses it is switched off for the session. One that is still loading
+/// (a cold disk or an antivirus scan) gets longer and stays on: the one-shot runner would
+/// read the same files from disk again for every phrase.
 const FAST_PATH_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+const LOADING_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 static FAST_PARAKEET_OFF: AtomicBool = AtomicBool::new(false);
 static FAST_WHISPER_OFF: AtomicBool = AtomicBool::new(false);
 
@@ -172,6 +179,10 @@ impl TranscriptionEngine for ParakeetEngine {
 
     fn supports_live_partials(&self) -> bool {
         true
+    }
+
+    fn is_loaded(&self) -> bool {
+        crate::sherpa_native::is_loaded(&self.model_dir)
     }
 
     fn prewarm(&self) {
@@ -208,17 +219,19 @@ impl TranscriptionEngine for ParakeetEngine {
             let fast_dir = self.runner.as_ref().and_then(|r| r.parent()).map(Path::to_path_buf)
                 .filter(|_| !FAST_PARAKEET_OFF.load(Ordering::Relaxed));
             if let Some(dir) = fast_dir {
+                let loaded = self.is_loaded();
+                let limit = if loaded { FAST_PATH_LIMIT } else { LOADING_LIMIT };
                 let model_dir = self.model_dir.clone();
                 let pcm = pcm_16k_mono.to_vec();
                 let task = tokio::task::spawn_blocking(move || {
                     crate::sherpa_native::get(&dir, &model_dir)?.transcribe(&pcm)
                 });
-                let native = match tokio::time::timeout(FAST_PATH_LIMIT, task).await {
+                let native = match tokio::time::timeout(limit, task).await {
                     Ok(joined) => joined,
                     Err(_) => {
                         // Too slow on this PC: use the runner for the rest of the session.
-                        FAST_PARAKEET_OFF.store(true, Ordering::Relaxed);
-                        Ok(Err(anyhow!("timed out after {} s", FAST_PATH_LIMIT.as_secs())))
+                        FAST_PARAKEET_OFF.store(loaded, Ordering::Relaxed);
+                        Ok(Err(anyhow!("timed out after {} s", limit.as_secs())))
                     }
                 };
                 match native {
@@ -325,6 +338,10 @@ impl TranscriptionEngine for WhisperEngine {
         &self.id
     }
 
+    fn is_loaded(&self) -> bool {
+        crate::whisper_server::is_loaded(&self.model_path)
+    }
+
     fn prewarm(&self) {
         if let (Some(exe), true) = (self.server_exe(), self.is_ready()) {
             crate::whisper_server::prewarm(exe, self.model_path.clone());
@@ -356,16 +373,20 @@ impl TranscriptionEngine for WhisperEngine {
 
             // Fast path: the model stays loaded in whisper-server (see whisper_server).
             if let Some(exe) = self.server_exe().filter(|_| !FAST_WHISPER_OFF.load(Ordering::Relaxed)) {
+                let loaded = self.is_loaded();
+                let limit = if loaded { FAST_PATH_LIMIT } else { LOADING_LIMIT };
                 let fast = crate::whisper_server::transcribe(
                     &exe, &self.model_path, wav_bytes.clone(), pcm_16k_mono.len(), language, self.translate,
                 );
-                match tokio::time::timeout(FAST_PATH_LIMIT, fast)
+                match tokio::time::timeout(limit, fast)
                     .await
                     .unwrap_or_else(|_| {
                         // Too slow on this PC: use the CLI for the rest of the session.
-                        FAST_WHISPER_OFF.store(true, Ordering::Relaxed);
-                        crate::whisper_server::shutdown_sync();
-                        Err(anyhow!("timed out after {} s", FAST_PATH_LIMIT.as_secs()))
+                        FAST_WHISPER_OFF.store(loaded, Ordering::Relaxed);
+                        if loaded {
+                            crate::whisper_server::shutdown_sync();
+                        }
+                        Err(anyhow!("timed out after {} s", limit.as_secs()))
                     })
                 {
                     Ok(text) => {
@@ -569,7 +590,7 @@ pub fn list_model_catalog(models_dir: &Path) -> Vec<ModelDescriptor> {
             id: "whisper-large-v3-turbo".into(),
             name: "Whisper Large v3 Turbo (Q5_0)".into(),
             engine: "whisper-rs".into(),
-            description: "High-accuracy multilingual dictation with CUDA, Vulkan, and DirectML GPU acceleration.".into(),
+            description: "Best for Hindi and other languages. Much slower than Parakeet, because it runs on the processor.".into(),
             disk_size_mb: 574,
             ram_usage_mb: 1100,
             languages: "99 languages".into(),

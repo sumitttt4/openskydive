@@ -313,7 +313,7 @@ export function SkydiveDashboard({
   const generation=useRef(0);
   const supportsTeam=/^(opencode|claude-cli):/.test(settings.agent.modelSpec);
   const [standby,setStandby]=useState(false);
-  const replies=useReplies(status,standby||liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
+  const replies=useReplies(status,(standby&&!settings.wakeWord)||liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
   const [background,setBackground]=useState(false)
   useEffect(()=>setBackground(false),[settings.agent.mode,targetHwnd])
   const guide = settings.agent.mode === "guide";

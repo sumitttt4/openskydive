@@ -683,6 +683,18 @@ fn finish_capture_and_transcribe_with(app: AppHandle, tail: bool) {
 
         // Dispatch to active local engine or BYOK fallback
         let engine = build_engine(&state, &settings);
+        if !engine.is_loaded() {
+            emit_status(
+                &app,
+                DictationStatusPayload {
+                    phase: "transcribing".into(),
+                    partial_text: String::new(),
+                    message: Some("Loading speech model".into()),
+                    app_exe: Some(fg_ctx.exe_name.clone()),
+                    style: Some(fg_ctx.style),
+                },
+            );
+        }
 
         let language = settings.language_for(&fg_ctx.exe_name);
         let speech = engine.transcribe(&captured.samples_16k, &language);

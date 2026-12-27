@@ -7,6 +7,10 @@ import {afterWake,wakeName} from "../wakeName"
 
 export const wakeDraft=(text:string)=>afterWake(text)
 
+// The name comes first, so three seconds are enough to know whether speech is for us.
+// Checking only that keeps background talk from using the processor.
+const NAME_SAMPLES=3*16000
+
 // Speech is only transcribed on this PC here. keepOn stays on and starts again after each task.
 export function Standby({available,draft,device="default",onActive,keepOn=false}:{available:boolean,keepOn?:boolean,draft:(s:string)=>void,device?:string,onActive?:(value:boolean)=>void}){
   const [on,setOn]=useState(false)
@@ -58,10 +62,17 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
     async function recognize(samples:Float32Array){
       working=true
       transcriptionTimer=setTimeout(()=>end("Local speech timed out. Test the speech model in Diagnostics."),30000)
-      setHint("Transcribing on this PC…")
+      if(awake)setHint("Transcribing on this PC…")
+      const hear=async(part:Float32Array)=>(await invoke<string>("standby_transcribe",{pcm:pcm64(part)})).trim()
       try{
-        const text=(await invoke<string>("standby_transcribe",{pcm:pcm64(samples)})).trim()
+        const long=!awake&&samples.length>NAME_SAMPLES
+        let text=await hear(long?samples.subarray(0,NAME_SAMPLES):samples)
         if(closed||Date.now()>=until){end();return}
+        if(long&&wakeDraft(text)!==null){
+          setHint("Transcribing on this PC…")
+          text=await hear(samples)
+          if(closed||Date.now()>=until){end();return}
+        }
         if(/^stop listening[.!?]*$/i.test(text)){end("",true);return}
         const request=wakeDraft(text)
         const task=request??(awake?text:"")
@@ -78,7 +89,8 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
         }else {
           awake=false
           clearTimeout(followup)
-          setHint(text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
+          // Kept on, other people talking is normal and not worth a message.
+          setHint(keepOn?`Listening for “Hey ${wakeName()}”`:text?`Speech heard. Try “Hey ${wakeName()}” again.`:`No words detected. Say “Hey ${wakeName()}” again.`)
         }
       }catch{
         end("Couldn’t transcribe. Test your local speech model in Diagnostics.")
@@ -107,7 +119,7 @@ export function Standby({available,draft,device="default",onActive,keepOn=false}
         const wasHearing=gate.voiced>=4
         const samples=gate.push(data.frame)
         if(gate.overflow){end("Speech lasted too long. Check background noise and restart standby.",!keepOn);return}
-        if(gate.voiced===4&&gate.detected&&!working){received=true;setHint("Hearing speech…")}
+        if(gate.voiced===4&&gate.detected&&!working){received=true;if(!keepOn)setHint("Hearing speech…")}
         if(!samples){
           if(wasHearing&&!gate.voiced&&!working){
             awake=false

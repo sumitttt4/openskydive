@@ -273,7 +273,7 @@ export function OverlayPill({ look, phase, bars, seconds, shortcut, partial, app
   const [label, main] = {
     idle: ["Ready", "Say a task"],
     listening: [`${finishHint} · ${seconds}s`, latestWords(partial) || "Listening…"],
-    transcribing: ["One moment", "Transcribing…"],
+    transcribing: message ? ["First use takes longer", `${message}…`] : ["One moment", "Transcribing…"],
     pasted: ["Done", message || (app ? `Ready for ${app}` : "OpenSkydive ready")],
     copied: ["Copied", "Press Ctrl + V to paste"],
     error: [problem?.hint ?? "", problem?.title ?? "Voice command failed"],

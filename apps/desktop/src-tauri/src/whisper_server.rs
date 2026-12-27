@@ -2,7 +2,7 @@
 //!
 //! `whisper-cli.exe` reloads the model for every phrase. This module starts the bundled
 //! `whisper-server.exe` once per model, bound to 127.0.0.1 on a free port, and sends each
-//! phrase to it over HTTP. The server is stopped after 30 idle minutes, when the model
+//! phrase to it over HTTP. The server is stopped after 2 idle hours, when the model
 //! changes and when the app exits. Errors are returned so the caller can fall back to
 //! the CLI.
 
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
-const IDLE_STOP: Duration = Duration::from_secs(30 * 60);
+const IDLE_STOP: Duration = Duration::from_secs(2 * 60 * 60);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 pub const SERVER_EXE: &str = if cfg!(windows) { "whisper-server.exe" } else { "whisper-server" };
 
@@ -59,7 +59,8 @@ fn free_port() -> Result<u16> {
 }
 
 fn threads() -> usize {
-    std::thread::available_parallelism().map(|n| n.get().clamp(2, 8)).unwrap_or(4)
+    // Real cores only: extra threads per core slow it down.
+    num_cpus::get_physical().clamp(2, 6)
 }
 
 /// Encoder context for a clip: Whisper pads every clip to 30 s (1500 frames, 50 per
@@ -108,6 +109,11 @@ async fn start(exe: &Path, model: &Path) -> Result<Server> {
     }
     log::info!("Whisper server loaded {} in {} ms", model.display(), started.elapsed().as_millis());
     Ok(Server { child, port, model: model.to_path_buf(), last_used: Instant::now() })
+}
+
+/// Whether the server already has `model` in memory. False while it is still loading.
+pub fn is_loaded(model: &Path) -> bool {
+    slot().try_lock().is_ok_and(|s| s.as_ref().is_some_and(|srv| srv.model == model))
 }
 
 /// Returns the port of a running server for `model`, starting one if needed.

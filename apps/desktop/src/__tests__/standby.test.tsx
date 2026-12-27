@@ -26,8 +26,8 @@ async function setup(keepOn=false){
   render(<Standby available keepOn={keepOn} draft={draft}/>)
   if(!keepOn)fireEvent.click(screen.getByText("Hey Skydive · standby"))
   await screen.findByText(/Listening for/,{},{timeout:2500})
-  function phrase(){
-    act(()=>{for(let i=0;i<35;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<10?.08:0)}})})
+  function phrase(loud=10){
+    act(()=>{for(let i=0;i<loud+25;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<loud?.08:0)}})})
   }
   return {phrase,stop,draft}
 }
@@ -85,4 +85,18 @@ it("kept on, starts by itself, listens again after a task and stays off once sto
   fireEvent.click(screen.getByText("Stop standby mic"))
   await new Promise(r=>setTimeout(r,1200))
   expect(screen.queryByText("Stop standby mic")).toBeNull()
+})
+
+it("checks only the start of long background talk, and all of a long command",async()=>{
+  const {phrase,draft}=await setup()
+  vi.mocked(invoke).mockClear()
+  vi.mocked(invoke).mockResolvedValueOnce("people talking")
+  phrase(200);await act(async()=>{})
+  expect(vi.mocked(invoke).mock.calls.filter(c=>c[0]==="standby_transcribe")).toHaveLength(1)
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive open").mockResolvedValueOnce("Hey Skydive open Chrome and search for shoes")
+  phrase(200);await act(async()=>{})
+  await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome and search for shoes"))
+  const sizes=vi.mocked(invoke).mock.calls.filter(c=>c[0]==="standby_transcribe").map(c=>(c[1] as {pcm:string}).pcm.length)
+  expect(sizes).toHaveLength(3)
+  expect(sizes[2]).toBeGreaterThan(sizes[1])
 })

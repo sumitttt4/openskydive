@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.5.1 (Windows)
+## 0.5.2 (Windows)
 
-Includes everything planned for 0.5.0, which was not published.
+Includes everything planned for 0.5.0 and 0.5.1, which were not published.
+
+- **Faster speech to text.** Uses your processor's real cores instead of overloading it, and stays on the fast path after a slow first load. The speech model stays loaded for two hours instead of 30 minutes.
+- **Background talk no longer slows you down.** With "Keep listening" on, only the first three seconds are checked for the name, and your own recording always goes first.
+- **Says when it is loading.** The pill shows "Loading speech model" on first use instead of "Transcribing".
 
 - **Call it what you like.** Choose your own name in Voice & hotkey, then say "Hey" and that name. "Hey Skydive" keeps working.
 - **Eight more talk-back voices.** Spanish (Spain and Mexico), French, German, Italian, Brazilian Portuguese, Polish and Vietnamese. The AI is asked to answer in the language you use.
