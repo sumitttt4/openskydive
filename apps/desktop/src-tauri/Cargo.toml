@@ -1,6 +1,6 @@
 [package]
 name = "openskydive"
-version = "0.5.0"
+version = "0.5.1"
 description = "Open-source, model-agnostic real-time voice and screen agent for Windows"
 authors = ["OpenSkydive Contributors"]
 license = "Apache-2.0"
