@@ -2,6 +2,8 @@
 
 ## 0.6.0 (Windows)
 
+Includes everything in 0.5.2: faster speech to text, routines, your own wake name, more voices and private-screen protection.
+
 - **Opens while you talk.** Say "Open YouTube and search for lo-fi" and YouTube starts opening before you finish the sentence. It only does this in Do it for me, for apps and sites it knows, and never with your own cloud speech key. Esc cancels.
 - **Change your mind mid-task.** Press the shortcut while a task runs and say what to change, such as "actually, make it red". The task holds while you speak, then goes on from where it is. "Stop" ends it, "continue" carries on. A step waiting for approval still needs its own answer.
 - **No more "Transcribing".** The pill shows your words and starts. A command that only opens something begins 0.6 seconds after you stop talking.
