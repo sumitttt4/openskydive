@@ -1,20 +1,21 @@
-/* Homepage. The sky from the share image runs behind the header and ends in clouds the colour of the page. */
-body:has(.skyHero)::before{display:none}
-.skyHero{position:relative;isolation:isolate;min-height:min(900px,100svh);margin-top:calc(var(--header)*-1);padding:calc(var(--header) + clamp(40px,9vh,96px)) 0 clamp(190px,27vh,260px);
-  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);align-items:center;color:#fff}
-main:has(.skyHero)>header{position:relative;z-index:4}
-.skyHero::before,.skyHero::after{content:"";position:absolute;left:calc(50% - 50vw);right:calc(50% - 50vw);z-index:-1}
-.skyHero::before{inset-block:0;background:linear-gradient(178deg,#173f99 0%,#1b4fb0 38%,#1c69b0 66%,#3f95c4 86%,#7ebedc 100%)}
-.skyHero::after{bottom:-1px;height:240px;background:url(/clouds.png) center bottom/1280px 240px repeat-x;image-rendering:pixelated}
+/* The landing page and compact page headers share the same sky and clouds. */
+body:has(.skyHero,.pageHero)::before{display:none}
+.skyHero,.pageHero{position:relative;isolation:isolate;margin-top:calc(var(--header)*-1);display:grid;align-items:center;color:#fff}
+.skyHero{min-height:min(900px,100svh);padding:calc(var(--header) + clamp(40px,9vh,96px)) 0 clamp(190px,27vh,260px);
+  grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr)}
+main:has(.skyHero,.pageHero)>header{position:relative;z-index:4}
+:is(.skyHero,.pageHero)::before,:is(.skyHero,.pageHero)::after{content:"";position:absolute;left:calc(50% - 50vw);right:calc(50% - 50vw);z-index:-1}
+:is(.skyHero,.pageHero)::before{inset-block:0;background:linear-gradient(178deg,#173f99 0%,#1b4fb0 38%,#1c69b0 66%,#3f95c4 86%,#7ebedc 100%)}
+:is(.skyHero,.pageHero)::after{bottom:-1px;height:240px;background:url(/clouds.png) center bottom/1280px 240px repeat-x;image-rendering:pixelated}
 .skyText{position:relative;z-index:1}
 .skyHero h1{font-size:clamp(58px,min(9.4vw,15.5vh),136px);font-weight:520;line-height:.95;letter-spacing:-.062em;margin:0 0 28px -.05em}
 .skyHero p{color:#fff;max-width:33ch;font-size:clamp(18px,1.6vw,22px);line-height:1.45;letter-spacing:-.012em;text-wrap:pretty}
 .skyHero .links{margin-top:30px;gap:12px}
-.skyHero .primary{background:#ff6a2b;color:#160a04;box-shadow:0 10px 26px #0b2a5547}
-.skyHero .primary:hover{background:#ff8450;color:#160a04}
+:is(.skyHero,.inner,.workflowPage) .primary:not(.disabledBtn){background:#ff6a2b;color:#160a04;box-shadow:0 10px 26px #0b2a5547}
+:is(.skyHero,.inner,.workflowPage) .primary:not(.disabledBtn):hover{background:#ff8450;color:#160a04}
 .ghost{border:1px solid #ffffff80;border-radius:11px;padding:14px 20px;color:#fff}
 .ghost:hover{background:#ffffff24;color:#fff}
-.skyHero a:focus-visible{outline:2px solid #fff;outline-offset:3px}
+:is(.skyHero,.pageHero) a:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .skyHero .skyNote{font-size:14px;max-width:46ch;margin-top:18px}
 .chute{width:min(440px,100%);justify-self:end;overflow:visible;filter:drop-shadow(0 14px 18px #0b2a5540)}
 .chuteSway{transform-origin:200px 40px;transform:rotate(5deg)}
@@ -119,7 +120,7 @@ main:has(.skyHero)>header{position:relative;z-index:4}
   .chuteSway{animation:sway 6s ease-in-out infinite alternate}
   @keyframes sway{from{transform:rotate(7deg)}to{transform:rotate(-4deg)}}
   @media(min-width:941px){@supports(animation-timeline:scroll()){
-    .chute{animation:descend linear both;animation-timeline:scroll();animation-range:0 90vh}
+    .skyHero .chute{animation:descend linear both;animation-timeline:scroll();animation-range:0 90vh}
     @keyframes descend{to{transform:translateY(34vh) scale(.8)}}
   }}
 }
@@ -129,3 +130,19 @@ main:has(.skyHero)>header{position:relative;z-index:4}
 .skyRelease:hover,.skyRelease:hover span{color:#fff;text-decoration:underline;text-underline-offset:4px}
 .midway a.routineNew{margin-bottom:16px}
 .midway a.routineNew:hover{color:#ffac84}
+
+.pageHero{grid-template-columns:minmax(0,1fr) auto;gap:4vw;padding:calc(var(--header) + 24px) 0 114px}
+.pageHero::after{height:112px;background-size:720px 112px}
+.pageHero .chute{width:clamp(128px,15vw,194px);margin-right:4vw}
+.pageHero small{color:#fff}
+.pageHero small a{font:inherit}
+.pageHero small a:hover{color:#fff;text-decoration:underline;text-underline-offset:4px}
+.pageHero h1{font-size:clamp(42px,5.4vw,76px);font-weight:520;line-height:1.02;letter-spacing:-.06em;margin:16px 0 0 -.05em;text-wrap:balance;overflow-wrap:anywhere}
+header nav a[aria-current]{text-decoration:underline #ff884f 3px;text-underline-offset:7px}
+.releaseStatus{margin-top:18px;color:#104999}
+@media(max-width:700px){
+  .pageHero{grid-template-columns:1fr;padding:calc(var(--header) + 32px) 0 105px}
+  .pageHero h1{font-size:clamp(32px,10vw,52px)}
+  .pageHero .chute{display:none}
+  .pageHero::after{height:80px;background-size:480px 80px}
+}

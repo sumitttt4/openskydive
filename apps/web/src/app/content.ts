@@ -61,10 +61,10 @@ export const posts=[
   ]}
 ];
 export const pages:Record<string,[string,string,string[][]]>={
-  download:["Download OpenSkydive","For Windows 10 and 11 (x64), choose the setup EXE, or the MSI for managed devices. You only need one. For Android, install the APK.",[
+  download:["Download OpenSkydive","For Windows 10 and 11 (x64), choose the setup EXE, or the MSI for managed devices. You only need one.",[
     ["Verify the installer","Compare the downloaded file against the published SHA-256 checksums. Check the publisher in Windows before running it. Stable builds require a valid publisher signature. Unsigned previews are for isolated testing only. Never bypass a browser or Windows block."],
     ["Start offline","Launch Mission Control and select the scripted demo in Dry-Run. You can explore the controls before connecting a model."]]],
-  "windows-062":["What’s new in OpenSkydive 0.6.2","The Windows preview adds hands-free control from the system tray, earlier app launches and a way to continue interrupted tasks.",[
+  "windows-062":["What’s new in OpenSkydive 0.6.2","Windows 0.6.2 introduces hands-free control from the system tray, earlier app launches and a way to continue interrupted tasks.",[
     ["Talk from another app","Choose a local speech model, then turn on Keep listening in Mission Control. You can change the name under Voice & Hotkey. Closing the window leaves OpenSkydive running in the tray. Start every new task with “Hey Skydive” or your chosen wake phrase. Anyone nearby can use it."],
     ["Start opening an app while you speak","Select Do it for me and try “Hey Skydive, open Chrome and search for weekend trains.” With a fast local model, Chrome can start opening before you finish. Use Speak if you want to review a draft first."],
     ["Change course","During a supported task, say “Hey Skydive, instead use blue.” Say “Hey Skydive, stop task” to cancel the work while keeping the mic available. Voice corrections cannot approve a protected step."],

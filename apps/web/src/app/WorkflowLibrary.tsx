@@ -31,7 +31,7 @@ export function PromptEditor({title,task,guide=false}:{title:string;task:string;
   </div>
 }
 
-export function WorkflowLibrary({standalone=false}={}) {
+export function WorkflowLibrary() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
 
@@ -40,9 +40,7 @@ export function WorkflowLibrary({standalone=false}={}) {
     [title, task, group].join(" ").toLowerCase().includes(search.trim().toLowerCase())
   );
   return (
-    <section className="library" id="workflows" aria-labelledby="workflow-title">
-      <small>Community library</small>
-      {standalone?<h1 id="workflow-title">Workflow library</h1>:<h2 id="workflow-title">Start with a task.</h2>}
+    <section className="library" id="workflows" aria-labelledby="page-title">
       <p>Try in OpenSkydive opens a draft for review in compatible Windows builds. Nothing runs until you start it. For MSI installs, older builds or edited prompts, use Copy prompt.</p>
       <details className="workflowDemo">
         <summary>Advanced · Watch the import demo <Plus className="expand" size={19}/></summary>

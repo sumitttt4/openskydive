@@ -118,13 +118,17 @@ test("a refused GitHub lookup keeps the last good answer, a removed release does
   status=403;assert.equal(await beta(),null);
 });
 
-test("0.6.1 is offered once it is published, and 0.4.0 until then",async t=>{
+test("only the newest published and verified Windows preview is offered",async t=>{
   const make=(version,run,exe,msi,sums,change={})=>{
     const tag="test-"+version+"-"+run;
     return {tag_name:tag,prerelease:true,draft:false,assets:[["OpenSkydive_"+version+"_x64-setup.exe",exe],["OpenSkydive_"+version+"_x64_en-US.msi",msi],["SHA256SUMS.txt",sums]]
       .map(([name,digest])=>({name,digest:"sha256:"+digest,state:"uploaded",size:42,browser_download_url:"https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/"+name})),...change};
   };
   const old=make("0.4.0","50593159353","22a018e27acd29569c0daf22742d2bf688730cdb1fe08ecb6ddb4518e8218c9b","23c2f83fb435172afc0e38f2b07c745dee5e5da9cf1483ff5f7fd334fa9ef749","d9f6dae1e234e4fb0f95f00377f893f4081e92a806c553597ea5d6d8d8684a88");
+  const current=make("0.6.0","52101739927",
+    "398df8250f129730954d597e59fe8821db8dcc5e34e212be27a67dd6e55f58e3",
+    "d1318b90fde7382bf2ebdce8385841aa89d8a6aa3250552f2aecf8502171f3a5",
+    "dbd98f0404a979ce25087666ec0f7905684d150a14296a633ee6d4a7e1330645");
   const next=change=>make("0.6.1","52111634276","73a9292981be69c25ecf0b55830444ae430730bc46508ad41f8d700afb20a1e4","dbf4b8725ea4b663fbdc8a6b5e88aad78dbbbf744e0df68666d3f18c64445032","3021afaa485126e4be6f4aab481ff3310f16a70f13a3a2e703bf2e4c859f5da8",change);
   let releases;
   t.mock.method(globalThis,"fetch",async url=>{
@@ -133,7 +137,11 @@ test("0.6.1 is offered once it is published, and 0.4.0 until then",async t=>{
   });
   const beta=async()=>(await (await worker.fetch(new Request("https://openskydive.live/api/release"),{})).json()).beta;
   releases=[old];assert.equal((await beta()).version,"0.4.0 Preview");
-  releases=[old,next()];
+  releases=[old,current,next({draft:true})];
+  const live=await beta();
+  assert.equal(live.version,"0.6.0 Preview");
+  assert.deepEqual([live.exe.url,live.msi.url,live.checksumsUrl],current.assets.map(a=>a.browser_download_url));
+  releases=[old,current,next()];
   const shown=await beta();
   assert.equal(shown.version,"0.6.1 Preview");
   assert.equal(shown.exe.url,next().assets[0].browser_download_url);

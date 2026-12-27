@@ -5,14 +5,11 @@ header nav{gap:clamp(16px,2vw,32px)}
 .providerStrip .links a,.footDownload{border:1px solid #cdd2d6;padding:11px 18px;border-radius:12px}
 .providerStrip .links a:hover{background:white}
 .providerStrip .links a:last-child{border:none;color:#104999}
-.inner,.workflowPage{padding:clamp(146px,13vw,205px) 0 100px}
+.inner,.workflowPage{padding:30px 0 100px}
 .workflowPage .library{padding:0;border:0}
-.inner h1{max-width:940px;text-wrap:balance}
-.inner small a{font:inherit}
 .lead{max-width:680px;font-size:clamp(18px,1.7vw,22px);letter-spacing:-.02em}
 .prose,.story,.more,.releaseBox{max-width:780px}
 .story{margin:auto}
-.story h1{font-size:clamp(40px,5vw,66px)}
 .prose section{padding-top:44px;scroll-margin-top:30px}
 .prose h2{font-size:clamp(25px,2.4vw,32px);letter-spacing:-.04em;margin:0 0 14px;line-height:1.18}
 .prose p{font-size:17px;line-height:1.75;overflow-wrap:anywhere}
@@ -71,7 +68,7 @@ footer:before{background:radial-gradient(ellipse at 12% -55%,#3773ad,transparent
   .footerGrid{grid-template-columns:repeat(2,1fr);row-gap:34px}
   header .ghLabel{display:none}
   .wordmark{font-size:15vw}
-  .inner,.workflowPage{padding:136px 0 70px}
+  .inner,.workflowPage{padding:24px 0 70px}
 }
 @media(max-width:390px){header .source>svg:first-child{display:none}header .source>svg:only-child{display:block}}
 .macInvite{display:flex;align-items:center;justify-content:space-between;gap:28px;border-bottom:1px solid #ffffff42;padding-bottom:40px;margin-bottom:48px}

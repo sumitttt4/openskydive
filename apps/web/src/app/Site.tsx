@@ -1,4 +1,5 @@
 "use client";
+import {usePathname} from "next/navigation";
 import {useState,useEffect,useRef} from "react";
 import {Star,Github,ArrowUpRight,Download,Menu,X,Terminal,Copy,Check} from "lucide-react";
 const repo = "https://github.com/sumitttt4/openskydive";
@@ -116,11 +117,12 @@ export function useRelease(): ReleaseState {
 }
 const links=[["Demo","/#demo"],["Workflows","/workflows"],["Providers","/providers"],["Docs","/docs"],["Blog","/blog"],["Download","/download"]];
 export function Header(){
+  const path=usePathname();
   const [opened,toggle]=useState(false);
   return <header onKeyDown={e=>{if(e.key==="Escape")toggle(false)}}>
     <Brand/>
     <nav id="navigation" className={opened?"shown":""}>
-      {links.map(([name,url])=><a key={url} href={url} onClick={()=>toggle(false)}>{name}</a>)}
+      {links.map(([name,url])=><a key={url} href={url} aria-current={path===url?"page":path.startsWith(url+"/")?"location":undefined} onClick={()=>toggle(false)}>{name}</a>)}
     </nav>
     <GitHubLink/>
     <button className="menuBtn" aria-expanded={opened} aria-controls="navigation" aria-label="Menu" onClick={()=>toggle(!opened)}>{opened?<X/>:<Menu/>}</button>
@@ -147,8 +149,15 @@ export function Footer(){
     <div className="baseline"><span>© 2026 OpenSkydive</span><a href="#top">Back to top ↑</a></div>
   </footer>
 }
-export function CommandInstall({ compact = false }: { compact?: boolean }) {
-  const { beta, loaded, available, exe, msi } = useRelease();
+export function ReleaseStatus() {
+  const {loaded, available, version} = useRelease();
+  return <a className="releaseStatus" href="/download" aria-live="polite">
+    {available ? "Current Windows download · " + version : loaded ? "Check Windows availability" : "Windows downloads"} →
+  </a>;
+}
+
+export function CommandInstall({ release, compact = false }: { release: ReleaseState; compact?: boolean }) {
+  const { beta, loaded, available, exe, msi } = release;
   const directReady = loaded && available && !!exe;
   const origin = "https://openskydive.live";
   const toAbsolute = (u: string) => (u.startsWith("http://") || u.startsWith("https://") ? u : `${origin}${u}`);
@@ -306,7 +315,8 @@ function AndroidPanel({loaded,android}:Pick<ReleaseState,"loaded"|"android">){
 }
 
 export function DownloadPanel(){
-  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName,android,version}=useRelease();
+  const release=useRelease();
+  const {beta,loaded,available,exe,msi,checksumsUrl,installer,releaseName,android,version}=release;
   const showDirect = loaded && available && !!exe;
   return <><div className="releaseBox"><small><i/>Windows · x64{showDirect && version && " · " + version}</small>
     {beta && <p><strong>Unsigned preview.</strong> For isolated testing only. Windows cannot verify the publisher. Respect any browser or Windows block.</p>}
@@ -319,7 +329,7 @@ export function DownloadPanel(){
       {msi && <a className="secondaryBtn" href={msi.url} download={msi.name}><Download size={16}/>Windows Installer (.msi)</a>}
       {checksumsUrl && <a className="checksumLink" href={checksumsUrl} download="SHA256SUMS.txt">SHA-256 checksums</a>}
     </div>
-    <CommandInstall />
+    <CommandInstall release={release} />
     <a className="macLink" href="#macos">On a Mac? Help build the macOS version ↓</a>
     <p role="status">
       {releaseName

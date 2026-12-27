@@ -34,8 +34,8 @@ export default function Home() {
     <>
       <section className="skyHero">
         <div className="skyText">
-          <a href="/windows-062" className="skyRelease">
-            <i aria-hidden="true"/> Windows 0.6.2 <span>What’s new →</span>
+          <a href="/download" className="skyRelease">
+            <i aria-hidden="true"/> Windows{ready && " " + version} <span>Downloads →</span>
           </a>
           <h1>Let go of<br />the mouse.</h1>
           <p>Ask OpenSkydive to click and type across your Windows apps. Change the plan by voice, even while it works.</p>
@@ -112,7 +112,7 @@ export default function Home() {
 
       <section className="routine midway" id="keep-listening">
         <div>
-          <a href="/windows-062" className="routineNew">Windows 0.6.2 · Release notes →</a>
+          <a href="/windows-062" className="routineNew">Windows 0.6.2 · Feature notes →</a>
           <h2>Pick up where you left off.</h2>
           <p>Turn on Keep listening and close the dashboard to the tray. Your wake phrase still works in other apps. Say it again to change a running task.</p>
           <p>If a task stops, say “Hey Skydive, continue” or choose Continue task in Run History. For supported tasks, OpenSkydive restores your goal and checks the screen again.</p>
@@ -157,7 +157,7 @@ export default function Home() {
         <p className="skyNote">{note}</p>
         <details>
           <summary>Install from the command line</summary>
-          <CommandInstall />
+          <CommandInstall release={release} />
           <p><a href={repo + "#local-development-on-windows"}>Build it from source</a></p>
         </details>
       </section>

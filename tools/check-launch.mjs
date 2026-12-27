@@ -25,6 +25,11 @@ assert(pages.includes("index.html"));
 let links=0;
 for (const page of pages) {
   const html = site(page);
+  for (const element of ["header", "h1", "footer"]) {
+    assert.equal(html.match(new RegExp("<"+element+"\\b","g"))?.length, 1, page+" needs one "+element);
+  }
+  const hero = page === "index.html" ? "skyHero" : "pageHero";
+  assert(html.includes('class="'+hero+'"'), page+" missing shared sky header");
   for (const [,url] of html.matchAll(/<a\b[^>]*?\shref="(\/[^"]*)"/g)) {
     const {pathname,hash}=new URL(url,"https://openskydive.live");
     const dest=pathname==="/"?"index.html":pathname.slice(1)+".html";
@@ -59,6 +64,11 @@ assert(site("_headers").includes("microphone=()"));
 for(const page of ["index.html","download.html","docs.html"]) {
   assert(site(page).includes('href="/windows-062"'),page+" missing 0.6.2 notes");
 }
+// The static shell must never advertise a build before /api/release confirms it.
+const badge = site("index.html").match(/<a [^>]*class="skyRelease"[^>]*>.*?<\/a>/s)?.[0];
+assert(badge?.includes('href="/download"'), "Windows badge must lead to available builds");
+assert.doesNotMatch(badge, /\d+\.\d+\.\d+/, "Windows badge has a hardcoded build");
+assert(site("windows-062.html").includes('class="releaseStatus"'), "Show the current download alongside feature notes");
 assert(site("windows-062.html").includes("Continue task"));
 assert(site("privacy.html").includes("Hands-free listening and recovery"));
 assert(site("docs.html").includes('href="/windows-04"'));
