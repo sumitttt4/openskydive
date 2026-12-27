@@ -118,14 +118,14 @@ test("a refused GitHub lookup keeps the last good answer, a removed release does
   status=403;assert.equal(await beta(),null);
 });
 
-test("0.5.2 is offered once it is published, and 0.4.0 until then",async t=>{
+test("0.6.0 is offered once it is published, and 0.4.0 until then",async t=>{
   const make=(version,run,exe,msi,sums,change={})=>{
     const tag="test-"+version+"-"+run;
     return {tag_name:tag,prerelease:true,draft:false,assets:[["OpenSkydive_"+version+"_x64-setup.exe",exe],["OpenSkydive_"+version+"_x64_en-US.msi",msi],["SHA256SUMS.txt",sums]]
       .map(([name,digest])=>({name,digest:"sha256:"+digest,state:"uploaded",size:42,browser_download_url:"https://github.com/sumitttt4/openskydive/releases/download/"+tag+"/"+name})),...change};
   };
   const old=make("0.4.0","50593159353","22a018e27acd29569c0daf22742d2bf688730cdb1fe08ecb6ddb4518e8218c9b","23c2f83fb435172afc0e38f2b07c745dee5e5da9cf1483ff5f7fd334fa9ef749","d9f6dae1e234e4fb0f95f00377f893f4081e92a806c553597ea5d6d8d8684a88");
-  const next=change=>make("0.5.2","52092134423","252ee691c0725f4b0fcc8ae2cef9497a724f613e0d13c57f1d0817adf9f562e0","8120b50edffcc1c15ec6f96ad3cdfda15dc739e0a62af49775b4415592939c4e","1370e01a10276f67cb5a3efe2198b03c54846660e93b821e652e417ebae86e62",change);
+  const next=change=>make("0.6.0","52101739927","398df8250f129730954d597e59fe8821db8dcc5e34e212be27a67dd6e55f58e3","d1318b90fde7382bf2ebdce8385841aa89d8a6aa3250552f2aecf8502171f3a5","dbd98f0404a979ce25087666ec0f7905684d150a14296a633ee6d4a7e1330645",change);
   let releases;
   t.mock.method(globalThis,"fetch",async url=>{
     const found=releases.find(r=>url.endsWith("/tags/"+r.tag_name));
@@ -135,7 +135,7 @@ test("0.5.2 is offered once it is published, and 0.4.0 until then",async t=>{
   releases=[old];assert.equal((await beta()).version,"0.4.0 Preview");
   releases=[old,next()];
   const shown=await beta();
-  assert.equal(shown.version,"0.5.2 Preview");
+  assert.equal(shown.version,"0.6.0 Preview");
   assert.equal(shown.exe.url,next().assets[0].browser_download_url);
   for(const bad of [{draft:true},{prerelease:false},{assets:next().assets.map(a=>({...a,digest:"sha256:"+hash}))}]){
     releases=[old,next(bad)];assert.equal((await beta()).version,"0.4.0 Preview");
