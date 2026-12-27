@@ -1,3 +1,4 @@
+import {emptyDay,type Day} from "./day"
 import {invoke} from "@tauri-apps/api/core"
 import {useEffect,useRef,useState} from "react"
 import {isTauriRuntime,listenEvent} from "./tauriApi"
@@ -5,8 +6,8 @@ import type {AgentStepEvent,AgentStatusEvent} from "./types"
 
 export type Reminder={id:string,title:string,due:number,daily:boolean}
 export type Entry={time:number,run:string,step:number,event:string,ms:number,mode?:string,turn?:number}
-export type Book={notes:Record<string,string>, reminders:Reminder[], log:Entry[], record:boolean}
-const empty:Book={notes:{},reminders:[],log:[],record:false}
+export type Book=Day & {notes:Record<string,string>, reminders:Reminder[], log:Entry[], record:boolean}
+const empty:Book={...emptyDay,notes:{},reminders:[],log:[],record:false}
 export function parseReminder(text:string,now:number):Reminder|null{
  const words=["zero","one","two","three","four","five","six","seven","eight","nine","ten"]
  const normalized=text.trim().replace(/^remind me in ([a-z]+) /i,(m,word:string)=>{

@@ -56,8 +56,9 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     window.addEventListener("keydown",key)
     return ()=>{synth?.removeEventListener("voiceschanged",update);window.removeEventListener("keydown",key);stop()}
   },[synth])
-  function play(){
-    if(busy||!completed||!message)return
+  function play(){if(completed)read(message)}
+  function read(message:string){
+    if(busy||!message)return
     const natural=native?replyVoice():null
     const voice=!natural&&synth&&localVoice(synth.getVoices(),navigator.language)
     stop()
@@ -94,7 +95,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     last.current=id
     if(enabled)play()
   },[id,completed,enabled,available,busy,message])
-  return {enabled,available,talking,play,stop,error,busy,toggle:(value:boolean)=>{
+  return {enabled,available,talking,play,read,stop,error,busy,toggle:(value:boolean)=>{
     if(!value)stop()
     setPreference(value?"yes":"no")
     localStorage.setItem("os.localReplies",value?"yes":"no")

@@ -30,6 +30,9 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunRequest {
+    /// Foreground when the wake mic detected speech. Only constrains local input.
+    #[serde(default)]
+    pub voice_hwnd: Option<isize>,
     #[serde(default)]
     pub resume_id: Option<String>,
     pub background: Option<super::capture::WindowTargetInfo>,
@@ -487,6 +490,18 @@ fn launch_checks_only_match_single_goals() {
     assert_eq!(launch_goal("Open Chrome settings"),None);
 }
 
+fn check_shortcut_target(voice_hwnd: Option<isize>, browser_only: bool, sensitive: &[String]) -> Result<isize> {
+    let hwnd = foreground_hwnd();
+    anyhow::ensure!(voice_hwnd.is_none_or(|start| start != 0 && start == hwnd),
+        "The active window changed during speech. Focus the intended app and try again.");
+    let window = crate::agent::capture::list_visible_windows().into_iter()
+        .find(|w| w.hwnd == hwnd).ok_or_else(|| anyhow::anyhow!("Focus an application first."))?;
+    anyhow::ensure!(!browser_only || apps::is_browser_exe(&window.app_exe), "Focus a supported browser first.");
+    anyhow::ensure!(!apps::is_sensitive_app(&window.app_exe, sensitive)
+        && crate::live::process(hwnd).is_ok(), "Cannot send a shortcut to a protected window.");
+    Ok(hwnd)
+}
+
 async fn run_loop(
     app: AppHandle,
     runtime: Arc<AgentRuntime>,
@@ -511,12 +526,6 @@ async fn run_loop(
         strategy: "ai_planning".into(),
         ..Default::default()
     };
-
-    exclude_own_overlays(&app);
-    {
-        let provider = req.provider.clone();
-        tokio::spawn(async move { crate::agent::providers::warm_up(&provider).await });
-    }
 
     let mut gate = FrameGate::new();
     let mut confirmed: Vec<String> = Vec::new();
@@ -629,14 +638,22 @@ async fn run_loop(
                     let ms = t_exec.elapsed().as_millis() as u64;
                     metrics.execution_ms += ms;
                     match opened {
-                        Ok(w) if w.hwnd != 0 => {
+                        Ok(w) if w.verified && w.hwnd != 0 => {
                             last_app_exe = w.app_exe;
                             emit_local_step(step_index, raw.clone(), label.clone(), "executed", format!("{label}: done."), ms);
                             confirmed.push(raw);
                         }
-                        // Leave it, and everything after it, to the AI, which can look for it.
-                        Ok(_) => { emit_local_step(step_index, raw, label, "error", "Its window didn't appear.".into(), ms); break; }
-                        Err(e) => { emit_local_step(step_index, raw, label.clone(), "error", e.to_string(), ms); feedback.push(format!("{label} failed: {e}")); break; }
+                        result => {
+                            // A missing acknowledgement is not permission to launch twice.
+                            handled_locally = true;
+                            final_status = if runtime.cancelled() { "killed" } else { "error" }.into();
+                            final_summary = match result {
+                                Ok(_) => format!("Could not verify {label}. Check the window before continuing."),
+                                Err(e) => format!("{label} failed. {e}"),
+                            };
+                            emit_local_step(step_index, raw, label, "error", final_summary.clone(), ms);
+                            break;
+                        }
                     }
                 }
                 completed_steps.push(label);
@@ -661,19 +678,46 @@ async fn run_loop(
         metrics.intent_routing_ms = t_route.elapsed().as_millis() as u64;
         metrics.strategy = format!("{:?}", decision.strategy).to_lowercase();
 
+        let browser_only = matches!(&decision.plan, RoutedPlan::Local(LocalAction::KeyCombo { browser_only: true, .. }));
         match decision.plan {
+            RoutedPlan::Create(item) => {
+                handled_locally = true;
+                step_index += 1;
+                let t_exec = std::time::Instant::now();
+                let result = if runtime.cancelled() {
+                    Err(anyhow::anyhow!("Stopped before creating the item."))
+                } else if dry_run {
+                    item.filename().map(|name| format!("Preview only: create {name} in Documents."))
+                } else {
+                    item.in_documents()
+                };
+                let elapsed = t_exec.elapsed().as_millis() as u64;
+                metrics.execution_ms += elapsed;
+                let status = match result {
+                    Ok(message) => {
+                        final_status = "completed".into();
+                        final_summary = message;
+                        if dry_run { "previewed" } else { "executed" }
+                    }
+                    Err(e) => {
+                        final_summary = e.to_string();
+                        "error"
+                    }
+                };
+                emit_local_step(step_index, "create".into(), "Create in Documents".into(), status, final_summary.clone(), elapsed);
+            }
             RoutedPlan::Capabilities => {
                 final_status = "completed".into();
                 final_summary = "I can open apps, find controls and guide you through a task. Try “Open Chrome” in Control desktop, or choose Preview only to see a plan without clicking.".into();
                 handled_locally = true;
             }
             RoutedPlan::Blocked { reason } => {
-                final_status = "completed".into();
+                final_status = "error".into();
                 final_summary = reason;
                 handled_locally = true;
             }
             RoutedPlan::UserClarification { question, .. } => {
-                final_status = "completed".into();
+                final_status = "error".into();
                 final_summary = question;
                 handled_locally = true;
             }
@@ -710,7 +754,13 @@ async fn run_loop(
                     }
                     if !handled_locally {
                         let t_exec = std::time::Instant::now();
-                        match press_local_combo(&keys) {
+                        let result = check_shortcut_target(req.voice_hwnd, browser_only, &safety_cfg.sensitive_apps)
+                            .and_then(|hwnd| {
+                                anyhow::ensure!(!runtime.cancelled() && foreground_hwnd()==hwnd
+                                    && (!req.mode.needs_window() || Some(hwnd)==req.target_hwnd), "Window changed or stopped.");
+                                press_local_combo(&keys)
+                            });
+                        match result {
                             Ok(()) => {
                                 let dms = t_exec.elapsed().as_millis() as u64;
                                 metrics.execution_ms += dms;
@@ -743,7 +793,12 @@ async fn run_loop(
                     handled_locally = true;
                 } else {
                     let t_exec = std::time::Instant::now();
-                    match scroll_active(dy) {
+                    let result = check_shortcut_target(req.voice_hwnd, false, &safety_cfg.sensitive_apps).and_then(|hwnd| {
+                        anyhow::ensure!(!runtime.cancelled() && foreground_hwnd()==hwnd
+                            && (!req.mode.needs_window() || Some(hwnd)==req.target_hwnd), "Window changed or stopped.");
+                        scroll_active(dy)
+                    });
+                    match result {
                         Ok(()) => {
                             let dms = t_exec.elapsed().as_millis() as u64;
                             metrics.execution_ms += dms;
@@ -766,7 +821,7 @@ async fn run_loop(
                     AppLookup::Found(found) => {
                         if let Some(exe) = found.executable_name.as_deref() {
                             if apps::is_sensitive_app(exe, &safety_cfg.sensitive_apps) {
-                                final_status = "completed".into();
+                                final_status = "error".into();
                                 final_summary = format!("{} is protected in Safety & Privacy and won't be opened automatically.", found.display_name);
                                 handled_locally = true;
                             }
@@ -821,7 +876,7 @@ async fn run_loop(
                     }
                     AppLookup::Ambiguous(list) => {
                         let names: Vec<String> = list.into_iter().take(4).map(|a| a.display_name).collect();
-                        final_status = "completed".into();
+                        final_status = "error".into();
                         final_summary = format!("Multiple apps matched \"{app_name}\": {}. Which one should I open?", names.join(", "));
                         handled_locally = true;
                     }
@@ -941,6 +996,12 @@ async fn run_loop(
         }
     }
 
+    // Local commands never contact a provider, even for a warm-up.
+    if !handled_locally {
+        exclude_own_overlays(&app);
+        let provider = req.provider.clone();
+        tokio::spawn(async move { crate::agent::providers::warm_up(&provider).await });
+    }
     let mut goal = if background {
         format!("Explain one next step in this window. Reply only with done and the instruction as its summary. The user performs all actions. Request: {}", active_task)
     } else if guide {
@@ -1445,6 +1506,7 @@ async fn run_loop(
                         // "Post this on X" already approves clicking Post: ask again only
                         // for a second such step in the same run, or for money and deleting.
                         if verdict.action == SafetyAction::Confirm
+                            && !asked.starts_with("Earlier result for context only.")
                             && !said_approval_used
                             && matches!(verdict.rule.as_str(), "risky_ui_target" | "windows_confirm_combo")
                             && crate::agent::safety::request_approves(&asked, &cmd, Some(&inspection))

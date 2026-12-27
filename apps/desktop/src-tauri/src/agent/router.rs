@@ -43,6 +43,7 @@ pub enum LocalAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoutedPlan {
     Capabilities,
+    Create(super::files::Creation),
     Local(LocalAction),
     NearbyControl {
         control_name: String,
@@ -304,6 +305,32 @@ pub fn normalize_input(raw: &str) -> String {
         .trim()
         .replace(['\u{201C}', '\u{201D}'], "\"")
         .replace(['\u{2018}', '\u{2019}'], "'");
+    // Whole-phrase recognition only. Never translate embedded or negated instructions.
+    let spoken = clean.trim_end_matches(['.', '!', '।']).to_lowercase();
+    let command = match spoken.as_str() {
+        "नीचे स्क्रॉल करो" | "neeche scroll karo" | "scroll down karo" => Some("scroll down"),
+        "ऊपर स्क्रॉल करो" | "upar scroll karo" | "scroll up karo" => Some("scroll up"),
+        "अगला टैब" | "agla tab" => Some("next tab"),
+        "पिछला टैब" | "pichla tab" => Some("previous tab"),
+        "नया टैब खोलो" | "naya tab kholo" => Some("new tab"),
+        "वापस जाओ" | "wapas jao" => Some("go back"),
+        "रिफ्रेश करो" | "refresh karo" => Some("refresh"),
+        _ => None,
+    };
+    if let Some(command)=command { return command.into(); }
+    for suffix in [" खोलो"," खोल दो"," खोलिए"," kholo"," khol do"," open karo"," ओपन करो"] {
+        if let Some(name)=spoken.strip_suffix(suffix) {
+            let app=match name {
+                "क्रोम" | "गूगल क्रोम" => "Chrome", "एज" => "Edge", "नोटपैड" | "नोट पैड" => "Notepad",
+                "कैलकुलेटर" => "Calculator", "फाइल एक्सप्लोरर" => "File Explorer", "यूट्यूब" => "YouTube",
+                "गूगल" => "Google", "जीमेल" => "Gmail",
+                _ => name,
+            };
+            if known_alias(app).is_some() || KNOWN_SITES.iter().any(|site| site.aliases.iter().any(|n|n.eq_ignore_ascii_case(app))) {
+                return format!("Open {app}");
+            }
+        }
+    }
     // Only repair a greeting or a repeated launch verb for a known, standalone app.
     static SPOKEN_OPEN: Lazy<Regex> = Lazy::new(|| Regex::new(
         r"(?i)^(?:(?:hi|hello|hey)[,.! ]+)?(?:please +)?open +(?:my +)?(?:open +)?(?P<app>[a-z]+(?: +[a-z]+){0,2})[.!]*$"
@@ -458,6 +485,8 @@ fn match_local_shortcut(norm_lc: &str) -> Option<(ExecutionStrategy, RoutedPlan)
         "go to bottom" | "go to the bottom" | "scroll to bottom" | "scroll to the bottom" => {
             combo(&["ctrl", "end"], false, "Scrolled to the bottom.")
         }
+        "first tab" | "go to first tab" => combo(&["ctrl","1"],true,"Selected the first tab."),
+        "last tab" | "go to last tab" => combo(&["ctrl","9"],true,"Selected the last tab."),
         "next tab" | "switch to next tab" | "switch to the next tab" | "go to next tab" => {
             combo(&["ctrl", "tab"], true, "Switched to the next tab.")
         }
@@ -570,8 +599,30 @@ pub fn route_request(raw: &str, mode: AgentMode, sensitive_apps: &[String]) -> R
         };
     }
 
+    // A pronoun alone must never authorize a send, including through the hotkey.
+    static UNCLEAR_RECIPIENT: Lazy<Regex> = Lazy::new(|| Regex::new(
+        r"(?i)^(?:now[, ]+)?(?:send|share|forward|post|email) (?:it|that|this|the result|the draft) (?:to|with) (?:him|her|them)$"
+    ).unwrap());
+    if UNCLEAR_RECIPIENT.is_match(&norm) {
+        return RouteDecision {
+            strategy: ExecutionStrategy::UserClarification,
+            plan: RoutedPlan::UserClarification {
+                question: "Name the recipient and review the message before sending.".into(),
+                options: Vec::new(),
+            },
+            normalized_input: norm,
+        };
+    }
+
     // 4. Local safe keyboard/scroll/window commands
     if let Some((strategy, plan)) = match_local_shortcut(&norm_lc) {
+        if mode == AgentMode::TargetApp && strategy == ExecutionStrategy::WindowManagement {
+            return RouteDecision {
+                strategy: ExecutionStrategy::Blocked,
+                plan: RoutedPlan::Blocked { reason: "Window switching is unavailable in one-window mode.".into() },
+                normalized_input: norm,
+            };
+        }
         return RouteDecision {
             strategy,
             plan,
@@ -598,6 +649,12 @@ pub fn route_request(raw: &str, mode: AgentMode, sensitive_apps: &[String]) -> R
                 task: original.to_string(),
             },
             normalized_input: norm,
+        };
+    }
+
+    if let Some(item) = super::files::Creation::parse(original) {
+        return RouteDecision {
+            strategy: ExecutionStrategy::LocalCommand, plan: RoutedPlan::Create(item), normalized_input: norm,
         };
     }
 
@@ -1104,5 +1161,22 @@ mod tests {
         // Acceptance target: >= 99% deterministic accuracy and < 30 ms (30,000 us) P95 routing latency.
         assert_eq!(passed, total, "expected 100% deterministic classification accuracy");
         assert!(p95_us < 30_000, "router P95 latency exceeded 30ms: {p95_us}us");
+    }
+}
+
+#[test]
+fn local_multilingual_and_file_routes() {
+    assert!(matches!(route_request("Now send that to him.",AgentMode::Drive,&[]).plan,RoutedPlan::UserClarification{..}));
+    assert!(matches!(route_request("switch apps",AgentMode::TargetApp,&[]).plan,RoutedPlan::Blocked{..}));
+    for text in ["क्रोम खोलो।","chrome khol do","Chrome open karo"] {
+        assert!(matches!(route_request(text,AgentMode::Drive,&[]).plan,RoutedPlan::ApplicationLaunch{..}));
+    }
+    for text in ["chrome mat kholo","क्रोम मत खोलो","Chrome kholo?","don't open Chrome"] {
+        assert!(!matches!(route_request(text,AgentMode::Drive,&[]).plan,RoutedPlan::ApplicationLaunch{..}));
+    }
+    assert!(matches!(route_request("अगला टैब",AgentMode::Drive,&[]).plan,RoutedPlan::Local(LocalAction::KeyCombo{browser_only:true,..})));
+    assert!(matches!(route_request("Create folder Ideas",AgentMode::Drive,&[]).plan,RoutedPlan::Create(_)));
+    for mode in [AgentMode::Guide,AgentMode::TargetApp] {
+        assert!(!matches!(route_request("Create folder Ideas",mode,&[]).plan,RoutedPlan::Create(_)));
     }
 }

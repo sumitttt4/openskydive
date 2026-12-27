@@ -1,0 +1,16 @@
+.dayPanel {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;min-inline-size:0}
+.dayPanel .card {min-width:0;align-content:start;overflow-wrap:anywhere}
+.dayPanel .dayMemory,.dayPanel .dayBrief {grid-column:1/-1}
+.osDesktop .dayPanel .dayBrief {display:flex;align-items:center;justify-content:space-between;gap:16px;background:linear-gradient(110deg,color-mix(in srgb,var(--brand) 9%,var(--color-surface)),var(--color-surface))}
+.dayPanel .dayBrief p {margin-top:6px;font-size:14px;line-height:1.55;color:var(--color-ink-soft)}
+.dayPanel .dayBrief button {flex:none}
+.dayPanel h2 {display:flex;align-items:center;gap:8px}
+.dayPanel h2 svg {color:var(--brand-strong)}
+.dayPanel .cardActions {flex-wrap:wrap}
+.dayPanel .cardActions .field {min-width:0;flex:1 1 130px;width:auto}
+.dayPanel .itemList small {display:block;opacity:.75;margin-top:4px}
+.dayPanel .itemList {max-height:240px;overflow:auto}
+.dayPanel .itemList:empty {display:none}
+.dayPanel .itemList button {flex:none}
+.dayPanel .itemList span {flex:1;min-width:0}
+.dayPanel .dayMemory .setRow {padding:0}

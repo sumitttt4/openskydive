@@ -413,6 +413,20 @@ mod win_uia {
         Ok((tabs, address))
     }
 
+    // Inspect browser chrome only. Neither page text nor window titles prove navigation.
+    pub fn browser_at(hwnd: isize, url: &str) -> bool {
+        unsafe {
+            let _com = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
+            let Ok(uia): windows::core::Result<IUIAutomation> = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return false };
+            let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+            browser_bar(&uia, hwnd).ok().and_then(|(_, address)| address)
+                .filter(|el| el.CurrentIsPassword().is_ok_and(|p| !p.as_bool()))
+                .and_then(|el| el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok())
+                .and_then(|value| value.CurrentValue().ok())
+                .is_some_and(|shown| crate::agent::apps::address_matches(&shown.to_string(), url))
+        }
+    }
+
     /// Brings an already open tab for this site to the front and checks the address bar.
     /// None when there isn't one, or it turned out to be another site.
     pub fn switch_to_tab(browser_exe: &str, words: &[String], host: &str) -> Option<(isize, String, String)> {
@@ -800,6 +814,7 @@ mod win_uia {
     pub fn process_start_time(_pid: u32) -> u64 {
         0
     }
+    pub fn browser_at(_hwnd: isize, _url: &str) -> bool { false }
     pub fn switch_to_tab(_browser_exe: &str, _words: &[String], _host: &str) -> Option<(isize, String, String)> {
         None
     }
@@ -812,7 +827,7 @@ mod win_uia {
     }
 }
 
-pub use win_uia::{inspect_window, invoke_nearby_control, process_start_time, switch_to_tab};
+pub use win_uia::{browser_at, inspect_window, invoke_nearby_control, process_start_time, switch_to_tab};
 
 /// Whether `text` shows in the window: in its title, a control's name or the page text.
 pub fn shows_text(inspection: &WindowInspection, text: &str) -> bool {

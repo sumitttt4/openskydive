@@ -106,6 +106,7 @@ pub struct AppState {
     pub mic_test: Mutex<Option<AudioCaptureHandle>>,
     pub active_context: Mutex<Option<(ForegroundContext, bool)>>,
     pub shortcuts_paused: AtomicBool,
+    standby_meter: AtomicBool,
     pub is_listening: AtomicBool,
     finishing_voice: AtomicBool,
     /// When the recording ended, and the signal that throws away what is being worked out.
@@ -151,6 +152,7 @@ impl AppState {
             mic_test: Mutex::new(None),
             active_context: Mutex::new(None),
             shortcuts_paused: AtomicBool::new(false),
+            standby_meter: AtomicBool::new(false),
             is_listening: AtomicBool::new(false),
             finishing_voice: AtomicBool::new(false),
             finishing_since: Mutex::new(None),
@@ -279,6 +281,8 @@ fn hide_capsule_delayed(app: AppHandle, delay_ms: u64) {
         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         // A new dictation may have started while we were waiting; keep the overlay visible.
         if app.state::<AppState>().is_listening.load(Ordering::SeqCst)
+            || app.state::<AppState>().standby_meter.load(Ordering::SeqCst)
+            || app.state::<AppState>().finishing_voice.load(Ordering::SeqCst)
             || app.state::<live::Live>().0.lock().unwrap().is_some()
             || app.state::<AppState>().agent_runtime.running.load(Ordering::SeqCst) {
             return;
@@ -329,6 +333,10 @@ fn build_engine(state: &AppState, settings: &AppSettings) -> Box<dyn Transcripti
     };
 
     let catalog = catalog_with_runtimes(state);
+    if matches!(settings.language.as_str(), "hi" | "auto") &&
+        catalog.iter().any(|m| m.id=="whisper-large-v3-turbo" && m.installed && m.runtime_ready) {
+        return build_local("whisper-large-v3-turbo");
+    }
     let selected_ready = catalog
         .iter()
         .any(|m| m.id == settings.active_model_id && m.installed && m.runtime_ready);
@@ -1107,6 +1115,7 @@ async fn finish_voice(app: AppHandle, tail: bool) {
             },
         );
         let req = AgentRunRequest {
+            voice_hwnd: None,
             resume_id: None,
             background: None,
             task: task_text,
@@ -2213,6 +2222,54 @@ fn verify_user(hwnd:isize)->windows::core::Result<bool>{
     Ok(op.get()? == UserConsentVerificationResult::Verified)
 }
 
+// The capsule receives amplitude only. Never relay background transcripts.
+#[tauri::command]
+fn standby_meter(window: tauri::WebviewWindow, app: AppHandle, state: State<'_, AppState>, level: Option<f32>) -> isize {
+    if window.label() != "main" { return 0; }
+    let busy = state.is_listening.load(Ordering::SeqCst) || state.finishing_voice.load(Ordering::SeqCst)
+        || state.agent_runtime.running.load(Ordering::SeqCst) || app.state::<live::Live>().0.lock().unwrap().is_some();
+    let level = level.filter(|v| !busy && v.is_finite()).map(|v| v.clamp(0., 1.));
+    let foreground = agent::capture::foreground_hwnd();
+    let was_on = state.standby_meter.swap(level.is_some(), Ordering::SeqCst);
+    if level.is_some() && !was_on {
+        let settings = state.storage.get_settings().unwrap_or_default();
+        if !settings.wake_word {
+            state.standby_meter.store(false, Ordering::SeqCst);
+            return 0;
+        }
+        show_capsule_no_focus(&app, &settings);
+    }
+    let _ = app.emit_to("capsule", "standby://level", level);
+    if level.is_none() && was_on && !busy { hide_capsule_delayed(app, 300); }
+    foreground
+}
+
+// Recording a routine observes only known foreground app names.
+#[tauri::command]
+fn demonstrated_app(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Option<String> {
+    if window.label() != "main" { return None; }
+    let hwnd = agent::capture::foreground_hwnd();
+    live::process(hwnd).ok()?;
+    let current = list_visible_windows().into_iter().find(|w| w.hwnd == hwnd)?;
+    let settings = state.storage.get_settings().ok()?;
+    if agent::apps::is_sensitive_app(&current.app_exe, &settings.agent.sensitive_apps)
+        || agent::privacy::is_private_window(&current.app_exe, &current.title) { return None; }
+    let exe = current.app_exe.to_ascii_lowercase();
+    agent::apps::known_alias(exe.strip_suffix(".exe")?).map(|(name,_)| name.to_owned())
+}
+
+// Scheduled work cannot call a planner, supply a path, or inject desktop input.
+#[tauri::command]
+fn daily_note(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<String, String> {
+    if window.label() != "main" { return Err("Dashboard only".into()); }
+    let settings = state.storage.get_settings().map_err(|e| e.to_string())?;
+    if settings.agent.mode != agent::executor::AgentMode::Drive || settings.agent.model_spec.starts_with("demo:") {
+        return Err("Daily notes require Do it for me mode.".into());
+    }
+    let name = chrono::Local::now().format("Daily notes %Y-%m-%d").to_string();
+    agent::files::Creation::Note(name).in_documents().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn assistant_store(window:tauri::WebviewWindow, state:State<'_,AppState>, data:Option<String>)->Result<String,String>{
     if window.label()!="main" {return Err("Dashboard only".into());}
@@ -2667,6 +2724,7 @@ pub fn run() {
             open_project_url,
             start_mic_test,
             stop_mic_test,
+            standby_meter, demonstrated_app, daily_note,
             live::live_prepare, live::live_offer, live::live_signal, live::live_begin, live::live_end, live::live_focus, live::live_interrupt, live::live_frame, live::standby_transcribe, live::standby_open, live::standby_change, live::live_transcribe, live::live_dispatch,
             agent_start_run,
             agent_stop_run,
@@ -2777,6 +2835,7 @@ mod tests {
     #[test]
     fn validates_agent_ipc_boundaries() {
         let mut req = AgentRunRequest {
+            voice_hwnd: None,
             resume_id: None,
             background: None,
             task: "Open Chrome".into(),

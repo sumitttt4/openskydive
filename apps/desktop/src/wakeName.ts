@@ -31,6 +31,9 @@ function distance(a:string,b:string){
 /** What follows "Hey <name>": null when it wasn't said, "" when nothing followed it. */
 export function afterWake(text:string,name=wakeName()){
   const said=text.trim()
+    .replace(/^(?:हे|हेलो|हाय)(?=[,.!।\s])/u,"Hey")
+    .replace(/^hey[,.!।\s]+स्काई\s*डाइव(?=[,!.?।:\s-]|$)[,!.?।:\s-]*/iu,"Hey Skydive ")
+    .replace(/^hey[,.!।\s]+जार्विस(?=[,!.?।:\s-]|$)[,!.?।:\s-]*/iu,"Hey Jarvis ")
   const standard=/^hey[,.!\s]+sky[\s-]*dive\b[,!.?:\s-]*(.*)$/i.exec(said)
   if(standard)return standard[1].trim()
   const want=letters(name)
@@ -48,4 +51,17 @@ export function afterWake(text:string,name=wakeName()){
     if(off<=allowed&&(!best||off<best.off))best={off,end:m.index+m[0].length}
   }
   return best?rest.slice(best.end).replace(/^[,!.?:\s-]+/,"").trim():null
+}
+
+// Only entire, addressed control phrases can change listening or playback.
+export function voiceControl(raw:string){
+  const phrase=raw.trim().toLowerCase().replace(/[.!?।]+$/,"").trim()
+  switch(phrase){
+    case "रुको": case "रुक जाओ": case "रोक दो": case "ruko": case "ruk jao": return "stop"
+    case "चुप हो जाओ": case "बोलना बंद करो": case "chup ho jao": case "bolna band karo": return "stop speaking"
+    case "सुनना बंद करो": case "sunna band karo": return "stop listening"
+    case "काम रोक दो": case "kaam rok do": return "stop task"
+    case "जारी रखो": case "jaari rakho": return "continue"
+    default: return raw
+  }
 }
