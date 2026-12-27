@@ -27,8 +27,8 @@ pub const FINISHED_MS: u64 = 1000;
 /// Shorter still for "Open Chrome": nothing is lost if more follows in a new command.
 const ONLY_OPENS_MS: u64 = 600;
 /// First and following mid-speech decodes, and when to stop trying.
-const PROBE_FIRST_MS: u64 = 900;
-const PROBE_EVERY_MS: u64 = 500;
+const PROBE_FIRST_MS: u64 = 700;
+const PROBE_EVERY_MS: u64 = 600;
 const PROBE_UNTIL_SECS: usize = 7;
 const FRAME: usize = 320; // 20 ms at 16 kHz
 
@@ -132,8 +132,7 @@ fn quiet_after(samples: &[f32], covered: usize) -> bool {
 
 impl Early {
     /// Starts decoding pauses of the recording behind `tap`. `on_text` gets the words so far.
-    /// `opens` may start opening what the sentence begins with; mid-speech decoding goes on
-    /// only while it answers `Wait`.
+    /// Stop calling `opens` once the first target is settled. Keep showing partial text.
     pub fn start<F>(
         engine: Box<dyn TranscriptionEngine>,
         tap: AudioTap,
@@ -159,18 +158,14 @@ impl Early {
                 }
                 let now = voice.now_ms.load(Ordering::Relaxed);
                 let spoken = now.saturating_sub(voice.first_voice_ms.load(Ordering::Relaxed));
-                if let Some(check) = opens.as_ref().filter(|_| {
-                    voice.quiet_ms() < PAUSE_MS
+                if voice.quiet_ms() < PAUSE_MS
                         && spoken >= PROBE_FIRST_MS
                         && now.saturating_sub(probed_ms) >= PROBE_EVERY_MS
-                        && engine.is_loaded()
-                }) {
+                        && spoken < PROBE_UNTIL_SECS as u64 * 1000
+                    && engine.is_loaded()
+                {
                     // Ends mid-word, so this text is only looked at and never kept.
                     let part = tap.since(0);
-                    if part.len() > PROBE_UNTIL_SECS * me.rate as usize {
-                        opens = None;
-                        continue;
-                    }
                     let _busy = me.text.lock().await;
                     if me.closed.load(Ordering::SeqCst) {
                         break;
@@ -181,13 +176,14 @@ impl Early {
                     if me.closed.load(Ordering::SeqCst) {
                         break;
                     }
-                    let go_on = check(&out.text) == EarlyOpen::Wait;
+                    // Partial text keeps updating even after we have opened the app,
+                    // and in draft mode where launching is disabled entirely.
+                    if opens.as_ref().is_some_and(|check| check(&out.text) != EarlyOpen::Wait) {
+                        opens = None;
+                    }
                     if !out.text.trim().is_empty() {
                         me.show(&out.text);
                         on_text(out.text);
-                    }
-                    if !go_on {
-                        opens = None;
                     }
                     continue;
                 }

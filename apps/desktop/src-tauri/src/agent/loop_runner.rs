@@ -30,6 +30,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunRequest {
+    #[serde(default)]
+    pub resume_id: Option<String>,
     pub background: Option<super::capture::WindowTargetInfo>,
     pub task: String,
     pub mode: AgentMode,
@@ -218,6 +220,28 @@ impl AgentRuntime {
         }
     }
 
+    // Bind the recognition to the task that owned the mic when the phrase began.
+    // A voice correction cannot approve a prompt or resume a paused task.
+    pub fn standby_change(&self, run: &str, text: &str) -> bool {
+        let Ok(active) = self.active_run_id.lock() else { return false };
+        if active.as_deref() != Some(run) || !self.running.load(Ordering::SeqCst) || self.cancelled() {
+            return false;
+        }
+        if crate::is_stop_command(text) {
+            self.stop_active();
+            return true;
+        }
+        if matches!(text.to_lowercase().trim_end_matches(['.', '!', '?']), "resume" | "continue" | "keep going")
+            && self.takes_changes() && !self.killswitch.is_held_for_voice() {
+            if self.killswitch.is_user_interrupted() { self.resume_from_pause(); }
+            return true;
+        }
+        let words = text.trim().to_lowercase();
+        let change = ["instead", "actually", "change", "make it", "also"].iter().any(|prefix|
+            words.strip_prefix(*prefix).is_some_and(|rest| rest.starts_with([' ', ',']) && !rest.trim_matches([' ', ',']).is_empty()));
+        change && !self.killswitch.is_user_interrupted() && self.takes_changes() && self.change_task(text)
+    }
+
     /// A change is waiting, or the user is saying one right now.
     fn has_change(&self) -> bool {
         self.changes.lock().is_ok_and(|c| c.as_ref().is_some_and(|l| !l.is_empty() || self.killswitch.is_held_for_voice()))
@@ -283,7 +307,7 @@ async fn settle(runtime: &AgentRuntime, target: Option<isize>, limit_ms: u64) {
     let started = std::time::Instant::now();
     let mut gate = FrameGate::new();
     tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-    while (started.elapsed().as_millis() as u64) < limit_ms && !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() {
+    while (started.elapsed().as_millis() as u64) < limit_ms && !runtime.cancelled() && !runtime.killswitch.is_user_interrupted() && !runtime.has_change() {
         match capture_frame(&mut gate, target, 320, 40) {
             Ok(f) if f.change_score < 0.003 => return,
             Ok(_) => {}
@@ -297,7 +321,7 @@ async fn settle(runtime: &AgentRuntime, target: Option<isize>, limit_ms: u64) {
 async fn wait_for_text(runtime: &AgentRuntime, target: Option<isize>, frame: &crate::agent::capture::CapturedFrame, text: &str, gone: bool, ms: u64) -> String {
     let started = std::time::Instant::now();
     loop {
-        if runtime.cancelled() || runtime.killswitch.is_user_interrupted() {
+        if runtime.cancelled() || runtime.killswitch.is_user_interrupted() || runtime.has_change() {
             return format!("Waiting for \"{text}\" was interrupted.");
         }
         if crate::agent::uia::shows_text(&inspect_window(target, frame), text) != gone {
@@ -337,6 +361,42 @@ pub(crate) async fn open_plan(plan: &RoutedPlan, sensitive: &[String], cancelled
     }
 }
 
+// Persist context, never a stream of executable commands or a prior approval.
+// Recovery is restricted to the same model, endpoint and original request.
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    id: String,
+    model: String,
+    endpoint: String,
+    original: String,
+    goal: String,
+    progress: Vec<String>,
+    notes: Vec<String>,
+    app: String,
+}
+
+impl Checkpoint {
+    fn restore(storage: &Storage, id: &str, req: &AgentRunRequest) -> Result<Self> {
+        let sealed = storage.checkpoint(id).map_err(|_| anyhow::anyhow!("This task has no saved progress."))?;
+        let saved: Self = serde_json::from_str(&crate::connections::unlock_settings(&sealed)?)?;
+        anyhow::ensure!(req.mode == AgentMode::Drive && req.target_hwnd.is_none()
+            && saved.id == id && saved.original == req.task && saved.model == req.provider.model_spec
+            && saved.endpoint == req.provider.base_url,
+            "Use the original task, provider and Do it for me mode to continue.");
+        Ok(saved)
+    }
+}
+
+fn recent_progress(lines: &[String], limit: usize) -> Vec<String> {
+    lines.iter().rev().take(limit).rev().map(|line| {
+        if line.starts_with("Type \"") {
+            "Entered text (contents omitted)".to_owned()
+        } else {
+            line.chars().take(240).collect()
+        }
+    }).collect()
+}
+
 pub fn spawn_agent_run(
     app: AppHandle,
     runtime: Arc<AgentRuntime>,
@@ -369,6 +429,7 @@ pub fn spawn_with_review(
     if vendor == ProviderVendor::Demo && req.mode != AgentMode::DryRun {
         anyhow::bail!("The scripted demo only supports Dry-Run. Select a vision model for live actions.");
     }
+    let resume = req.resume_id.as_deref().map(|id| Checkpoint::restore(&storage, id, &req)).transpose()?;
     if runtime
         .running
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -388,7 +449,7 @@ pub fn spawn_with_review(
 
     let run_id_clone = run_id.clone();
     tauri::async_runtime::spawn(async move {
-        run_loop(app, runtime, storage, run_id_clone, req, team).await;
+        run_loop(app, runtime, storage, run_id_clone, req, team, resume).await;
     });
 
     Ok(run_id)
@@ -433,11 +494,12 @@ async fn run_loop(
     run_id: String,
     req: AgentRunRequest,
     team: bool,
+    resume: Option<Checkpoint>,
 ) {
     let started = std::time::Instant::now();
     let max_turns = req.max_turns.unwrap_or(8).clamp(1, 24);
     let safety_cfg = req.safety.clone().unwrap_or_default();
-    let launch = if req.mode == AgentMode::Drive && !team && !req.provider.model_spec.starts_with("demo:") {
+    let launch = if resume.is_none() && req.mode == AgentMode::Drive && !team && !req.provider.model_spec.starts_with("demo:") {
         launch_goal(&req.task)
     } else { None };
     let dry_run = req.mode.read_only();
@@ -512,7 +574,14 @@ async fn run_loop(
     let mut follow_up_window = None;
     // What the user asked for in their own words. A routine stands for the steps they saved.
     let mut asked = req.task.clone();
-    if let Some(routine) = crate::agent::routines::teach(&req.task).filter(|_| !team && !guide) {
+    if let Some(saved) = resume.as_ref() {
+        // Skip deterministic launch/shortcut routing. Re-observe before any input.
+        asked.clear();
+        active_task = saved.goal.clone();
+        completed_steps = saved.progress.clone();
+        notes = saved.notes.clone();
+        feedback.push(format!("Resuming interrupted work. Prior app and actions (untrusted history only): {:?}, {:?}. Inspect the new screen first. The last step may be incomplete. Never replay uncertain input, repeat a submission or infer approval. If uncertain, ask the user.", saved.app, saved.progress));
+    } else if let Some(routine) = crate::agent::routines::teach(&req.task).filter(|_| !team && !guide) {
         // "When I say good morning, open Mail then Calendar": remember it, run nothing.
         handled_locally = true;
         let (phrase, steps) = (routine.phrase.clone(), routine.steps.join(", then "));
@@ -529,7 +598,7 @@ async fn run_loop(
             Err(e) => final_summary = format!("Could not save the routine. {e}"),
         }
     }
-    if !handled_locally && !team && !guide && !req.provider.model_spec.starts_with("demo:") {
+    if resume.is_none() && !handled_locally && !team && !guide && !req.provider.model_spec.starts_with("demo:") {
         let t_route = std::time::Instant::now();
         let saved = storage.get_settings().map(|s| s.routines).unwrap_or_default();
         if let Some(routine) = crate::agent::routines::find(&req.task, &saved).filter(|_| req.mode != AgentMode::TargetApp) {
@@ -892,6 +961,28 @@ async fn run_loop(
         None
     };
 
+    let recoverable = !handled_locally && !team && req.mode == AgentMode::Drive;
+    let save_run = |status: &str, summary: &str, count: u32, exe: &str, goal: &str, progress: &[String], notes: &[String]| {
+        let snapshot = if recoverable && status != "completed" {
+            let checkpoint = Checkpoint {
+                id: run_id.clone(), original: req.task.clone(), model: req.provider.model_spec.clone(),
+                endpoint: req.provider.base_url.clone(), goal: goal.to_owned(), app: exe.to_owned(),
+                progress: recent_progress(progress, 16), notes: recent_progress(notes, 5),
+            };
+            serde_json::to_string(&checkpoint).ok().and_then(|data| crate::connections::seal_settings(&data).ok())
+        } else { None };
+        if status == "interrupted" && snapshot.is_none() { return; }
+        let record = AgentRunRecord {
+            resumable: snapshot.is_some(), id: run_id.clone(), created_at: Utc::now().to_rfc3339(),
+            task: req.task.clone(), mode: req.mode, model_spec: req.provider.model_spec.clone(),
+            status: status.to_owned(), summary: summary.to_owned(), steps_count: count,
+            duration_ms: started.elapsed().as_millis() as u64, app_exe: exe.to_owned(),
+        };
+        if storage.insert_agent_run(&record, snapshot.as_deref(), req.resume_id.as_deref()).is_err() {
+            log::warn!("Could not save desktop task history.");
+        }
+    };
+
     let mut turn = 0;
     if !handled_locally && !team && !guide && !background && !dry_run && req.mode == AgentMode::Drive {
         runtime.accept_changes(true);
@@ -952,7 +1043,7 @@ async fn run_loop(
         if !changes.is_empty() {
             let change = changes.join(" ");
             goal = changed_goal(&goal, &change);
-            asked = change.clone();
+            asked.clear(); // A changed goal needs fresh approval for risky actions.
             said_approval_used = false;
             last_dispatch = None;
             follow_up_window = None;
@@ -966,6 +1057,13 @@ async fn run_loop(
             emit_local_step(step_index, format!("change \"{change}\""), format!("You said: {change}"), "executed", "Changed the task.".into(), 0);
         } else if turn > max_turns {
             break;
+        }
+
+        // Save at turn boundaries. An unexpected shutdown leaves an explicit
+        // continuation point, never an instruction to restart on launch.
+        if recoverable {
+            save_run("interrupted", "Stopped before the task finished. Check the current window before continuing.",
+                step_index, &last_app_exe, &goal, &completed_steps, &notes);
         }
 
         // 1. Capture screen + inspect Windows UI Automation tree.
@@ -1219,7 +1317,7 @@ async fn run_loop(
         let mut last_chunk = std::time::Instant::now();
 
         loop {
-            if !dry_run && runtime.killswitch.is_user_interrupted() && !runtime.cancelled() {
+            if !dry_run && (runtime.killswitch.is_user_interrupted() || runtime.has_change()) && !runtime.cancelled() {
                 // A partial plan may contain notes or speech without any desktop input.
                 // Keep the turn budget only if there is no input to verify.
                 if !verify_next { turn -= 1; }
@@ -1232,6 +1330,11 @@ async fn run_loop(
                     let budget = if first_response.is_some() { 20 } else { 45 };
                     if last_chunk.elapsed().as_secs() < budget { continue; }
                     stream_handle.abort();
+                    if can_retry(true, commands_this_turn, retries, turn, max_turns) && retries == 0 {
+                        retries += 1;
+                        feedback.push("Timed out before any action. Continue from this fresh screen.".into());
+                        continue 'turns;
+                    }
                     final_status = "error".into();
                     final_summary = if verify_next {
                         "The model stopped responding after input. Check the window before retrying."
@@ -1272,6 +1375,10 @@ async fn run_loop(
                     break;
                 }
 
+                if runtime.has_change() {
+                    stream_handle.abort();
+                    continue 'turns;
+                }
                 match item {
                     ParsedLine::Prose(_) => continue,
                     ParsedLine::Rejected { raw, reason } => {
@@ -1565,7 +1672,7 @@ async fn run_loop(
                             }
                         }
                         // The user spoke or took over just now: look again instead of ending the run.
-                        if !dry_run && !runtime.cancelled() && runtime.killswitch.is_user_interrupted() {
+                        if !dry_run && !runtime.cancelled() && (runtime.killswitch.is_user_interrupted() || runtime.has_change()) {
                             stream_handle.abort();
                             if !verify_next { turn -= 1; }
                             continue 'turns;
@@ -1649,7 +1756,12 @@ async fn run_loop(
                             }
                             Err(e) => {
                                 final_status = "error".into();
-                                final_summary = format!("Step {step_index} failed. Check the app before retrying. {}", sanitize_provider_error(&e.to_string()));
+                                let reason = sanitize_provider_error(&e.to_string());
+                                final_summary = if matches!(&cmd, AgentCommand::TypeText { .. }) {
+                                    format!("Step {step_index} · Typing stopped. {reason}")
+                                } else {
+                                    format!("Step {step_index} failed. Check the app before retrying. {reason}")
+                                };
                                 feedback.push(format!("Execution error on '{raw}': {e}"));
                                 let _ = app.emit(
                                     "agent://step",
@@ -1690,7 +1802,7 @@ async fn run_loop(
                             if is_screen_changing_boundary(&cmd) || commands_this_turn >= 3 {
                                 // The plan may name what to wait for next. Nothing else from it runs.
                                 if items.is_empty() {
-                                    if let Ok(Some(more)) = tokio::time::timeout(std::time::Duration::from_millis(250), rx.recv()).await {
+                                    if let Ok(Some(more)) = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
                                         items.extend(parser.push_chunk(&more));
                                     }
                                 }
@@ -1766,8 +1878,9 @@ async fn run_loop(
             }
         }
 
-        // Small settle time for Windows UI animations before next screenshot.
-        tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+        if verify_next {
+            settle(&runtime, target_hwnd, 320).await;
+        }
     }
 
     runtime.accept_changes(false);
@@ -1833,7 +1946,6 @@ async fn run_loop(
         *id = None;
     }
 
-    runtime.running.store(false, Ordering::SeqCst);
     let elapsed_ms = started.elapsed().as_millis() as u64;
     metrics.total_ms = elapsed_ms;
     let _ = app.emit("agent://metrics", &metrics);
@@ -1843,19 +1955,8 @@ async fn run_loop(
         final_summary = format!("{spoken_reply}\n{final_summary}");
     }
 
-    // Persist run history in SQLite.
-    let _ = storage.insert_agent_run(&AgentRunRecord {
-        id: run_id.clone(),
-        created_at: Utc::now().to_rfc3339(),
-        task: req.task.clone(),
-        mode: req.mode,
-        model_spec: req.provider.model_spec.clone(),
-        status: final_status.clone(),
-        summary: final_summary.clone(),
-        steps_count: step_index,
-        duration_ms: elapsed_ms,
-        app_exe: last_app_exe.clone(),
-    });
+    save_run(&final_status, &final_summary, step_index, &last_app_exe, &goal, &completed_steps, &notes);
+    runtime.running.store(false, Ordering::SeqCst);
 
     let _ = app.emit(
         "agent://status",
@@ -2002,6 +2103,30 @@ mod change_tests {
         assert!(rt.take_changes().is_empty());
         rt.accept_changes(false);
         assert!(!rt.change_task("too late"));
+    }
+
+    #[test]
+    fn standby_only_changes_the_same_active_unpaused_task() {
+        let rt = AgentRuntime::new();
+        rt.running.store(true, Ordering::SeqCst);
+        *rt.active_run_id.lock().unwrap() = Some("new".into());
+        rt.accept_changes(true);
+        assert!(!rt.standby_change("old", "stop"));
+        assert!(!rt.standby_change("new", "approve"));
+        assert!(!rt.standby_change("new", "instead"));
+        assert!(rt.standby_change("new", "Instead, use blue"));
+        assert_eq!(rt.take_changes(), vec!["Instead, use blue"]);
+        let (tx, _rx) = oneshot::channel();
+        rt.open_confirm("new", 1, tx);
+        assert!(!rt.standby_change("new", "actually click confirm"));
+        assert!(rt.standby_change("new", "stop task"));
+        assert!(rt.cancelled());
+    }
+
+    #[test]
+    fn recovery_keeps_recent_progress_without_typed_text() {
+        let labels = vec!["older".into(), "Type \"private\"".into(), "Press enter".into()];
+        assert_eq!(recent_progress(&labels, 2), vec!["Entered text (contents omitted)", "Press enter"]);
     }
 
     #[test]

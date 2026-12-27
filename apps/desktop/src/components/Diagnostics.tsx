@@ -26,13 +26,14 @@ interface Props{
   models:ModelDescriptor[]
   stats:Stats
   lastMetrics?:PerformanceMetrics|null
+  onMicTest?:(active:boolean)=>void
   busy:boolean
   update:(s:AppSettings)=>void
   refresh:(models:ModelDescriptor[])=>void
   go:(page:"models"|"voice"|"console")=>void
 }
 
-export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refresh,go}:Props){
+export function Diagnostics({onMicTest,settings,models,stats,lastMetrics,busy,update,refresh,go}:Props){
   const [results,set]=useState<Results>({})
   const [job,run]=useState<Check|null>(null)
   const [level,meter]=useState(0)
@@ -50,6 +51,7 @@ export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refre
   async function test(key:Check,work:()=>Promise<Result>){
     if(locked)return
     say("");show("");run(key)
+    if(key==="mic")onMicTest?.(true)
     try{
       if(!isTauriRuntime())throw new Error("Open the installed Windows app.")
       const result=await work()
@@ -62,7 +64,7 @@ export function Diagnostics({settings,models,stats,lastMetrics,busy,update,refre
         screen:"Check screen access and try again."
       })[key]
       if(mounted.current)set(old=>({...old,[key]:{ok:false,detail}}))
-    }finally{if(mounted.current)run(null)}
+    }finally{if(key==="mic")onMicTest?.(false);if(mounted.current)run(null)}
   }
   async function microphone(){
     let peak=0

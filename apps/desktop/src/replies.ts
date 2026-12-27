@@ -77,6 +77,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     line.voice=voice
     line.lang=voice.lang
     line.onerror=e=>{
+      setTalking(false)
       if(e.error!=="canceled"&&e.error!=="interrupted")setError("Couldn’t play this reply. Check your Windows voice and audio output.")
     }
     line.onend=()=>setTalking(false)
@@ -93,7 +94,7 @@ export function useReplies(status:AgentStatusEvent|null, busy:boolean, voiceTask
     last.current=id
     if(enabled)play()
   },[id,completed,enabled,available,busy,message])
-  return {enabled,available,talking,play,error,busy,toggle:(value:boolean)=>{
+  return {enabled,available,talking,play,stop,error,busy,toggle:(value:boolean)=>{
     if(!value)stop()
     setPreference(value?"yes":"no")
     localStorage.setItem("os.localReplies",value?"yes":"no")

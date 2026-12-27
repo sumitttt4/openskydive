@@ -15,6 +15,7 @@
       {
         "label": "main",
         "title": "OpenSkydive",
+        "additionalBrowserArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
         "url": "index.html",
         "width": 1080,
         "height": 720,
@@ -28,6 +29,7 @@
       {
         "label": "capsule",
         "title": "OpenSkydive Bar",
+        "additionalBrowserArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
         "url": "index.html?view=capsule",
         "width": 320,
         "height": 64,
@@ -44,6 +46,7 @@
       {
         "label": "stage",
         "title": "OpenSkydive Stage",
+        "additionalBrowserArgs": "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
         "url": "index.html?view=stage",
         "width": 1920,
         "height": 1080,

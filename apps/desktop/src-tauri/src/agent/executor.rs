@@ -194,6 +194,27 @@ pub fn physical_to_sendinput_abs(
     (nx, ny)
 }
 
+/// Windows Search and browser controls sometimes have no keyboard focus
+/// immediately after opening. Wait only for the initial field, never switch
+/// fields or replay text. The foreground and cancellation guards stay live.
+#[cfg(any(target_os = "windows", test))]
+fn initial_focus<T>(
+    allowed: &dyn Fn() -> bool,
+    mut read: impl FnMut() -> Option<T>,
+    mut pause: impl FnMut(),
+) -> Result<T> {
+    for attempt in 0..=6 {
+        anyhow::ensure!(allowed(), "Typing stopped before input. Check the active window.");
+        if let Some(field) = read() {
+            return Ok(field);
+        }
+        if attempt < 6 {
+            pause();
+        }
+    }
+    Err(anyhow!("No text field has focus. Click the intended field and try again. Nothing was typed."))
+}
+
 #[cfg(target_os = "windows")]
 mod win_input {
     use super::*;
@@ -426,14 +447,21 @@ mod win_input {
             fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } }
         }
         let _com=ComScope(unsafe { CoInitializeEx(None,COINIT_MULTITHREADED) }.is_ok());
-        let initial = focus();
+        let initial = initial_focus(allowed, focus, || std::thread::sleep(Duration::from_millis(25)))?;
         let uia:IUIAutomation=unsafe { CoCreateInstance(&CUIAutomation,None,CLSCTX_INPROC_SERVER) }?;
-        let original=unsafe { uia.GetFocusedElement() }?;
-        let same_field=|| -> windows::core::Result<bool> {
-            unsafe {
-                let current=uia.GetFocusedElement()?;
-                Ok(!current.CurrentIsPassword()?.as_bool() && uia.CompareElements(&original,&current)?.as_bool())
-            }
+        let original = unsafe { uia.GetFocusedElement() }
+            .map_err(|_| anyhow!("Windows could not identify the focused field. Nothing was typed."))?;
+        let check_field = || -> Result<()> {
+            let current = unsafe { uia.GetFocusedElement() }
+                .map_err(|_| anyhow!("Windows lost track of the focused field."))?;
+            let password = unsafe { current.CurrentIsPassword() }
+                .map_err(|_| anyhow!("Windows could not verify the field type."))?;
+            anyhow::ensure!(!password.as_bool(), "Password fields are protected.");
+            let same = unsafe { uia.CompareElements(&original, &current) }
+                .map_err(|_| anyhow!("Windows could not verify the original field."))?;
+            anyhow::ensure!(same.as_bool() && focus() == Some(initial), "The focused field changed.");
+            anyhow::ensure!(allowed(), "Input stopped or the active window changed.");
+            Ok(())
         };
         // Characters go out in small batches. The focus and field checks run before
         // every batch instead of every character: those are cross-process UI Automation
@@ -442,8 +470,11 @@ mod win_input {
         let chars: Vec<char> = text.chars().collect();
         let mut sent = 0usize;
         while sent < chars.len() {
-            if initial.is_none() || !same_field().unwrap_or(false) || !allowed() || focus()!=initial {
-                return Err(anyhow!("Typing interrupted after {sent} characters sent. Review before continuing."));
+            if let Err(reason) = check_field() {
+                if sent == 0 {
+                    return Err(anyhow!("{reason} Nothing was typed. Check the intended field."));
+                }
+                return Err(anyhow!("{reason} {sent} characters sent. Review the text before continuing."));
             }
             let ch = chars[sent];
             if ch == '\n' && shift_enter && sent + 1 < chars.len() {
@@ -610,6 +641,21 @@ mod win_input {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focus_wait_is_bounded_and_never_follows_an_interruption() {
+        use std::cell::Cell;
+        let waits = Cell::new(0);
+        let pause = || waits.set(waits.get() + 1);
+        assert_eq!(initial_focus(&|| true, || Some(1), pause).unwrap(), 1);
+        assert_eq!(waits.get(), 0);
+        assert_eq!(initial_focus(&|| true, || (waits.get() == 2).then_some(7), pause).unwrap(), 7);
+        assert!(initial_focus(&|| waits.get() == 2, || None::<i32>, pause).is_err());
+        assert_eq!(waits.get(), 3);
+        waits.set(0);
+        assert!(initial_focus(&|| true, || None::<i32>, pause).is_err());
+        assert_eq!(waits.get(), 6);
+    }
+
     #[test]
     fn chat_apps_get_shift_enter_newlines() {
         use super::sends_on_enter;

@@ -1,3 +1,4 @@
+import {ActionSteps,updateSteps} from "./ActionSteps"
 import {Standby} from "./Standby"
 import {WakeName} from "./WakeName";
 import {wakeName} from "../wakeName";
@@ -21,7 +22,7 @@ import {
   AppWindow,
   Camera,
   Check,
-  CheckCircle2,
+  AudioLines,
   Cpu,
   History,
   Mic,
@@ -35,7 +36,7 @@ import {
   Sun,
   Moon,
   Trash2,
-  XCircle,
+
   Keyboard, Hand, Eye, X,
 } from "./icons";
 
@@ -68,6 +69,7 @@ import "./pickers.css";
 import "./workspace.css";
 import "./desktopShell.css";
 import "./brand.css";
+import "./mission.css";
 
 interface Props {
   settings: AppSettings;
@@ -162,6 +164,9 @@ export function SkydiveDashboard({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [heard,setHeard]=useState<{engine:string;ms:number}|null>(null);
   const [speech,setSpeech]=useState<DictationStatusPayload["phase"]|"live">("idle");
+  const [partial,setPartial]=useState("");
+  const [speechHint,setSpeechHint]=useState("");
+  const [openingMic,setOpeningMic]=useState(false);
   const liveActive=speech==="live";
   const listening=speech==="listening";
   const transcribing=speech==="transcribing";
@@ -182,6 +187,14 @@ export function SkydiveDashboard({
     const subscribe=(fn:()=>void)=>{if(closed)fn();else off.push(fn)};
     const unavailable=()=>{if(!closed)setErrorBanner("Voice controls disconnected. Restart OpenSkydive.")};
     listenEvent<DictationStatusPayload>("dictation://status",ev=>{
+      if(closed)return;
+      setOpeningMic(false);
+      if(ev.phase==="listening"){
+        setErrorBanner(null);
+        setHeard(null);
+      }
+      setSpeechHint(ev.message??"");
+      setPartial(ev.phase==="listening"||ev.phase==="transcribing"?ev.partialText?.trim()??"":"");
       setSpeech(ev.phase==="listening"&&ev.partialText?.startsWith("Live ·")?"live":ev.phase);
       if(ev.phase==="error")setErrorBanner(ev.message || "Check microphone access and your speech model.");
     }).then(subscribe).catch(unavailable);
@@ -193,7 +206,11 @@ export function SkydiveDashboard({
     }).then(subscribe).catch(unavailable);
     return ()=>{closed=true;off.forEach(fn=>fn())};
   },[]);
+  async function cancelVoice(){
+    try{await api.cancelVoice()}catch(e){setErrorBanner(String(e))}
+  }
   async function recordDraft(){
+    if(openingMic)return;
     setHeard(null);
     setErrorBanner(null);
     try {
@@ -201,8 +218,10 @@ export function SkydiveDashboard({
       if(listening){await api.stopManualRecording();return}
       if(!ready){setTab("voice");return}
       if(!isTauriRuntime())throw new Error("Open the Windows app to use the microphone.");
+      setOpeningMic(true);
       await api.startManualRecording();
     }catch(e){setErrorBanner(String(e))}
+    finally{setOpeningMic(false)}
   }
   const [downloadIssue, setDownloadIssue] = useState<{id:string;reason:string}|null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -294,13 +313,14 @@ export function SkydiveDashboard({
 
     listenEvent<AgentStatusEvent>("agent://status", (ev) => {
       setStatus(ev);
+      setSteps(prev=>prev.length && prev[0].runId!==ev.runId ? [] : prev);
       if (["completed", "killed", "error"].includes(ev.phase)) {
         refreshRuns();
       }
     }).then((fn) => { if (disposed) fn(); else unStatus = fn; }).catch(()=>setErrorBanner("Task status disconnected. Restart the app."));
 
     listenEvent<AgentStepEvent>("agent://step", (ev) => {
-      setSteps((prev) => prev[0]?.runId === ev.runId ? [...prev, ev] : [ev]);
+      setSteps((prev) => updateSteps(prev,ev));
     }).then((fn) => { if (disposed) fn(); else unStep = fn; }).catch(()=>setErrorBanner("Step updates disconnected. Restart the app."));
 
     return () => {
@@ -322,7 +342,16 @@ export function SkydiveDashboard({
   const generation=useRef(0);
   const supportsTeam=/^(opencode|claude-cli):/.test(settings.agent.modelSpec);
   const [standby,setStandby]=useState(false);
-  const replies=useReplies(status,(standby&&!settings.wakeWord)||liveActive||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
+  const [standbyPartial,setStandbyPartial]=useState("");
+  const [savingWake,setSavingWake]=useState(false);
+  const [testingMic,setTestingMic]=useState(false);
+  async function saveWake(wakeWord:boolean){
+    setSavingWake(true);
+    try{onSettingsChanged(await api.updateSettings({...settings,wakeWord}))}
+    catch(err){setErrorBanner(String(err))}
+    finally{setSavingWake(false)}
+  }
+  const replies=useReplies(status,(standby&&!settings.wakeWord)||liveActive||openingMic||listening||transcribing||starting,voiceDraft && status?.task===taskInput)
   const [background,setBackground]=useState(false)
   useEffect(()=>setBackground(false),[settings.agent.mode,targetHwnd])
   const guide = settings.agent.mode === "guide";
@@ -364,7 +393,7 @@ export function SkydiveDashboard({
   const handleRunTask = async (approved=false) => {
     if(teamMode && (!approved || !selectedWindow || settings.agent.mode!=="target_app" ||
         !plan.length || plan.some(step=>!step.trim()) || planning || listening || transcribing))return;
-    if(!currentTask||liveActive||listening||transcribing)return;
+    if(!currentTask||liveActive||openingMic||listening||transcribing)return;
     if(localReminder){
       const r=parseReminder(currentTask,Date.now())
       if(!assistant.ready||assistant.problem||!r||assistant.book.reminders.length>=50){
@@ -419,6 +448,34 @@ export function SkydiveDashboard({
     } finally { setStarting(false); }
   };
 
+  // Only a deliberate continuation may load private history. The native runner
+  // rechecks task, model and endpoint and always starts with a new observation.
+  const lastRun=status?runs.find(run=>run.id===status.runId):runs[0];
+  const resumeBusy=starting||isRunning||liveActive||openingMic||listening||transcribing||planning;
+  async function continueRun(run?:AgentRunRecord){
+    if(resumeBusy)return;
+    if(!run?.resumable){
+      setErrorBanner("No interrupted task to continue. Check Run History.");return;
+    }
+    const agent=settings.agent;
+    if(agent.mode!=="drive"||run.mode!=="drive"||agent.modelSpec!==run.modelSpec){
+      setErrorBanner("Choose Do it for me and the original provider to continue.");return;
+    }
+    setStarting(true);setErrorBanner(null);
+    try{
+      const id=await api.agentStartRun({
+        resumeId:run.id,task:run.task,mode:"drive",targetHwnd:null,
+        provider:{modelSpec:agent.modelSpec,apiKey:agent.apiKey,baseUrl:agent.baseUrl},
+        maxTurns:agent.maxTurns,safety:{confirmThreshold:agent.confirmThreshold,sensitiveApps:agent.sensitiveApps}
+      });
+      setSteps(old=>old.filter(step=>step.runId===id));
+      setTeam(false);setFollowUp("");share(false);setAttach(false);setIncludeNote(false);setIncludeContext(false);
+      if(draftRef.current!==run.task)receiveVoice(run.task);
+      setRevisit(false);setTab("console");
+    }catch(err){setErrorBanner(String(err))}
+    finally{setStarting(false)}
+  }
+
   // "Hey Skydive" kept on runs what you said; approvals still apply.
   // State, not a ref, so it always changes together with the task text it is compared to.
   const [spoken,setSpoken]=useState("");
@@ -427,7 +484,9 @@ export function SkydiveDashboard({
     if(!spoken)return;
     // Edited since: leave it for the user to run.
     if(currentTask!==spoken){setSpoken("");return}
-    if(isRunning||starting||standby||listening||transcribing)return;
+    if((voiceDraft&&!settings.wakeWord)||isRunning||starting||liveActive||openingMic||listening||transcribing){
+      setSpoken("");return
+    }
     setSpoken("");
     void handleRunTask();
   });
@@ -576,9 +635,23 @@ export function SkydiveDashboard({
         </div>
 
         <div className="mt-auto space-y-3">
-                <Standby keepOn={settings.wakeWord} device={settings.inputDevice} onActive={setStandby} available={!setup&&tab!=="diagnostics"&&tab!=="voice"&&!!ready&&!settings.byok.enabled&&!isRunning&&!starting&&!liveActive&&!listening&&!transcribing&&!planning&&!replies.talking}
-          followUp={voiceDraft&&status?.task===taskInput&&(status?.phase==="completed"||status?.phase==="error")?status.runId:""}
+          {ready&&!settings.byok.enabled&&!setup&&tab==="console"&&
+            <label className="wakeSwitch">
+              <span>Keep listening<small>“Hey {calledName}” works in other apps and the tray</small></span>
+              <input className="setSwitch" type="checkbox" checked={settings.wakeWord} disabled={savingWake}
+                onChange={e=>void saveWake(e.target.checked)}/>
+            </label>}
+          {replies.talking&&<button className="osLink" onClick={replies.stop}>Stop reading</button>}
+          <Standby keepOn={settings.wakeWord} device={settings.inputDevice} onActive={setStandby}
+          activeRun={isRunning?status!.runId:""} drive={settings.agent.mode==="drive"&&!teamMode}
+          muted={replies.talking?"Reading reply":spoken||(!isRunning&&starting)||planning?"Preparing task":""}
+          name={calledName} onHalt={()=>void saveWake(false)} onPartial={setStandbyPartial}
+          available={(settings.wakeWord||(!setup&&tab!=="diagnostics"&&tab!=="voice"))&&!testingMic&&!testingModelId&&!!ready&&!settings.byok.enabled&&
+            (settings.wakeWord||(!isRunning&&!starting&&!planning&&!replies.talking))&&!liveActive&&!openingMic&&!listening&&!transcribing}
           draft={text=>{
+            if(settings.wakeWord&&/^(continue|resume|keep going|continue (the |my )?(last )?task|pick up where you left off)[.!?]*$/i.test(text.trim())){
+              void continueRun(lastRun);return;
+            }
             setRevisit(false);setTab("console");
             receiveVoice(text);
             if(settings.wakeWord)setSpoken(text.trim());
@@ -601,7 +674,7 @@ export function SkydiveDashboard({
         </div>
       <main ref={mainPane} data-page={tab} className="flex-1 min-w-0 overflow-y-auto p-6">
         {errorBanner && (
-          <div className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
+          <div role="alert" className="mb-4 rounded-xl border border-danger-line bg-danger-bg px-4 py-3 text-[13px] text-danger flex items-center justify-between">
             <span>{errorBanner}</span>
             <button
               type="button"
@@ -622,7 +695,7 @@ export function SkydiveDashboard({
               setFollowUp("");share(false);setIncludeNote(false);setIncludeContext(false);setAttach(false);
               setTaskInput(text);setRevisit(false);setTab("console")}}/>
         </div>
-        {tab==="diagnostics"&&<Diagnostics settings={settings} models={models} stats={sessionStats} lastMetrics={lastMetrics}
+        {tab==="diagnostics"&&<Diagnostics onMicTest={setTestingMic} settings={settings} models={models} stats={sessionStats} lastMetrics={lastMetrics}
           busy={isRunning||starting||listening||transcribing||!!downloadingId} update={onSettingsChanged} refresh={onModelsChanged} go={setTab}/>}
         {/* TAB 1: MISSION CONTROL */}
         {setup && tab !== "console" && <button className="osLink mb-5" onClick={()=>setTab("console")}>Back to setup</button>}
@@ -656,7 +729,7 @@ export function SkydiveDashboard({
                   Mission Control
                 </h1>
                 <p className="text-[13px] text-muted mt-0.5">
-                  {shortcutHelp}{settings.agent.voiceToAgent ? "" : " The shortcut pastes text."}
+                  {settings.triggerMode==="press_to_toggle"?"Tap":"Hold"} <kbd>{settings.shortcut}</kbd> {settings.agent.voiceToAgent ? scoped?"to draft a task":settings.agent.mode==="dry_run"?"to preview a task":"to run a task":"to dictate into the active app"}{settings.triggerMode==="press_to_toggle"?" · Tap again to finish.":" · Release to finish."}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -723,7 +796,7 @@ export function SkydiveDashboard({
               Background hint · stay here and get a written step without moving the pointer
             </label>}
             {!scoped && !demoMode && !/^(swooplet|acp):/.test(settings.agent.modelSpec) &&
-              <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full monitor. Close private windows or choose Control one window to share one window.</p>}
+              <p className="scopeNote"><Shield size={15} aria-hidden="true"/>Your provider can see the full screen. Close private windows or choose Control one window.</p>}
             {!scoped && /^(swooplet|acp):/.test(settings.agent.modelSpec) &&
               <p className="scopeNote"><Shield size={15}/>OpenSkydive captures the screen. {settings.agent.modelSpec.startsWith("swooplet:")?"The local planner receives your command and control labels.":"Your agent receives task text and visible control labels and may use cloud services."}</p>}
             {/* Command Bar */}
@@ -743,7 +816,22 @@ export function SkydiveDashboard({
                 void handleRunTask();
               }}
               className="taskComposer rounded-2xl border border-line bg-surface p-3 shadow-sm space-y-3"
+              data-recording={listening||transcribing}
             >
+              <div className="voiceStrip">
+                <span role="status"><AudioLines size={17}/>
+                  {liveActive?"Live mic on":openingMic?"Starting microphone…":listening?
+                    speechHint==="Review"?"Recording a draft":speechHint==="Change"?"Changing task":"Recording":
+                    transcribing?speechHint||"Transcribing…":standby?replies.talking?"Reading reply":isRunning?"Listening during task":"Standby mic on":!ready?"Set up speech":
+                    voiceDraft&&!isRunning?"Voice draft":"Speak to draft a task"}
+                </span>
+                <button type="button" disabled={openingMic||listening||transcribing||liveActive} onClick={()=>setTab("voice")}
+                  title="Voice & Hotkey">
+                  {heard && !listening && !transcribing && !liveActive ? `${engineName(heard.engine)} · ${(heard.ms/1000).toFixed(1)} s` :
+                    settings.byok.enabled?"Speech provider receives audio":ready&&localSpeech?`${engineName(localSpeech.id)} · On device`:"Voice settings"}
+                  <ChevronDown size={13}/>
+                </button>
+              </div>
               {previousDraft && <div role="status" className="flex flex-wrap items-center gap-3 text-sm">
                 <span>New voice task</span>
                 <button type="button" className="osLink" onClick={()=>setTaskInput(previousDraft)}>Restore previous draft</button>
@@ -756,25 +844,27 @@ export function SkydiveDashboard({
                 <button type="button" className="underline ml-2" onClick={()=>setFollowUp("")}>Remove</button>
               </div>}
               <div className="taskLine">
-                {listening ? <ListeningMeter/> : <input
+                {listening ? <ListeningMeter/> : transcribing||openingMic ?
+                  <div className="speechWait"><i aria-hidden="true"/>{openingMic?"Connecting…":"Converting speech to text…"}</div> : <input
                   disabled={transcribing||starting||isRunning}
                   type="text"
                   aria-label="Task" value={taskInput}
                   onChange={(e) => setTaskInput(e.target.value)}
-                  placeholder={transcribing?"On it…":"Speak or type a task…"}
+                  placeholder="What would you like to do?"
                   className="flex-1 min-w-0 bg-transparent px-2 py-2 text-[14px] text-ink placeholder:text-faint focus:outline-none select-text"
                 />}
+                {listening && <button type="button" className="cancelClip" onClick={cancelVoice}>Cancel</button>}
                 <button
                   type="button"
                   onClick={recordDraft}
-                  disabled={liveActive || (!listening && !transcribing && (starting || isRunning))}
+                  disabled={openingMic || liveActive || (!listening && !transcribing && (starting || isRunning))}
                   aria-pressed={listening}
-                  title={transcribing?"Stop and forget what you said (Esc)":"Say a task"}
+                  title={transcribing?"Discard recording":listening?"Finish recording":"Speak and review the draft"}
                   className={!currentTask || listening || transcribing ? "voicePrimary" : "rounded-xl border border-line hover:bg-subtle text-muted"}
                 >
                   {listening||transcribing?<Square className="inline h-4 w-4 text-red-500"/>:<Mic className="inline h-4 w-4"/>} {listening?"Stop recording":transcribing?"Stop":ready?"Speak":"Set up mic"}
                 </button>
-                {currentTask && !listening && !transcribing && <button
+                {currentTask && !openingMic && !listening && !transcribing && <button
                   type="submit"
                   disabled={(!localReminder&&settings.agent.modelSpec.startsWith("demo:")&&scoped) || liveActive || listening || transcribing || starting || isRunning || !currentTask || (teamMode && (planning || !!plan.length))}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-semibold px-4 py-2.5 text-[13px] transition-colors"
@@ -784,8 +874,12 @@ export function SkydiveDashboard({
                 </button>}
               </div>
 
+              {standby&&settings.showCapsulePartials&&standbyPartial&&
+                <p className="draftPreview" dir="auto">{standbyPartial}</p>}
+              {(listening||transcribing)&&settings.showCapsulePartials&&partial&&
+                <p className="draftPreview" dir="auto">{partial}</p>}
               <div className="composerActions flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 px-1 text-[11px] text-muted">
-                {!taskInput && !isRunning && <div className="flex flex-wrap gap-1.5">
+                {!taskInput && !isRunning && !openingMic && !listening && !transcribing && !liveActive && <div className="quickTasks flex flex-wrap gap-1.5">
                   {[
                     ["Open Chrome", "Open Chrome"],
                     ["Open GitHub", "Open GitHub"],
@@ -803,11 +897,12 @@ export function SkydiveDashboard({
                   ))}
                 </div>}
                 <ModeMenu value={settings.agent.mode} demo={demoMode}
-                  disabled={isRunning||starting||liveActive||planning||listening||transcribing}
+                  disabled={isRunning||starting||liveActive||planning||openingMic||listening||transcribing}
                   onChange={mode=>void saveAgentSettings({mode})}/>
                 <button
                   type="button"
                   onClick={() => setTab("models")}
+                  disabled={openingMic||listening||transcribing||liveActive||starting||isRunning}
                   className="providerSwitch"
                 >
                   <AiLogo spec={settings.agent.modelSpec} size={15}/>{demoMode?"Offline demo":providerName(settings.agent.modelSpec)}
@@ -843,20 +938,20 @@ export function SkydiveDashboard({
               </div>}
             </form>
             <div className="taskHelp" role="status">
-              {settings.agent.modelSpec.startsWith("demo:") ?
+              {listening ? (speechHint==="Review"?"Pause or stop recording to review your draft.":speechHint==="Change"?"Say a change to the current task.":shortcutHelp) :
+                transcribing ? "Stop to discard this recording." :
+                settings.agent.modelSpec.startsWith("demo:") ?
                 <>{scoped?"Rapid arrows only. Switch to Show me first for the scripted demo.":"Demo mode."} <button className="underline" onClick={()=>setTab("models")}>Connect your AI for custom tasks</button></> :
                 guide ? "Ask how to do something. Follow the hint, then ask again for the next step." :
                 settings.agent.mode==="dry_run" ? "Show me first. No clicks or typing." :
                 "Keep your target window in focus during the task."}
-              <p aria-live="polite">{liveActive?"Live is listening. Use End Live to return to manual tasks.":listening?"Speak now. Choose Stop recording when finished.":transcribing?"Heard you. Starting… Press Esc or Stop to cancel.":heard?`Speech to text in ${(heard.ms/1000).toFixed(1)} s · ${engineName(heard.engine)}`:ready?""+(settings.byok.enabled?"Your speech provider receives the recording.":"Local speech is ready."):""}</p>
-              {guide && status?.mode==="guide" && status.phase==="completed" && <p className="mt-2 text-ink">{status.message}</p>}
-              {status?.phase==="error" && <p role="alert">{status.message}</p>}
+              {liveActive&&<p>Use End Live to return to manual tasks.</p>}
             </div>
             {settings.agent.mode==="target_app" && <LivePanel device={settings.inputDevice} speechReady={!!ready} setupSpeech={()=>setTab("voice")} reminder={text=>{
               const r=parseReminder(text,Date.now());
               if(!r||!assistant.ready||assistant.problem||assistant.book.reminders.length>=50)return false;
               assistant.replace(r.id,r);return true
-            }} key={settings.agent.modelSpec} saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting} byok={settings.byok.enabled}/> }
+            }} key={settings.agent.modelSpec} saveStats={saveStats} windows={windows} current={settings.agent} hwnd={targetHwnd} busy={isRunning||starting||openingMic||listening||transcribing||planning} byok={settings.byok.enabled}/> }
             {teamMode && <TeamPlan steps={plan} edit={setPlan} discard={discardPlan}
               planning={planning} busy={liveActive||starting||isRunning||listening||transcribing}
               target={scoped && selectedWindow ? selectedWindow.appExe+" · "+selectedWindow.title : ""}
@@ -906,11 +1001,12 @@ export function SkydiveDashboard({
             {/* Two-column Workspace: Action Stream + Live Screen/UIA Inspector */}
             <div className="runPanels">
               {/* Action Timeline */}
-              <div className="rounded-2xl border border-line bg-surface p-4 flex flex-col min-h-[204px]">
+              <div className="timelineCard rounded-2xl border border-line bg-surface p-4 flex flex-col" data-phase={status?.phase}>
                 <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-[13px] font-semibold">Action timeline</h2>
+                  <h2 className="timelineTitle"><Activity size={17}/>Action timeline</h2>
                   {status && (
                     <span className="text-[11px] text-muted tabular-nums">
+                      {steps.length>0&&`${steps.length} ${steps.length===1?"step":"steps"} · `}
                       {progress && !["completed","killed","error"].includes(status.phase) ? `${progress.done}/${progress.total} done · ` : ""}{(status.elapsedMs / 1000).toFixed(1)} s
                     </span>
                   )}
@@ -927,56 +1023,22 @@ export function SkydiveDashboard({
                 )}
 
                 {status && status.phase!=="paused" && (
-                  <div role="status" className="replyBody mb-3 rounded-lg bg-subtle px-3 py-2 text-ink">
+                  <div role={status.phase==="error"?"alert":"status"} className="replyBody mb-3 rounded-lg bg-subtle px-3 py-2 text-ink">
                     {status.message}
                     {status.phase==="completed"&&replies.available&&<button className="osLink block" onClick={replies.play} disabled={replies.busy}>Read aloud</button>}
                     {replies.error&&<p>{replies.error}</p>}
                   </div>
                 )}
 
-                {steps.length === 0 ? status ? null : (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-muted">
-                    <MessageCircle className="h-6 w-6 mb-2 opacity-40" />
-                    <p className="text-[13px]">Waiting for a task</p>
-                    <p className="text-[11px] mt-1 max-w-xs">
-                      Steps will appear here as your task runs.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2 overflow-y-auto max-h-[320px] pr-1">
-                    {steps.map((s) => (
-                      <div
-                        key={`${s.runId}-${s.stepIndex}`}
-                        className="rounded-xl border border-line bg-subtle/40 px-3 py-2.5 text-[12px]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            {s.status === "denied" || s.status === "error" ? (
-                              <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                            ) : (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            )}
-                            <span className="font-medium break-words min-w-0">{s.label}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="rounded bg-surface border border-line px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                              {s.status === "executed" ? "Done" : s.status === "previewed" ? "Preview" : s.status === "denied" ? "Blocked" : s.status === "error" ? "Error" : s.status}
-                            </span>
-                          </div>
-                        </div>
-                        <details className="mt-1 text-[11px] text-muted">
-                          <summary className="text-[11px] text-faint">Technical details</summary>
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <code className="font-mono truncate">{s.raw}</code>
-                            <span className="font-mono text-[10px] text-faint shrink-0">
-                              {s.captureMs}ms / {s.dispatchMs}ms
-                            </span>
-                          </div>
-                        </details>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                {!isRunning&&lastRun?.resumable&&<div className="resumeTask">
+                  <span><strong>Progress saved</strong> · {lastRun.task}
+                    <small>Check the current window. Say “Hey {calledName}, continue” with Keep listening on.</small>
+                  </span>
+                  <button className="osAction" disabled={resumeBusy} onClick={()=>void continueRun(lastRun)}>Continue task</button>
+                </div>}
+                {steps.length ? <ActionSteps steps={steps}/> : !status && !lastRun?.resumable &&
+                  <div className="emptyTimeline">Your actions will appear here, newest first.</div>}
+
               </div>
 
             </div>
@@ -1139,12 +1201,9 @@ export function SkydiveDashboard({
               </label>
               <label className="setRow">
                 <div><strong>Keep listening for “Hey {calledName}”</strong>
-                  <p>{settings.byok.enabled?"Needs a speech model on this PC. Turn off your speech provider to use it.":"Say it, then your task. The mic stays on while OpenSkydive is open, speech is recognized on this PC, and anyone nearby can say it. Risky steps still ask you."}</p></div>
-                <input type="checkbox" className="setSwitch" checked={settings.wakeWord} disabled={settings.byok.enabled}
-                  onChange={async e=>{
-                    try{onSettingsChanged(await api.updateSettings({...settings,wakeWord:e.target.checked}))}
-                    catch(err){setErrorBanner(String(err))}
-                  }}/>
+                  <p>{settings.byok.enabled?"Needs a speech model on this PC. Turn off your speech provider to use it.":"Anyone nearby can run tasks with the wake phrase. In Do it for me, a known app can open while you speak. Say the name again with “instead…” to change a task or “stop task” to end it. Listening continues in other apps and the tray. Say the wake phrase for every new task. Audio is recognized on this PC. Risky steps still ask you."}</p></div>
+                <input type="checkbox" className="setSwitch" checked={settings.wakeWord} disabled={settings.byok.enabled||savingWake}
+                  onChange={e=>void saveWake(e.target.checked)}/>
               </label>
               <WakeName disabled={settings.byok.enabled} onChange={setCalledName}/>
             </section>
@@ -1467,13 +1526,13 @@ export function SkydiveDashboard({
             <div className="flex items-center justify-between">
               <div>
                 <h1>Run History</h1>
-                <p>Tasks and screenshots saved on this PC.</p>
+                <p>Tasks and screenshots saved on this PC. Clearing history also removes saved progress.</p>
               </div>
               {(runs.length > 0 || snapshots.length > 0) && (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!window.confirm("Delete all run history and saved screenshots?")) return;
+                    if (!window.confirm("Delete all run history, saved progress and screenshots?")) return;
                     storeSnapshots([]);
                     assistant.set(b=>({...b,log:[]}));
                     await api.agentClearRuns();
@@ -1493,7 +1552,7 @@ export function SkydiveDashboard({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {runs.map((r) => (
+                {runs.filter(r=>!isRunning||r.id!==status?.runId).map((r) => (
                   <div
                     key={r.id}
                     className="runCard"
@@ -1505,6 +1564,8 @@ export function SkydiveDashboard({
                         <span className="runTag" data-status={r.status}>{r.status.replace(/_/g," ")}</span>
                       </div>
                       <p className="runSummary">{r.summary}</p>
+                      {r.resumable&&<button className="textBtn followUp" disabled={resumeBusy}
+                        onClick={()=>void continueRun(r)}>Continue task →</button>}
                       {r.summary && <button className="textBtn followUp" disabled={isRunning||starting} onClick={()=>{
                         setTaskInput("");setFollowUp(r.summary.slice(0,800));share(false);
                         setAttach(false);setIncludeContext(false);setIncludeNote(false);setRevisit(false);setTab("console");
@@ -1556,7 +1617,7 @@ function ListeningMeter(){
   },[]);
   return <div className="micMeter">
     <strong>Listening</strong>
-    <span aria-hidden="true">{sample?.bars.map((level,i)=><i key={i} style={{height:Math.max(3,Math.min(30,level*30))}}/>)}</span>
-    <time>{Math.floor((sample?.elapsedMs??0)/1000)}s</time>
+    <span aria-hidden="true">{(sample?.bars??Array(12).fill(0)).map((level,i)=><i key={i} style={{height:Math.max(3,Math.min(30,level*30))}}/>)}</span>
+    <time>{Math.floor((sample?.elapsedMs??0)/60000)}:{String(Math.floor((sample?.elapsedMs??0)/1000)%60).padStart(2,"0")}</time>
   </div>
 }

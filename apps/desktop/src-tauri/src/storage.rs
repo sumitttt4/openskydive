@@ -129,6 +129,8 @@ impl Default for AgentSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunRecord {
+    #[serde(default)]
+    pub resumable: bool,
     pub id: String,
     pub created_at: String,
     pub task: String,
@@ -459,6 +461,10 @@ impl Storage {
                 duration_ms INTEGER NOT NULL,
                 segments_json TEXT NOT NULL,
                 summary TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_checkpoints (
+                run_id TEXT PRIMARY KEY,
+                sealed TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agent_runs (
                 id TEXT PRIMARY KEY,
@@ -864,8 +870,15 @@ impl Storage {
         })
     }
 
-    pub fn insert_agent_run(&self, rec: &AgentRunRecord) -> Result<()> {
+    pub fn checkpoint(&self, id: &str) -> Result<String> {
         let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row("SELECT sealed FROM agent_checkpoints WHERE run_id = ?1", [id], |r| r.get(0))?)
+    }
+
+    // History and its private recovery data change together, including after a crash.
+    pub fn insert_agent_run(&self, rec: &AgentRunRecord, sealed: Option<&str>, previous: Option<&str>) -> Result<()> {
+        let mut guard = self.conn.lock().unwrap();
+        let conn = guard.transaction()?;
         let mode_json = serde_json::to_string(&rec.mode)?;
         conn.execute(
             "INSERT OR REPLACE INTO agent_runs
@@ -884,13 +897,23 @@ impl Storage {
                 rec.app_exe,
             ],
         )?;
+        if let Some(blob) = sealed {
+            conn.execute("INSERT OR REPLACE INTO agent_checkpoints VALUES (?1, ?2)", params![rec.id, blob])?;
+        } else {
+            conn.execute("DELETE FROM agent_checkpoints WHERE run_id = ?1", [&rec.id])?;
+        }
+        if let Some(old) = previous.filter(|_| sealed.is_some() || rec.status == "completed") {
+            conn.execute("DELETE FROM agent_checkpoints WHERE run_id = ?1", [old])?;
+        }
+        conn.commit()?;
         Ok(())
     }
 
     pub fn list_agent_runs(&self, limit: usize) -> Result<Vec<AgentRunRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, created_at, task, mode, model_spec, status, summary, steps_count, duration_ms, app_exe
+            "SELECT id, created_at, task, mode, model_spec, status, summary, steps_count, duration_ms, app_exe,
+                    EXISTS(SELECT 1 FROM agent_checkpoints WHERE run_id=agent_runs.id)
              FROM agent_runs ORDER BY created_at DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit as i64], |r| {
@@ -907,6 +930,7 @@ impl Storage {
                 steps_count: r.get::<_, i64>(7)?.max(0) as u32,
                 duration_ms: r.get::<_, i64>(8)?.max(0) as u64,
                 app_exe: r.get(9)?,
+                resumable: r.get(10)?,
             })
         })?;
         let mut out = Vec::new();
@@ -917,8 +941,11 @@ impl Storage {
     }
 
     pub fn clear_agent_runs(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM agent_runs", [])?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM agent_checkpoints", [])?;
+        tx.execute("DELETE FROM agent_runs", [])?;
+        tx.commit()?;
         Ok(())
     }
 }
@@ -926,6 +953,29 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_runs_have_single_use_recovery_data_and_clear_with_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("runs.db");
+        let storage = Storage::open(&db).unwrap();
+        let mut rec = AgentRunRecord {
+            resumable: false, id: "run".into(), created_at: "1".into(), task: "task".into(),
+            mode: AgentMode::Drive, model_spec: "model".into(), status: "interrupted".into(),
+            summary: String::new(), steps_count: 3, duration_ms: 42, app_exe: "app".into(),
+        };
+        storage.insert_agent_run(&rec, Some("sealed"), None).unwrap();
+        drop(storage);
+        let storage = Storage::open(&db).unwrap();
+        assert!(storage.list_agent_runs(1).unwrap()[0].resumable);
+        assert_eq!(storage.checkpoint("run").unwrap(), "sealed");
+        rec.id = "next".into();
+        storage.insert_agent_run(&rec, Some("new"), Some("run")).unwrap();
+        assert!(storage.checkpoint("run").is_err());
+        storage.clear_agent_runs().unwrap();
+        assert!(storage.checkpoint("next").is_err());
+        assert!(storage.list_agent_runs(1).unwrap().is_empty());
+    }
 
     #[test]
     fn unreadable_settings_are_not_overwritten() {

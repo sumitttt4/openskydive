@@ -3,7 +3,11 @@ import {afterEach,expect,it,vi} from "vitest"
 import {invoke} from "@tauri-apps/api/core"
 import {Standby,wakeDraft} from "../components/Standby"
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}))
-vi.mock("../tauriApi",()=>({isTauriRuntime:()=>true,listenEvent:async()=>()=>{}}))
+const events=vi.hoisted(()=>new Map<string,()=>void>())
+vi.mock("../tauriApi",()=>({isTauriRuntime:()=>true,listenEvent:async(key:string,handler:()=>void)=>{
+  events.set(key,handler)
+  return ()=>{if(events.get(key)===handler)events.delete(key)}
+}}))
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.mocked(invoke).mockReset()})
 
 it("allows split wake words without accepting unrelated phrases",()=>{
@@ -11,7 +15,7 @@ it("allows split wake words without accepting unrelated phrases",()=>{
   expect(wakeDraft("Hey Skydiver")).toBeNull()
   expect(wakeDraft("She said hey skydive")).toBeNull()
 })
-async function setup(keepOn=false){
+async function setup(keepOn=false,fakeTime=false){
   const stop=vi.fn(),draft=vi.fn()
   const track={stop,onended:null}
   const port={onmessage:null as null|((e:{data:{frame:Float32Array}})=>void)}
@@ -23,13 +27,15 @@ async function setup(keepOn=false){
   })
   vi.stubGlobal("AudioWorkletNode",class{port=port;connect(){}disconnect(){}})
   vi.stubGlobal("navigator",{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})}})
+  if(fakeTime)vi.useFakeTimers()
   const view=render(<Standby available keepOn={keepOn} draft={draft}/>)
   if(!keepOn)fireEvent.click(screen.getByText("Hey Skydive · standby"))
-  await screen.findByText(/Listening for/,{},{timeout:2500})
+  if(fakeTime)await act(async()=>vi.advanceTimersByTimeAsync(1))
+  else await screen.findByText(/Listening for/,{},{timeout:2500})
   function phrase(loud=10){
     act(()=>{for(let i=0;i<loud+25;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(i<loud?.08:0)}})})
   }
-  return {phrase,stop,draft,view}
+  return {phrase,stop,draft,view,port}
 }
 it("keeps a task spoken during wake transcription and produces only a draft",async()=>{
   const {phrase,draft,stop}=await setup()
@@ -80,9 +86,10 @@ it("kept on, starts by itself, listens again after a task and stays off once sto
   vi.mocked(invoke).mockResolvedValue("Hey Skydive open Chrome")
   phrase()
   await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
-  expect(stop).toHaveBeenCalledOnce()
+  expect(stop).not.toHaveBeenCalled()
   await screen.findByText(/Listening for/,{},{timeout:2500})
   fireEvent.click(screen.getByText("Stop standby mic"))
+  expect(stop).toHaveBeenCalledOnce()
   await new Promise(r=>setTimeout(r,1200))
   expect(screen.queryByText("Stop standby mic")).toBeNull()
 })
@@ -101,27 +108,21 @@ it("checks only the start of long background talk, and all of a long command",as
   expect(sizes[2]).toBeGreaterThan(sizes[1])
 })
 
-it("after a task, takes the next one without the name, and goes back to the name after thanks",async()=>{
-  const {phrase,draft,view}=await setup(true)
-  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive open Chrome")
-  phrase()
-  await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
-  // The task runs, then ends.
-  view.rerender(<Standby available={false} keepOn draft={draft}/>)
-  view.rerender(<Standby available keepOn followUp="run-1" draft={draft}/>)
-  await screen.findByText(/What next/,{},{timeout:2500})
-  vi.mocked(invoke).mockResolvedValueOnce("Now open Gmail")
-  phrase()
-  await waitFor(()=>expect(draft).toHaveBeenCalledWith("Now open Gmail"))
-  view.rerender(<Standby available={false} keepOn followUp="run-1" draft={draft}/>)
-  view.rerender(<Standby available keepOn followUp="run-2" draft={draft}/>)
-  await screen.findByText(/What next/,{},{timeout:2500})
-  vi.mocked(invoke).mockResolvedValueOnce("Thank you.").mockResolvedValueOnce("Open mail")
-  phrase();await act(async()=>{})
-  phrase();await act(async()=>{})
-  expect(draft).toHaveBeenCalledTimes(2)
-  expect(screen.getByText(/Listening for/)).toBeTruthy()
-},10000)
+it("requires the chosen wake name again after finishing, even in another app",async()=>{
+  const {phrase,draft,view,stop}=await setup(true)
+  localStorage.setItem("os.wakeName","Jarvis")
+  try{
+    view.rerender(<Standby available keepOn activeRun="one" draft={draft}/>)
+    act(()=>window.dispatchEvent(new Event("blur")))
+    view.rerender(<Standby available keepOn draft={draft}/>)
+    vi.mocked(invoke).mockResolvedValueOnce("Open mail").mockResolvedValueOnce("Hey Jarvis, open mail")
+    phrase();await act(async()=>{})
+    expect(draft).not.toHaveBeenCalled()
+    phrase();await act(async()=>{})
+    expect(draft).toHaveBeenCalledExactlyOnceWith("open mail")
+    expect(stop).not.toHaveBeenCalled()
+  }finally{localStorage.removeItem("os.wakeName")}
+})
 
 it("kept on, listens again after speech to text fails once",async()=>{
   const {phrase,draft}=await setup(true)
@@ -130,4 +131,139 @@ it("kept on, listens again after speech to text fails once",async()=>{
   await screen.findByText(/Listening for/,{},{timeout:2500})
   phrase()
   await waitFor(()=>expect(draft).toHaveBeenCalledWith("open Chrome"))
+})
+
+it("keeps a quiet mic open and stops when audio frames actually stall",async()=>{
+  const {port,stop}=await setup(false,true)
+  try{
+    for(let i=0;i<14;i++){
+      port.onmessage?.({data:{frame:new Float32Array(320)}})
+      await act(async()=>vi.advanceTimersByTimeAsync(1000))
+    }
+    expect(stop).not.toHaveBeenCalled()
+    expect(screen.getByText(/Listening for/)).toBeTruthy()
+    expect(invoke).not.toHaveBeenCalled()
+    await act(async()=>vi.advanceTimersByTimeAsync(6000))
+    expect(stop).toHaveBeenCalledOnce()
+    expect(screen.getByText(/Audio stopped/)).toBeTruthy()
+  }finally{vi.useRealTimers()}
+})
+
+it("does not reopen standby after stop during the startup delay",async()=>{
+  vi.useFakeTimers()
+  try{
+    const create=vi.fn()
+    vi.stubGlobal("AudioContext",class {constructor(){create()}})
+    render(<Standby available keepOn draft={vi.fn()}/>)
+    act(()=>window.dispatchEvent(new Event("pagehide")))
+    await act(async()=>vi.advanceTimersByTimeAsync(1500))
+    expect(create).not.toHaveBeenCalled()
+  }finally{vi.useRealTimers()}
+})
+
+it("recognizes after 440 ms of silence and preserves the start of a phrase",async()=>{
+  const {port,draft}=await setup()
+  vi.mocked(invoke).mockResolvedValue("Hey Skydive open Chrome")
+  const push=(volume:number)=>port.onmessage?.({data:{frame:new Float32Array(320).fill(volume)}})
+  act(()=>{
+    for(let i=0;i<12;i++)push(.08)
+    for(let i=0;i<21;i++)push(0)
+  })
+  expect(invoke).not.toHaveBeenCalled()
+  await act(async()=>push(0))
+  expect(draft).toHaveBeenCalledWith("open Chrome")
+  expect(invoke).toHaveBeenCalledOnce()
+})
+
+it("can open an app while the user is still talking, then submits the complete command once",async()=>{
+  const {port,view,draft,stop}=await setup(true)
+  const partial=vi.fn()
+  view.rerender(<Standby available keepOn drive draft={draft} onPartial={partial}/>)
+  const audio=async(count:number,value:number)=>act(async()=>{
+    for(let i=0;i<count;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(value)}})
+  })
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive, open Chrome and")
+    .mockResolvedValueOnce(true).mockResolvedValueOnce("Hey Skydive, open Chrome and search")
+    .mockResolvedValueOnce("Hey Skydive, open Chrome and search for shoes")
+  await audio(34,.08)
+  expect(invoke).not.toHaveBeenCalled()
+  await audio(1,.08)
+  expect(partial).toHaveBeenCalledWith("open Chrome and")
+  expect(invoke).toHaveBeenCalledWith("standby_open",{text:"open Chrome and"})
+  await audio(30,.08)
+  expect(draft).not.toHaveBeenCalled()
+  await audio(22,0)
+  expect(draft).toHaveBeenCalledOnce()
+  expect(draft).toHaveBeenCalledWith("open Chrome and search for shoes")
+  expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="standby_open")).toHaveLength(1)
+  expect(stop).not.toHaveBeenCalled()
+})
+
+it("accepts only addressed corrections during a run and ignores its own reply without releasing the mic",async()=>{
+  const {view,phrase,draft,stop}=await setup(true)
+  view.rerender(<Standby available keepOn activeRun="one" draft={draft}/>)
+  vi.mocked(invoke).mockResolvedValueOnce("instead make it red")
+    .mockResolvedValueOnce("Hey Skydive, instead make it blue").mockResolvedValueOnce(true)
+    .mockResolvedValueOnce("Hey Skydive, stop task").mockResolvedValueOnce(true)
+  for(let i=0;i<3;i++){phrase();await act(async()=>{})}
+  expect(invoke).toHaveBeenCalledWith("standby_change",{runId:"one",text:"instead make it blue"})
+  expect(invoke).toHaveBeenCalledWith("standby_change",{runId:"one",text:"stop task"})
+  expect(invoke).toHaveBeenCalledTimes(5)
+  expect(draft).not.toHaveBeenCalled()
+  view.rerender(<Standby available keepOn draft={draft}/>)
+  view.rerender(<Standby available keepOn muted="Reading reply" draft={draft}/>)
+  phrase(55);await act(async()=>{})
+  expect(invoke).toHaveBeenCalledTimes(5)
+  view.rerender(<Standby available keepOn draft={draft}/>)
+  vi.mocked(invoke).mockResolvedValueOnce("Hey Skydive, Open Calendar")
+  phrase();await act(async()=>{})
+  expect(draft).toHaveBeenCalledWith("Open Calendar")
+  expect(stop).not.toHaveBeenCalled()
+})
+
+it("discards a delayed change when the run ends and a late preview after Stop",async()=>{
+  const {port,phrase,view,draft}=await setup(true)
+  let finish!:(text:string)=>void
+  vi.mocked(invoke).mockImplementation(()=>new Promise<string>(resolve=>{finish=resolve}))
+  view.rerender(<Standby available keepOn activeRun="one" drive draft={draft}/>)
+  phrase()
+  view.rerender(<Standby available keepOn drive draft={draft}/>)
+  await act(async()=>finish("Hey Skydive, instead open Chrome"))
+  act(()=>{for(let i=0;i<40;i++)port.onmessage?.({data:{frame:new Float32Array(320).fill(.08)}})})
+  fireEvent.click(screen.getByText("Stop standby mic"))
+  await act(async()=>finish("Hey Skydive, open Chrome and search"))
+  expect(vi.mocked(invoke).mock.calls.map(([key])=>key)).toEqual(["standby_transcribe","standby_transcribe"])
+  expect(draft).not.toHaveBeenCalled()
+})
+
+it("keeps the wake mic through a tray hide until tray Stop, which also disables auto-start",async()=>{
+  const {phrase,view,draft,stop}=await setup(true)
+  const halt=vi.fn()
+  view.rerender(<Standby available keepOn draft={draft} onHalt={halt}/>)
+  act(()=>events.get("standby://hidden")?.())
+  expect(stop).not.toHaveBeenCalled()
+  vi.mocked(invoke).mockResolvedValue("Hey Skydive, open Calendar")
+  phrase();await act(async()=>{})
+  expect(draft).toHaveBeenCalledWith("open Calendar")
+  act(()=>events.get("standby://stop")?.())
+  expect(stop).toHaveBeenCalledOnce()
+  expect(halt).toHaveBeenCalledOnce()
+  expect(screen.queryByText("Stop standby mic")).toBeNull()
+})
+
+it("closes a one-time draft mic when hiding to tray",async()=>{
+  const {stop}=await setup()
+  act(()=>events.get("standby://hidden")?.())
+  expect(stop).toHaveBeenCalledOnce()
+})
+
+it("keeps listening after cancelling a command and only stops when addressed",async()=>{
+  const {phrase,stop,draft}=await setup(true)
+  vi.mocked(invoke).mockResolvedValueOnce("stop listening").mockResolvedValueOnce("Hey Skydive cancel")
+    .mockResolvedValueOnce("Hey Skydive stop listening")
+  for(let i=0;i<2;i++){phrase();await act(async()=>{})}
+  expect(stop).not.toHaveBeenCalled()
+  phrase();await act(async()=>{})
+  expect(stop).toHaveBeenCalledOnce()
+  expect(draft).not.toHaveBeenCalled()
 })
