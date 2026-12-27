@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 (Windows)
+
+- **Voice in the tray.** Recover from stalled audio and temporary device errors, interrupt a spoken reply with an addressed stop command, and copy timing counters. More Hindi and Hinglish phrases are recognized after transcription.
+- **Tasks and memory.** Queue tasks for an explicit start, review recent results and use optional conversation memory. Ambiguous recipients still need clarification.
+- **Local Windows controls.** Navigate browser tabs, check the destination of supported browser actions and create folders or empty text files in Documents without overwriting existing items.
+- **Assistant controls.** Monitor activity in the floating capsule, review progress and manage memory and scheduled tasks in the dashboard.
+- **Routines and briefings.** Demonstrate app switches, review shared routine files and schedule a daily briefing or a dated notes file while OpenSkydive is running.
+
 ## 0.6.2 (Windows)
 
 - **Keep listening in other apps.** Turn on Keep listening with a local speech model. Closing the dashboard to the tray keeps the mic active. Start each new task with “Hey Skydive” or your chosen wake name. Say “Hey Skydive, stop listening” or use Stop in the tray to switch it off.
