@@ -136,7 +136,7 @@ export default function Home() {
 
       <section className="land" id="install">
         <h2>Ready to let go?</h2>
-        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a></div>
+        <div className="links">{windows}<a className="secondaryBtn" href="/download">All downloads</a><a className="secondaryBtn" href="/windows-04">What’s new in 0.4</a></div>
         <p className="skyNote">{note}</p>
         <details>
           <summary>Install from the command line</summary>
